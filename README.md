@@ -117,7 +117,8 @@ scale, Ctrl+Alt+Home re-center the flat screen, Ctrl+Alt+End cycle mode.
 2. **Quest controllers** as the game's pad ✅.
 3. **Body and arm IK**: right arm from the controller ✅ (the long sleeve still stays behind), left
    arm, a body you can see.
-4. **Hand aiming** ✅ (shots from the gun, aim dot), holsters, gestures.
+4. **Hand aiming** ✅ (shots from the gun, aim dot), punches with the controllers (experimental,
+   untested in game: `fists = true` in `viper_vr.toml`), holsters, gestures.
 5. Driving in VR (first-person car camera ✅), steering wheel, calibration.
 
 Good first contributions: testing on other headsets/runtimes, depth buffer access for stereo, the

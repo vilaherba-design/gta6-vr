@@ -53,7 +53,9 @@
 //! `arms_in_vehicle` (false), `arms_on_fall` (false), `every_call` (true; false = turn the camera
 //! from the timer only, as before, for comparison), `diag` (true: the rate report in the log),
 //! `hide_body` (true: the player's ped is invisible while VR is on), `hide_on_fall` (true: hide
-//! the player's ped while fallen / ragdolling even if `hide_body` is off). Booleans take true/false,
+//! the player's ped while fallen / ragdolling even if `hide_body` is off), `fists` (false: punches
+//! with the controllers hit other peds, see `fists.rs`), `fist_speed` (m/s, 3), `fist_damage`
+//! (15, double on the head), `fist_push` (60, 0 = no push). Booleans take true/false,
 //! 1/0, si/no, yes/no, on/off or verdadero/falso, any case; numbers take a decimal point or a
 //! decimal comma. The settings in effect are logged when the mod starts.
 
@@ -62,6 +64,7 @@
 
 extern crate alloc;
 
+mod fists;
 mod force;
 mod head;
 mod pose;
@@ -882,6 +885,13 @@ struct Config {
     arms_in_vehicle: bool,
     /// Keep arm IK active while fallen / ragdolling (`arms_on_fall`; off by default).
     arms_on_fall: bool,
+    /// Punches with the controllers hit other peds (`fists`; off by default, see `fists.rs`): a
+    /// fist moving at `fist_speed` m/s or more against the body, with `fist_damage` (double on
+    /// the head) and a push of `fist_push` N·s.
+    fists: bool,
+    fist_speed: f32,
+    fist_damage: i32,
+    fist_push: f32,
     /// The hands turn as the controllers do (`hand_turn`). The wrist is `hand_back` m behind the
     /// controller's grip along the fingers and `hand_depth` m towards the back of the hand; and
     /// the hand is turned from the grip by `hand_roll`, `hand_side` and `hand_bend` degrees (see
@@ -1015,6 +1025,10 @@ impl Config {
         arms: true,
         arms_in_vehicle: false,
         arms_on_fall: false,
+        fists: false,
+        fist_speed: fists::DEFAULT_SPEED,
+        fist_damage: fists::DEFAULT_DAMAGE,
+        fist_push: fists::DEFAULT_PUSH,
         strafe: true,
         sidestep: None,
         sidestep_armed: true,
@@ -1079,6 +1093,11 @@ impl Config {
             arms: bool_setting(m, "arms", true),
             arms_in_vehicle: bool_setting(m, "arms_in_vehicle", false),
             arms_on_fall: bool_setting(m, "arms_on_fall", false),
+            fists: bool_setting(m, "fists", false),
+            fist_speed: f32_setting(m, "fist_speed", fists::DEFAULT_SPEED, 1.0, 10.0),
+            fist_damage: f32_setting(m, "fist_damage", fists::DEFAULT_DAMAGE as f32, 1.0, 1000.0)
+                as i32,
+            fist_push: f32_setting(m, "fist_push", fists::DEFAULT_PUSH, 0.0, 500.0),
             hand_turn: bool_setting(m, "hand_turn", true),
             hand_back: f32_setting(m, "hand_back", DEFAULT_HAND_BACK, 0.0, 0.2),
             hand_depth: f32_setting(m, "hand_depth", DEFAULT_HAND_DEPTH, -0.1, 0.1),
@@ -1524,6 +1543,8 @@ struct Frame {
     arm_note: Option<String>,
     arm_goals: [u32; 2],
     arm_paused: [u32; 2],
+    /// Where each fist went, call after call, for the punches (`fists`).
+    fists: fists::Tracker,
     /// The last call asked for the aim, to walk back or sideways facing the view (strafe.rs).
     strafing: bool,
     /// The stick asks for a step to a side or back with empty hands, and `sidestep` is set.
@@ -1684,6 +1705,7 @@ impl Frame {
             arm_note: None,
             arm_goals: [0; 2],
             arm_paused: [0; 2],
+            fists: fists::Tracker::new(),
             strafing: false,
             sidestepping: false,
             standing: false,
@@ -1766,6 +1788,7 @@ impl Frame {
             sidestep::rest();
         }
         pose::set_goals(0, [None; 2], [None; 2]);
+        self.fists.clear();
         self.game.stopped();
     }
 
@@ -2070,6 +2093,10 @@ impl Frame {
         }
         let mut goals = [None; 2];
         let mut turns = [None; 2];
+        // Where each fist (the controller's grip) is against the body and in the world, for the
+        // punches: on foot with empty hands only (with a weapon the hands aim).
+        let punching = self.config.fists && t.on_foot && !t.armed;
+        let mut fist_at = [None; 2];
         if let (Some(h), Some(p), Some(eyes)) = (
             hands,
             pose.filter(|p| p.flags & FLAG_POSITION != 0),
@@ -2078,10 +2105,17 @@ impl Frame {
             let cfg = self.config;
             // SAFETY: as above.
             let axes = unsafe { viper_rt::engine::basis(t.ped) };
+            // SAFETY: as above.
+            let origin = punching.then(|| unsafe { viper_rt::engine::position(t.ped) });
             let world = |v: [f32; 3]| headset_to_world(v, body_yaw, body_pitch, self.center_yaw);
             for (k, goal) in goals.iter_mut().enumerate() {
                 let Some(at) = h.pos[k] else { continue };
                 let grip = world([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+                if let Some(o) = origin {
+                    let [r, f, u] = axes;
+                    fist_at[k] =
+                        hand_goal(eyes, grip, axes).map(|b| (b, o + r * b.x + f * b.y + u * b.z));
+                }
                 // How the hand is turned, if the controller says: its fingers and its thumb's side.
                 let turn = h.rot[k]
                     .filter(|_| cfg.hand_turn)
@@ -2100,6 +2134,11 @@ impl Frame {
                         Vec3::new(t.dot(r), t.dot(f), t.dot(u)),
                     )
                 });
+            }
+        }
+        if self.config.fists {
+            for (k, at) in fist_at.into_iter().enumerate() {
+                self.fists.sample(now_us, k, at, self.config.fist_speed);
             }
         }
         pose::set_goals(now_us, goals, turns);
@@ -2898,7 +2937,7 @@ fn register(m: &mut Mod) {
     // The settings in effect (viper.toml's `[mod]` wins over viper_vr.toml; a value that doesn't
     // read is the default), so a test log says what was tested.
     viper::log!(
-        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={}",
+        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} fists={} fist={}/{}/{} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={}",
         config.fov,
         config.fov_from_headset,
         config.mouse_pitch,
@@ -2934,6 +2973,10 @@ fn register(m: &mut Mod) {
         config.arms,
         config.arms_in_vehicle,
         config.arms_on_fall,
+        config.fists,
+        config.fist_speed,
+        config.fist_damage,
+        config.fist_push,
         config.strafe,
         config.sidestep.map_or_else(|| String::from("off"), sidestep::Method::name),
         config.sidestep_armed,
@@ -3909,9 +3952,10 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
             f.arm_goals,
             f.arm_paused,
             f.config.arms,
+            f.config.fists,
         )
     }) {
-        Some((line, lost, goals, paused, arms)) => {
+        Some((line, lost, goals, paused, arms, fists_on)) => {
             if arms && was_on {
                 viper::log!(
                     "vr arms: goals given L {} R {}, paused veh {} fallen {} | {}",
@@ -3921,6 +3965,9 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
                     paused[1],
                     pose::describe()
                 );
+            }
+            if fists_on && was_on {
+                viper::log!("vr fists: {}", fists::describe());
             }
             if was_on {
                 viper::log!("vr strafe: {}", strafe::describe());
@@ -4158,7 +4205,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         on_foot: !in_vehicle,
         armed: me.is_armed().unwrap_or(false),
     });
-    let Some((report, events, note, view_yaw, fallen)) = FRAME.with(|f| {
+    let Some((report, events, note, view_yaw, fallen, stretches)) = FRAME.with(|f| {
         if fresh {
             // A new camera, made with `cfg.fov`: the game may give it the id of the one that is
             // gone, so the fov applied to that one must not carry over, and that id, ours again,
@@ -4179,10 +4226,15 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             f.note.take().or_else(|| f.arm_note.take()),
             f.view_yaw,
             f.follower.fallen(ARMS_FALL_STREAK),
+            f.fists.take(),
         )
     }) else {
         return Ok(Flow::Continue);
     };
+    // The punches the hook calls saw since the last run land here (the game's commands).
+    let first_hit = (cfg.fists && !in_vehicle && !lost_screen && !fallen)
+        .then(|| fists::strike(g, now_us, &stretches, cfg.fist_damage, cfg.fist_push))
+        .flatten();
     if should_hide_body(cfg.hide_body, cfg.hide_on_fall, lost_screen, fallen) {
         hide_player_now(g, shared);
     } else {
@@ -4229,6 +4281,9 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     }
     log_events(events);
     if let Some(line) = note {
+        viper::log!("{line}");
+    }
+    if let Some(line) = first_hit {
         viper::log!("{line}");
     }
     if let Some(line) = report {
