@@ -14,15 +14,15 @@ Three Rust crates, each its own workspace (build them separately, from their own
 
 | Crate | Output | Notes |
 |-------|--------|-------|
-| `viper_vr/` | `viper_vr.dll`, a VIper mod | `no_std`, freestanding DLL (`/NOENTRY /NODEFAULTLIB`, see `.cargo/config.toml`), links `viper` + `viper-rt` from the VIper git tag `v0.2.22`. Runs inside the game: camera, body, arms, shots, aim dot, locomotion. |
-| `viper_vr_hud/` | `viper_vr_hud.dll`, an optional VIper mod | `no_std` like `viper_vr`; shrinks the game's HUD movies to the centre for the headset. |
-| `viper_vr_host/` | `viper_vr_host.dll`, loaded by the emulator from its mods folder | `std` Rust with `windows` 0.62 and `openxr-sys` 0.14 (no OpenXR loader). Hooks DXGI and XInput, runs the OpenXR session on the emulator's D3D12 device, controllers as Xbox pad. |
+| `vivr/` | `vivr.dll`, a VIper mod | `no_std`, freestanding DLL (`/NOENTRY /NODEFAULTLIB`, see `.cargo/config.toml`), links `viper` + `viper-rt` from the VIper git tag `v0.2.22`. Runs inside the game: camera, body, arms, shots, aim dot, locomotion. |
+| `vivr_hud/` | `vivr_hud.dll`, an optional VIper mod | `no_std` like `vivr`; shrinks the game's HUD movies to the centre for the headset. |
+| `vivr_host/` | `vivr_host.dll`, loaded by the emulator from its mods folder | `std` Rust with `windows` 0.62 and `openxr-sys` 0.14 (no OpenXR loader). Hooks DXGI and XInput, runs the OpenXR session on the emulator's D3D12 device, controllers as Xbox pad. |
 
 They talk through two shared-memory blocks, `Local\ViperVrPose` (VRP1, host -> mod: head and hand
 poses) and `Local\ViperVrGame` (VRG1, mod -> host). Layout: `docs/PROTOCOLO_POSE.md` (Spanish).
 Plan and lessons from other VR mods: `docs/PLAN_VR.md` (Spanish).
 
-Key modules: `viper_vr/src/lib.rs` (entry, settings, keys table at the top), `head.rs` (camera on
+Key modules: `vivr/src/lib.rs` (entry, settings, keys table at the top), `head.rs` (camera on
 the head bone), `pose.rs` (arms after the animation, shots from the gun, aim dot), `strafe.rs` and
 `sidestep.rs` (walking sideways/backwards), `relay.rs` (detours that survive hot reload),
 `lead.rs` + `eyes.rs` (camera leads the body), `body.rs` + `roomstep.rs` (crouch, lean, room
@@ -36,19 +36,19 @@ Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs
 
 ```sh
 # Any OS (the mod's unit tests are plain maths/parsing):
-cd viper_vr && cargo test --target <your host triple, e.g. x86_64-unknown-linux-gnu>
+cd vivr && cargo test --target <your host triple, e.g. x86_64-unknown-linux-gnu>
 # On Windows the DLL link flags (/NOENTRY...) break the test executable; a RUSTFLAGS of one space
 # replaces them for the test run (this is what CI does):
-#   cmd:        cd viper_vr && set "RUSTFLAGS= " && cargo test
-#   PowerShell: cd viper_vr; $env:RUSTFLAGS = " "; cargo test
+#   cmd:        cd vivr && set "RUSTFLAGS= " && cargo test
+#   PowerShell: cd vivr; $env:RUSTFLAGS = " "; cargo test
 # Type-check both DLLs from any OS (needs: rustup target add x86_64-pc-windows-msvc):
-cd viper_vr && cargo check --release
-cd viper_vr_host && cargo check --release --target x86_64-pc-windows-msvc
+cd vivr && cargo check --release
+cd vivr_host && cargo check --release --target x86_64-pc-windows-msvc
 # Real builds (Windows + MSVC build tools): cargo build --release in each folder,
-# or scripts\build_viper_vr.cmd / scripts\build_host.cmd (set GTA6_DIR, or ONLY_BUILD=1).
+# or scripts\build_all.cmd (set LARP_DIR to copy them to <larp>\bin\mods, or ONLY_BUILD=1).
 ```
 
-CI (`.github/workflows/build.yml`) builds both on windows-latest and runs the tests of both. Keep it
+CI (`.github/workflows/build.yml`) builds the three crates on windows-latest and runs their tests. Keep it
 green; don't skip or delete tests to make it pass.
 
 ## Hard rules
@@ -73,16 +73,16 @@ green; don't skip or delete tests to make it pass.
    motion. Every picture sent to the headset must carry the pose it was drawn with.
 8. **Shared memory**: if you change a block's layout, bump its version, update both crates and
    `docs/PROTOCOLO_POSE.md` in the same PR.
-9. `viper_vr` is `no_std`: no `std`, no heap unless VIper provides it; use `libm` for maths.
+9. `vivr` is `no_std`: no `std`, no heap unless VIper provides it; use `libm` for maths.
 
 ## Working style
 
 - Small, focused PRs, following `.github/pull_request_template.md`. Say what was tested in game
-  (game build, emulator + version, VIper version, GPU, headset/runtime) or "builds only".
+  (game build, larp version, GPU, headset/runtime) or "builds only".
 - You can't run the game. Don't claim something works in game unless a human tested it; say what
-  a tester should check and which log lines (`<game>\mods\viper_vr.log`,
-  `viper_vr_host.log`) prove it.
-- New behaviour goes behind a setting (in `viper_vr.toml` / `viper_vr_host.toml`, documented in
+  a tester should check and which log lines (`<game>\mods\vivr.log`,
+  `vivr_host.log`) prove it.
+- New behaviour goes behind a setting (in `vivr.toml` / `vivr_host.toml`, documented in
   the example file) when it could break existing setups.
 - Code comments and log lines in English. Issues and PRs in English or Spanish.
 - Run `cargo fmt` and `cargo clippy` in each crate before committing.

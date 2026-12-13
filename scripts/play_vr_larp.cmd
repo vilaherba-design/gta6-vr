@@ -12,8 +12,8 @@ if not defined GTA6_DIR (echo Set GTA6_DIR first. & goto fail)
 if not defined LARP_EXE set "LARP_EXE=larp.exe"
 if not exist "%LARP_DIR%\bin\%LARP_EXE%" (echo "%LARP_EXE%" not found in "%LARP_DIR%\bin". & goto fail)
 if not exist "%GTA6_DIR%\game_scarlett_master.exe" (echo game_scarlett_master.exe not found in "%GTA6_DIR%". & goto fail)
-if not exist "%LARP_DIR%\bin\mods\viper_vr_host.dll" (
-  echo Warning: no viper_vr_host.dll in "%LARP_DIR%\bin\mods": nothing will show in the headset.
+if not exist "%LARP_DIR%\bin\mods\vivr_host.dll" (
+  echo Warning: no vivr_host.dll in "%LARP_DIR%\bin\mods": nothing will show in the headset.
 )
 
 set "LARP_CACHE_DIR=%LARP_DIR%\cache"

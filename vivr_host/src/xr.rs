@@ -1,0 +1,2602 @@
+//! The headset thread: an OpenXR session on the game's Direct3D 12 device.
+//!
+//! Every headset frame (72 to 120 a second) it reads where the head will be when that frame is
+//! shown, publishes it for the mod (`Local\ViperVrPose`), and hands the runtime the newest game
+//! picture together with the head pose that picture was drawn with. The game draws far fewer
+//! pictures than the headset shows; the runtime turns each one to where the head really is at
+//! every refresh, so the world stays put while the head moves.
+//!
+//! While the mod is not turning the game camera with the head (menus, cutscenes, VR off in the
+//! game) the picture is a flat screen hung in front instead.
+//!
+//! The runtime is loaded straight from its manifest (the registry's `ActiveRuntime`), as the
+//! Khronos loader does, so no `openxr_loader.dll` has to be shipped; API layers are not loaded.
+
+use std::ffi::{c_char, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use openxr_sys as xr;
+use xr::pfn;
+use xr::Handle as _;
+
+use windows::core::{s, w, Interface, HSTRING};
+use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Fence};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
+};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+use crate::capture::{self, Frame, SHARED, SLOTS};
+use crate::config::{self, Config, Mode};
+use crate::cut;
+use crate::cuts;
+use crate::math::{self, Pose};
+use crate::padmap::{Mapper, Touch};
+use crate::render::{Renderer, Stereo, UiLook};
+use crate::{depth, larpui, log, manifest, pad, shm, DISABLED};
+
+/// Head poses remembered by their sequence number (about 5 s at 90 a second).
+const HISTORY: usize = 512;
+/// The mod clamps the field of view it is asked for to this (degrees).
+const GAME_FOV_MIN: f32 = 60.0;
+const GAME_FOV_MAX: f32 = 120.0;
+/// Pictures in a row that must agree before the view changes between VR and the flat screen.
+const MODE_STREAK: u32 = 3;
+const STATS_EVERY: Duration = Duration::from_secs(10);
+/// The panel is shown while its last interface is this recent (the game draws one with every picture).
+const UI_FRESH: Duration = Duration::from_millis(300);
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Starts the headset thread (once).
+pub(crate) fn start() {
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("vivr_host headset".into())
+        .spawn(|| {
+            crate::guarded("the headset thread", run);
+            capture::WANT_FRAMES.store(false, Ordering::SeqCst);
+            shm::unpublish_pose();
+            release_shared_reads();
+            log!("headset: the thread has ended");
+        });
+    if let Err(e) = spawned {
+        log!("headset: the thread could not be started: {e}");
+    }
+}
+
+// --- The runtime ---------------------------------------------------------------------------------------
+
+macro_rules! api {
+    ($( $field:ident : $ty:ident = $name:literal ),* $(,)?) => {
+        /// The runtime's functions, for one instance.
+        struct Api {
+            instance: xr::Instance,
+            $( $field: pfn::$ty, )*
+        }
+
+        impl Api {
+            unsafe fn load(gipa: pfn::GetInstanceProcAddr, instance: xr::Instance) -> Result<Api, String> {
+                Ok(Api {
+                    instance,
+                    $( $field: {
+                        let mut f: Option<pfn::VoidFunction> = None;
+                        let r = gipa(instance, concat!($name, "\0").as_ptr().cast(), &mut f);
+                        match f {
+                            Some(f) if r == xr::Result::SUCCESS => std::mem::transmute::<pfn::VoidFunction, pfn::$ty>(f),
+                            _ => return Err(format!("the runtime has no {} ({r:?})", $name)),
+                        }
+                    }, )*
+                })
+            }
+        }
+    };
+}
+
+api! {
+    destroy_instance: DestroyInstance = "xrDestroyInstance",
+    get_instance_properties: GetInstanceProperties = "xrGetInstanceProperties",
+    poll_event: PollEvent = "xrPollEvent",
+    get_system: GetSystem = "xrGetSystem",
+    enumerate_view_configuration_views: EnumerateViewConfigurationViews = "xrEnumerateViewConfigurationViews",
+    get_d3d12_graphics_requirements: GetD3D12GraphicsRequirementsKHR = "xrGetD3D12GraphicsRequirementsKHR",
+    create_session: CreateSession = "xrCreateSession",
+    destroy_session: DestroySession = "xrDestroySession",
+    begin_session: BeginSession = "xrBeginSession",
+    end_session: EndSession = "xrEndSession",
+    create_reference_space: CreateReferenceSpace = "xrCreateReferenceSpace",
+    destroy_space: DestroySpace = "xrDestroySpace",
+    locate_space: LocateSpace = "xrLocateSpace",
+    locate_views: LocateViews = "xrLocateViews",
+    enumerate_swapchain_formats: EnumerateSwapchainFormats = "xrEnumerateSwapchainFormats",
+    create_swapchain: CreateSwapchain = "xrCreateSwapchain",
+    destroy_swapchain: DestroySwapchain = "xrDestroySwapchain",
+    enumerate_swapchain_images: EnumerateSwapchainImages = "xrEnumerateSwapchainImages",
+    acquire_swapchain_image: AcquireSwapchainImage = "xrAcquireSwapchainImage",
+    wait_swapchain_image: WaitSwapchainImage = "xrWaitSwapchainImage",
+    release_swapchain_image: ReleaseSwapchainImage = "xrReleaseSwapchainImage",
+    wait_frame: WaitFrame = "xrWaitFrame",
+    begin_frame: BeginFrame = "xrBeginFrame",
+    end_frame: EndFrame = "xrEndFrame",
+    string_to_path: StringToPath = "xrStringToPath",
+    path_to_string: PathToString = "xrPathToString",
+    create_action_set: CreateActionSet = "xrCreateActionSet",
+    destroy_action_set: DestroyActionSet = "xrDestroyActionSet",
+    create_action: CreateAction = "xrCreateAction",
+    create_action_space: CreateActionSpace = "xrCreateActionSpace",
+    suggest_interaction_profile_bindings: SuggestInteractionProfileBindings = "xrSuggestInteractionProfileBindings",
+    attach_session_action_sets: AttachSessionActionSets = "xrAttachSessionActionSets",
+    get_current_interaction_profile: GetCurrentInteractionProfile = "xrGetCurrentInteractionProfile",
+    sync_actions: SyncActions = "xrSyncActions",
+    get_action_state_boolean: GetActionStateBoolean = "xrGetActionStateBoolean",
+    get_action_state_float: GetActionStateFloat = "xrGetActionStateFloat",
+    get_action_state_vector2f: GetActionStateVector2f = "xrGetActionStateVector2f",
+    apply_haptic_feedback: ApplyHapticFeedback = "xrApplyHapticFeedback",
+    stop_haptic_feedback: StopHapticFeedback = "xrStopHapticFeedback",
+}
+
+#[path = "xr_input.rs"]
+mod input;
+
+/// An error result becomes an `Err` naming the call.
+fn check(what: &str, r: xr::Result) -> Result<xr::Result, String> {
+    if r.into_raw() < 0 {
+        Err(format!("{what}: {r:?}"))
+    } else {
+        Ok(r)
+    }
+}
+
+fn c_name(chars: &[c_char]) -> String {
+    let bytes: Vec<u8> = chars
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn fixed_name<const N: usize>(text: &str) -> [c_char; N] {
+    let mut out = [0 as c_char; N];
+    for (o, b) in out.iter_mut().zip(text.bytes().take(N - 1)) {
+        *o = b as c_char;
+    }
+    out
+}
+
+/// The manifest of the runtime to use: the settings' `runtime_json`, else `XR_RUNTIME_JSON`, else
+/// the system's active runtime.
+fn active_manifest() -> Option<PathBuf> {
+    let named = config::runtime_json();
+    if !named.is_empty() {
+        return Some(PathBuf::from(named));
+    }
+    if let Some(env) = std::env::var_os("XR_RUNTIME_JSON").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(env));
+    }
+    let mut buf = vec![0u16; 2048];
+    let mut bytes = (buf.len() * 2) as u32;
+    // SAFETY: a buffer of the size given, in bytes.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Khronos\\OpenXR\\1"),
+            w!("ActiveRuntime"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    if r.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    let path = String::from_utf16_lossy(&buf[..len]);
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// A loaded runtime with an instance on it.
+struct Runtime {
+    api: Api,
+    manifest: PathBuf,
+    name: String,
+    /// The Touch controllers' actions (none: switched off, or the runtime refused them).
+    input: Option<input::Input>,
+}
+
+impl Runtime {
+    unsafe fn open(manifest_path: &Path) -> Result<Runtime, String> {
+        let text = std::fs::read_to_string(manifest_path).map_err(|e| {
+            format!(
+                "the runtime manifest {} cannot be read: {e}",
+                manifest_path.display()
+            )
+        })?;
+        let Some(library) = manifest::library_of(manifest_path, &text).filter(|l| l.is_absolute())
+        else {
+            return Err(format!(
+                "the runtime manifest {} names no library",
+                manifest_path.display()
+            ));
+        };
+        let module = LoadLibraryExW(
+            &HSTRING::from(library.as_os_str()),
+            None,
+            LOAD_WITH_ALTERED_SEARCH_PATH,
+        )
+        .map_err(|e| {
+            format!(
+                "the runtime library {} did not load: {e}",
+                library.display()
+            )
+        })?;
+        let Some(negotiate) = GetProcAddress(module, s!("xrNegotiateLoaderRuntimeInterface"))
+        else {
+            return Err(format!(
+                "{} is not an OpenXR runtime (no xrNegotiateLoaderRuntimeInterface)",
+                library.display()
+            ));
+        };
+        let negotiate: pfn::NegotiateLoaderRuntimeInterface = std::mem::transmute(negotiate);
+        let info = xr::NegotiateLoaderInfo {
+            struct_type: xr::NegotiateLoaderInfo::TYPE,
+            struct_version: xr::NegotiateLoaderInfo::VERSION,
+            struct_size: size_of::<xr::NegotiateLoaderInfo>(),
+            min_interface_version: 1,
+            max_interface_version: 1,
+            min_api_version: xr::Version::new(1, 0, 0),
+            max_api_version: xr::Version::new(1, 0x3ff, 0xfff),
+        };
+        let mut request = xr::NegotiateRuntimeRequest {
+            struct_type: xr::NegotiateRuntimeRequest::TYPE,
+            struct_version: xr::NegotiateRuntimeRequest::VERSION,
+            struct_size: size_of::<xr::NegotiateRuntimeRequest>(),
+            runtime_interface_version: 0,
+            runtime_api_version: xr::Version::new(0, 0, 0),
+            get_instance_proc_addr: None,
+        };
+        check(
+            "xrNegotiateLoaderRuntimeInterface",
+            negotiate(&info, &mut request),
+        )?;
+        let Some(gipa) = request.get_instance_proc_addr else {
+            return Err("the runtime gave no xrGetInstanceProcAddr".into());
+        };
+
+        let global = |name: &'static [u8]| -> Result<pfn::VoidFunction, String> {
+            let mut f: Option<pfn::VoidFunction> = None;
+            let r = gipa(xr::Instance::NULL, name.as_ptr().cast(), &mut f);
+            f.filter(|_| r == xr::Result::SUCCESS).ok_or_else(|| {
+                format!(
+                    "the runtime has no {} ({r:?})",
+                    String::from_utf8_lossy(&name[..name.len() - 1])
+                )
+            })
+        };
+        let enumerate: pfn::EnumerateInstanceExtensionProperties =
+            std::mem::transmute(global(b"xrEnumerateInstanceExtensionProperties\0")?);
+        let create: pfn::CreateInstance = std::mem::transmute(global(b"xrCreateInstance\0")?);
+
+        // Direct3D 12 is the one thing needed of it.
+        let mut count = 0u32;
+        check(
+            "xrEnumerateInstanceExtensionProperties",
+            enumerate(std::ptr::null(), 0, &mut count, std::ptr::null_mut()),
+        )?;
+        let mut extensions = vec![
+            xr::ExtensionProperties {
+                ty: xr::StructureType::EXTENSION_PROPERTIES,
+                next: std::ptr::null_mut(),
+                extension_name: [0; xr::MAX_EXTENSION_NAME_SIZE],
+                extension_version: 0,
+            };
+            count as usize
+        ];
+        check(
+            "xrEnumerateInstanceExtensionProperties",
+            enumerate(std::ptr::null(), count, &mut count, extensions.as_mut_ptr()),
+        )?;
+        let d3d12 = "XR_KHR_D3D12_enable";
+        if !extensions
+            .iter()
+            .take(count as usize)
+            .any(|e| c_name(&e.extension_name) == d3d12)
+        {
+            return Err(format!(
+                "the runtime of {} cannot work with Direct3D 12 (no {d3d12})",
+                manifest_path.display()
+            ));
+        }
+
+        let names = [xr::KHR_D3D12_ENABLE_EXTENSION_NAME.as_ptr() as *const c_char];
+        let create_info = xr::InstanceCreateInfo {
+            ty: xr::StructureType::INSTANCE_CREATE_INFO,
+            next: std::ptr::null(),
+            create_flags: xr::InstanceCreateFlags::EMPTY,
+            application_info: xr::ApplicationInfo {
+                application_name: fixed_name("vivr_host"),
+                application_version: 1,
+                engine_name: fixed_name("vivr_host"),
+                engine_version: 1,
+                api_version: xr::Version::new(1, 0, 0),
+            },
+            enabled_api_layer_count: 0,
+            enabled_api_layer_names: std::ptr::null(),
+            enabled_extension_count: names.len() as u32,
+            enabled_extension_names: names.as_ptr(),
+        };
+        let mut instance = xr::Instance::NULL;
+        check("xrCreateInstance", create(&create_info, &mut instance))?;
+        let api = match Api::load(gipa, instance) {
+            Ok(api) => api,
+            Err(e) => {
+                let mut f: Option<pfn::VoidFunction> = None;
+                gipa(instance, c"xrDestroyInstance".as_ptr(), &mut f);
+                if let Some(f) = f {
+                    let destroy: pfn::DestroyInstance = std::mem::transmute(f);
+                    destroy(instance);
+                }
+                return Err(e);
+            }
+        };
+        let mut props = xr::InstanceProperties {
+            ty: xr::StructureType::INSTANCE_PROPERTIES,
+            next: std::ptr::null_mut(),
+            runtime_version: xr::Version::new(0, 0, 0),
+            runtime_name: [0; xr::MAX_RUNTIME_NAME_SIZE],
+        };
+        let name = if (api.get_instance_properties)(instance, &mut props).into_raw() >= 0 {
+            let v = props.runtime_version;
+            format!(
+                "{} {}.{}.{}",
+                c_name(&props.runtime_name),
+                v.major(),
+                v.minor(),
+                v.patch()
+            )
+        } else {
+            "?".into()
+        };
+        let input = if config::get().controllers && pad::hooked() {
+            match input::Input::new(&api) {
+                Ok(i) => Some(i),
+                Err(e) => {
+                    log!("headset: the Quest controllers cannot be read: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Runtime {
+            api,
+            manifest: manifest_path.to_path_buf(),
+            name,
+            input,
+        })
+    }
+
+    /// The headset, when one is connected to this runtime.
+    unsafe fn system(&self) -> Result<Option<xr::SystemId>, String> {
+        let info = xr::SystemGetInfo {
+            ty: xr::StructureType::SYSTEM_GET_INFO,
+            next: std::ptr::null(),
+            form_factor: xr::FormFactor::HEAD_MOUNTED_DISPLAY,
+        };
+        let mut id = xr::SystemId::NULL;
+        match (self.api.get_system)(self.api.instance, &info, &mut id) {
+            xr::Result::ERROR_FORM_FACTOR_UNAVAILABLE => Ok(None),
+            r => check("xrGetSystem", r).map(|_| Some(id)),
+        }
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // SAFETY: the instance is ours and every session on it is gone (they borrow `self`).
+        unsafe {
+            if let Some(input) = self.input.take() {
+                input.destroy(&self.api);
+            }
+            (self.api.destroy_instance)(self.api.instance);
+        }
+    }
+}
+
+// --- Hotkeys -------------------------------------------------------------------------------------------
+
+const VK_CONTROL: i32 = 0x11;
+const VK_MENU: i32 = 0x12;
+const VK_PRIOR: i32 = 0x21;
+const VK_NEXT: i32 = 0x22;
+const VK_END: i32 = 0x23;
+const VK_HOME: i32 = 0x24;
+const VK_LEFT: i32 = 0x25;
+const VK_UP: i32 = 0x26;
+const VK_RIGHT: i32 = 0x27;
+const VK_DOWN: i32 = 0x28;
+const VK_INSERT: i32 = 0x2D;
+const VK_MULTIPLY: i32 = 0x6A;
+const VK_ADD: i32 = 0x6B;
+const VK_SUBTRACT: i32 = 0x6D;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    DelayUp,
+    DelayDown,
+    Smaller,
+    Bigger,
+    Recentre,
+    NextMode,
+    StereoToggle,
+    StereoMore,
+    StereoLess,
+    PanelToggle,
+    PanelBigger,
+    PanelSmaller,
+}
+
+const KEYS: [(i32, Action, bool); 12] = [
+    (VK_PRIOR, Action::DelayUp, false),
+    (VK_NEXT, Action::DelayDown, false),
+    (VK_LEFT, Action::Smaller, true),
+    (VK_RIGHT, Action::Bigger, true),
+    (VK_HOME, Action::Recentre, false),
+    (VK_END, Action::NextMode, false),
+    (VK_INSERT, Action::StereoToggle, false),
+    (VK_UP, Action::StereoMore, true),
+    (VK_DOWN, Action::StereoLess, true),
+    (VK_MULTIPLY, Action::PanelToggle, false),
+    (VK_ADD, Action::PanelBigger, true),
+    (VK_SUBTRACT, Action::PanelSmaller, true),
+];
+
+struct Keys {
+    held: [bool; KEYS.len()],
+    next_repeat: Instant,
+}
+
+fn key_down(vk: i32) -> bool {
+    // SAFETY: a plain call.
+    unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
+/// The window in front belongs to this process (the keys are for the game, not for another
+/// program).
+fn in_front() -> bool {
+    // SAFETY: plain calls; a null window gives no process.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+impl Keys {
+    fn new() -> Keys {
+        Keys {
+            held: [false; KEYS.len()],
+            next_repeat: Instant::now(),
+        }
+    }
+
+    /// Ctrl+Alt+key presses since the last call (the size keys repeat while held).
+    fn poll(&mut self) -> Vec<Action> {
+        let mut out = Vec::new();
+        let chord = key_down(VK_CONTROL) && key_down(VK_MENU) && in_front();
+        let now = Instant::now();
+        for (i, (vk, action, repeats)) in KEYS.iter().enumerate() {
+            let down = chord && key_down(*vk);
+            if down && !self.held[i] {
+                out.push(*action);
+                self.next_repeat = now + Duration::from_millis(400);
+            } else if down && *repeats && now >= self.next_repeat {
+                out.push(*action);
+                self.next_repeat = now + Duration::from_millis(60);
+            }
+            self.held[i] = down;
+        }
+        out
+    }
+}
+
+// --- The session ---------------------------------------------------------------------------------------
+
+/// Why a session ended, and what to do next.
+enum End {
+    /// Try a session again on the same runtime after this long.
+    Again(Duration),
+    /// Let go of the runtime too, and start over after this long.
+    Leave(Duration),
+}
+
+struct Chain {
+    handle: xr::Swapchain,
+    width: u32,
+    height: u32,
+    /// The size of the game pictures it was made for.
+    source: (u32, u32),
+    /// An image of it has been released: it may be shown.
+    released: bool,
+}
+
+/// The picture in the headset's swapchain now.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// The head pose the game drew it with, when known.
+    pose: Option<Pose>,
+    fov_deg: f32,
+    width: u32,
+    height: u32,
+    /// It is in the two eye swapchains (a picture for each eye), not in the one for both.
+    stereo: bool,
+    /// (0.5.12, pure alternate eyes) Each eye's picture is its own, drawn with its own head pose
+    /// (left, right); None: both eyes take `pose`.
+    eye_poses: Option<[Option<Pose>; 2]>,
+}
+
+#[derive(Default)]
+struct Stats {
+    /// `capture::FRAME_TAGGED` at the last report.
+    frame_tagged: u64,
+    frames: u32,
+    rendered: u32,
+    pictures: u32,
+    not_ready: u32,
+    no_label: u32,
+    vr_frames: u32,
+    presents: u64,
+    copies: u64,
+    skipped: u64,
+    /// Headset frames in which each hand (left, right) was placed.
+    hands: [u32; 2],
+    /// Pictures drawn for each eye apart, and the depth counters at the last report.
+    stereo_pictures: u32,
+    /// Of those, pictures the mod drew for one eye (alternate-eye stereo), and how many of them
+    /// had the other eye's own last picture for its gaps.
+    alternate_pictures: u32,
+    alternate_with_own: u32,
+    /// (0.5.12) Of those, drawn as pure alternate eyes (each eye its own picture).
+    alternate_pure: u32,
+    flat_for_no_depth: u32,
+    depth_copies: u64,
+    depth_submitted: u64,
+    evaluates: u64,
+    /// Interfaces drawn into the panel, and headset frames that showed it.
+    ui_pictures: u32,
+    ui_frames: u32,
+    ui_copies: u64,
+}
+
+struct Session<'a> {
+    rt: &'a Runtime,
+    device: ID3D12Device,
+    epoch: u64,
+    handle: xr::Session,
+    local: xr::Space,
+    view: xr::Space,
+    renderer: Renderer,
+    formats: Vec<i64>,
+    max_size: (u32, u32),
+    state: xr::SessionState,
+    /// A reference space changed (the runtime recentred): the head's position is not given to
+    /// the mod until then (0.5.5).
+    no_position_until: Option<Instant>,
+    /// For the log: the head's position is being withheld (session not focused).
+    position_held: bool,
+    /// Short cuts of the picture: what is needed to log them and to ride them out (0.5.11).
+    cuts: cuts::Cuts,
+    running: bool,
+    chain: Option<Chain>,
+    /// The swapchains of the stereo picture (left, right), and what they were made for (the
+    /// game picture's size and the settings' widest eye picture).
+    eyes: Option<[Chain; 2]>,
+    eye_key: (u32, u32, u32),
+    /// The swapchain of the interface panel, and when an interface was last drawn into it.
+    ui_chain: Option<Chain>,
+    ui_drawn_at: Option<Instant>,
+    /// Where the panel floats (follows the head lazily), and when it was last placed.
+    ui_follow: math::LazyFollow,
+    ui_placed_at: Option<Instant>,
+    /// The distance between the eyes, metres, as the runtime last said.
+    ipd: f32,
+    shown: Option<Shown>,
+    last_serial: u64,
+    history: Vec<(u32, Pose)>,
+    head: Option<Pose>,
+    /// The vertical field of view asked of the game (degrees).
+    game_fov_deg: f32,
+    pose_published: bool,
+    last_head_seq: u32,
+    frame_no: u32,
+    /// Showing the picture around the head (else the flat screen), and for how many pictures in
+    /// a row the mod has said otherwise.
+    vr: bool,
+    streak: u32,
+    anchor: Option<Pose>,
+    keys: Keys,
+    /// The controllers: read in this session, their pad so far, seen once, rumble sent.
+    controllers: bool,
+    mapper: Mapper,
+    /// The left hand's last good heading (`move_dir = hand`).
+    hand_yaw: Option<f32>,
+    controllers_seen: bool,
+    buzz: [input::Buzz; 2],
+    /// The spaces that follow the two controllers (left, right), and whether the hands were
+    /// published (to say once when they go).
+    hand_spaces: Option<[xr::Space; 2]>,
+    hands_published: bool,
+    hands_seen: bool,
+    stats: Stats,
+    stats_at: Instant,
+    checked_at: Instant,
+    manifest_checked_at: Instant,
+    started: Instant,
+}
+
+const IDENTITY: xr::Posef = xr::Posef {
+    orientation: xr::Quaternionf {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        w: 1.0,
+    },
+    position: xr::Vector3f {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    },
+};
+
+fn to_xr(p: Pose) -> xr::Posef {
+    xr::Posef {
+        orientation: xr::Quaternionf {
+            x: p.q[0],
+            y: p.q[1],
+            z: p.q[2],
+            w: p.q[3],
+        },
+        position: xr::Vector3f {
+            x: p.p[0],
+            y: p.p[1],
+            z: p.p[2],
+        },
+    }
+}
+
+fn from_xr(p: xr::Posef) -> Pose {
+    Pose {
+        q: [
+            p.orientation.x,
+            p.orientation.y,
+            p.orientation.z,
+            p.orientation.w,
+        ],
+        p: [p.position.x, p.position.y, p.position.z],
+    }
+}
+
+/// The present side no longer waits for reads of the headset thread.
+fn release_shared_reads() {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    shared.read_fence = None;
+    shared.busy_until = [0; SLOTS];
+    shared.next_read = 0;
+}
+
+fn shared_device() -> Option<(ID3D12Device, u64)> {
+    let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    shared.device.clone().map(|d| (d, shared.epoch))
+}
+
+fn shared_epoch() -> u64 {
+    SHARED.lock().unwrap_or_else(|e| e.into_inner()).epoch
+}
+
+impl<'a> Session<'a> {
+    unsafe fn create(
+        rt: &'a Runtime,
+        system: xr::SystemId,
+        device: &ID3D12Device,
+        epoch: u64,
+    ) -> Result<Session<'a>, String> {
+        let api = &rt.api;
+
+        let blank_view = xr::ViewConfigurationView {
+            ty: xr::StructureType::VIEW_CONFIGURATION_VIEW,
+            next: std::ptr::null_mut(),
+            recommended_image_rect_width: 0,
+            max_image_rect_width: 0,
+            recommended_image_rect_height: 0,
+            max_image_rect_height: 0,
+            recommended_swapchain_sample_count: 0,
+            max_swapchain_sample_count: 0,
+        };
+        let mut views = [blank_view, blank_view];
+        let mut count = 0u32;
+        check(
+            "xrEnumerateViewConfigurationViews",
+            (api.enumerate_view_configuration_views)(
+                api.instance,
+                system,
+                xr::ViewConfigurationType::PRIMARY_STEREO,
+                2,
+                &mut count,
+                views.as_mut_ptr(),
+            ),
+        )?;
+        let max_size = (
+            views[0].max_image_rect_width,
+            views[0].max_image_rect_height,
+        );
+
+        let mut requirements = xr::GraphicsRequirementsD3D12KHR {
+            ty: xr::StructureType::GRAPHICS_REQUIREMENTS_D3D12_KHR,
+            next: std::ptr::null_mut(),
+            adapter_luid: xr::platform::LUID {
+                LowPart: 0,
+                HighPart: 0,
+            },
+            min_feature_level: 0,
+        };
+        check(
+            "xrGetD3D12GraphicsRequirementsKHR",
+            (api.get_d3d12_graphics_requirements)(api.instance, system, &mut requirements),
+        )?;
+        let ours = device.GetAdapterLuid();
+        let theirs = requirements.adapter_luid;
+        if (ours.LowPart, ours.HighPart) != (theirs.LowPart, theirs.HighPart) {
+            return Err(format!(
+                "the headset is on another graphics card ({:08x}:{:08x}) than the game ({:08x}:{:08x}): both must use the same one",
+                theirs.HighPart, theirs.LowPart, ours.HighPart, ours.LowPart
+            ));
+        }
+
+        let renderer = Renderer::new(device)?;
+        let binding = xr::GraphicsBindingD3D12KHR {
+            ty: xr::StructureType::GRAPHICS_BINDING_D3D12_KHR,
+            next: std::ptr::null(),
+            device: device.as_raw(),
+            queue: renderer.queue().as_raw(),
+        };
+        let info = xr::SessionCreateInfo {
+            ty: xr::StructureType::SESSION_CREATE_INFO,
+            next: (&binding as *const xr::GraphicsBindingD3D12KHR).cast(),
+            create_flags: xr::SessionCreateFlags::EMPTY,
+            system_id: system,
+        };
+        let mut handle = xr::Session::NULL;
+        check(
+            "xrCreateSession",
+            (api.create_session)(api.instance, &info, &mut handle),
+        )?;
+
+        let now = Instant::now();
+        // From here on `Drop` undoes whatever was made.
+        let mut session = Session {
+            rt,
+            device: device.clone(),
+            epoch,
+            handle,
+            local: xr::Space::NULL,
+            view: xr::Space::NULL,
+            renderer,
+            formats: Vec::new(),
+            max_size,
+            state: xr::SessionState::UNKNOWN,
+            no_position_until: None,
+            position_held: false,
+            cuts: cuts::Cuts::default(),
+            running: false,
+            chain: None,
+            eyes: None,
+            eye_key: (0, 0, 0),
+            ui_chain: None,
+            ui_drawn_at: None,
+            ui_follow: math::LazyFollow::default(),
+            ui_placed_at: None,
+            ipd: 0.0,
+            shown: None,
+            last_serial: 0,
+            history: vec![(0, Pose::IDENTITY); HISTORY],
+            head: None,
+            game_fov_deg: 0.0,
+            pose_published: false,
+            last_head_seq: 0,
+            frame_no: 0,
+            vr: false,
+            streak: 0,
+            anchor: None,
+            keys: Keys::new(),
+            controllers: false,
+            mapper: Mapper::default(),
+            hand_yaw: None,
+            controllers_seen: false,
+            buzz: input::Buzz::new(),
+            hand_spaces: None,
+            hands_published: false,
+            hands_seen: false,
+            stats: Stats::default(),
+            stats_at: now,
+            checked_at: now,
+            manifest_checked_at: now,
+            started: now,
+        };
+        for (kind, space) in [
+            (xr::ReferenceSpaceType::LOCAL, &mut session.local),
+            (xr::ReferenceSpaceType::VIEW, &mut session.view),
+        ] {
+            let info = xr::ReferenceSpaceCreateInfo {
+                ty: xr::StructureType::REFERENCE_SPACE_CREATE_INFO,
+                next: std::ptr::null(),
+                reference_space_type: kind,
+                pose_in_reference_space: IDENTITY,
+            };
+            check(
+                "xrCreateReferenceSpace",
+                (api.create_reference_space)(handle, &info, space),
+            )?;
+        }
+        let mut count = 0u32;
+        check(
+            "xrEnumerateSwapchainFormats",
+            (api.enumerate_swapchain_formats)(handle, 0, &mut count, std::ptr::null_mut()),
+        )?;
+        let mut formats = vec![0i64; count as usize];
+        check(
+            "xrEnumerateSwapchainFormats",
+            (api.enumerate_swapchain_formats)(handle, count, &mut count, formats.as_mut_ptr()),
+        )?;
+        formats.truncate(count as usize);
+        session.formats = formats;
+        if let Some(input) = &rt.input {
+            match input.attach(api, handle) {
+                Ok(()) => {
+                    session.controllers = true;
+                    match input.spaces(api, handle) {
+                        Ok(spaces) => session.hand_spaces = Some(spaces),
+                        Err(e) => log!("headset: where the controllers are cannot be read in this session (the arms will not follow them): {e}"),
+                    }
+                }
+                Err(e) => {
+                    log!("headset: the Quest controllers cannot be read in this session: {e}")
+                }
+            }
+        }
+
+        // The present side waits for this session's reads from now on.
+        {
+            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            shared.read_fence = Some(session.renderer.read_fence().clone());
+            shared.busy_until = [0; SLOTS];
+            shared.next_read = 0;
+        }
+        log!(
+            "headset: session made (pictures up to {}x{} per eye; swapchain formats {:?})",
+            max_size.0,
+            max_size.1,
+            session.formats
+        );
+        Ok(session)
+    }
+
+    // --- Events ---
+
+    unsafe fn poll_events(&mut self) -> Option<End> {
+        let api = &self.rt.api;
+        loop {
+            let mut event = xr::EventDataBuffer {
+                ty: xr::StructureType::EVENT_DATA_BUFFER,
+                next: std::ptr::null(),
+                varying: [0; 4000],
+            };
+            if (api.poll_event)(api.instance, &mut event) != xr::Result::SUCCESS {
+                return None;
+            }
+            if event.ty == xr::StructureType::EVENT_DATA_INSTANCE_LOSS_PENDING {
+                log!("headset: the runtime is going away");
+                return Some(End::Leave(Duration::from_secs(5)));
+            }
+            if event.ty == xr::StructureType::EVENT_DATA_INTERACTION_PROFILE_CHANGED {
+                if let (true, Some(input)) = (self.controllers, &self.rt.input) {
+                    let profile = input.profile(api, self.handle);
+                    log!(
+                        "headset: controllers: {}",
+                        if profile.is_empty() {
+                            "none in use".to_string()
+                        } else {
+                            profile
+                        }
+                    );
+                }
+                continue;
+            }
+            if event.ty == xr::StructureType::EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING {
+                let changed = &*(&event as *const xr::EventDataBuffer)
+                    .cast::<xr::EventDataReferenceSpaceChangePending>();
+                if changed.session.into_raw() == self.handle.into_raw() {
+                    self.no_position_until = Some(Instant::now() + Duration::from_secs(1));
+                    log!(
+                        "headset: espacio de referencia cambiado (recentrado): {:?}; the head's position is not given to the mod for 1 s",
+                        changed.reference_space_type
+                    );
+                }
+                continue;
+            }
+            if event.ty != xr::StructureType::EVENT_DATA_SESSION_STATE_CHANGED {
+                continue;
+            }
+            let changed =
+                &*(&event as *const xr::EventDataBuffer).cast::<xr::EventDataSessionStateChanged>();
+            if changed.session.into_raw() != self.handle.into_raw() {
+                continue;
+            }
+            let was = self.state;
+            self.state = changed.state;
+            log!("headset: session state {:?}", self.state);
+            // A focus taken away for a moment (the runtime's own overlay) is a cut the player
+            // may see: logged with the clock, and the head's place is still given for a while.
+            let now = Instant::now();
+            if was == xr::SessionState::FOCUSED && self.state != xr::SessionState::FOCUSED {
+                self.cuts.unfocused_at = Some(now);
+                cut!(
+                    self.cuts,
+                    "el visor quita el foco a la sesion (estado {:?})",
+                    self.state
+                );
+            } else if self.state == xr::SessionState::FOCUSED {
+                if let Some(t) = self.cuts.unfocused_at.take() {
+                    cut!(
+                        self.cuts,
+                        "el visor devuelve el foco tras {} ms",
+                        now.duration_since(t).as_millis()
+                    );
+                }
+            }
+            match self.state {
+                xr::SessionState::READY => {
+                    let info = xr::SessionBeginInfo {
+                        ty: xr::StructureType::SESSION_BEGIN_INFO,
+                        next: std::ptr::null(),
+                        primary_view_configuration_type: xr::ViewConfigurationType::PRIMARY_STEREO,
+                    };
+                    match check("xrBeginSession", (api.begin_session)(self.handle, &info)) {
+                        Ok(_) => self.running = true,
+                        Err(e) => {
+                            log!("headset: {e}");
+                            return Some(End::Again(Duration::from_secs(10)));
+                        }
+                    }
+                }
+                xr::SessionState::STOPPING => {
+                    self.running = false;
+                    self.idle();
+                    if let Err(e) = check("xrEndSession", (api.end_session)(self.handle)) {
+                        log!("headset: {e}");
+                        return Some(End::Again(Duration::from_secs(10)));
+                    }
+                }
+                xr::SessionState::EXITING => return Some(End::Again(Duration::from_secs(15))),
+                xr::SessionState::LOSS_PENDING => return Some(End::Leave(Duration::from_secs(5))),
+                _ => {}
+            }
+        }
+    }
+
+    /// No pictures are shown: none are asked of the present side, and the mod is told the head
+    /// is gone.
+    fn idle(&mut self) {
+        capture::WANT_FRAMES.store(false, Ordering::Relaxed);
+        depth::XR_WANTS.store(false, Ordering::Relaxed);
+        if self.pose_published {
+            self.pose_published = false;
+            shm::unpublish_pose();
+        }
+        if self.hands_published {
+            self.hands_published = false;
+            shm::unpublish_hands();
+        }
+    }
+
+    /// Things looked at about once a second: the settings file, and reasons to end the session.
+    fn housekeeping(&mut self) -> Option<End> {
+        let now = Instant::now();
+        if now.duration_since(self.checked_at) < Duration::from_secs(1) {
+            return None;
+        }
+        self.checked_at = now;
+        if DISABLED.load(Ordering::Relaxed) {
+            return Some(End::Leave(Duration::ZERO));
+        }
+        config::load(false);
+        if !config::get().enabled {
+            log!("headset: switched off in the settings");
+            return Some(End::Leave(Duration::from_secs(1)));
+        }
+        if shared_epoch() != self.epoch {
+            log!("headset: the game has a new graphics device: the session is made again");
+            return Some(End::Again(Duration::from_millis(500)));
+        }
+        if now.duration_since(self.manifest_checked_at) >= Duration::from_secs(10) {
+            self.manifest_checked_at = now;
+            if active_manifest().is_some_and(|m| m != self.rt.manifest) {
+                log!("headset: the active OpenXR runtime has changed");
+                return Some(End::Leave(Duration::from_secs(1)));
+            }
+        }
+        None
+    }
+
+    // --- One headset frame ---
+
+    unsafe fn locate_head(&self, time: xr::Time) -> Result<(Option<Pose>, bool), String> {
+        let mut location = xr::SpaceLocation {
+            ty: xr::StructureType::SPACE_LOCATION,
+            next: std::ptr::null_mut(),
+            location_flags: xr::SpaceLocationFlags::EMPTY,
+            pose: IDENTITY,
+        };
+        check(
+            "xrLocateSpace",
+            (self.rt.api.locate_space)(self.view, self.local, time, &mut location),
+        )?;
+        let flags = location.location_flags.into_raw();
+        let pose = from_xr(location.pose);
+        let oriented = flags & xr::SpaceLocationFlags::ORIENTATION_VALID.into_raw() != 0
+            && math::is_unit(pose.q);
+        let placed = flags & xr::SpaceLocationFlags::POSITION_VALID.into_raw() != 0
+            && pose.p.iter().all(|v| v.is_finite());
+        Ok((
+            oriented.then_some(Pose {
+                q: pose.q,
+                p: if placed { pose.p } else { [0.0; 3] },
+            }),
+            placed,
+        ))
+    }
+
+    /// The distance between the eyes and the headset's vertical field of view (radians), when
+    /// the runtime says.
+    unsafe fn locate_eyes(&self, time: xr::Time) -> Option<(f32, f32)> {
+        let info = xr::ViewLocateInfo {
+            ty: xr::StructureType::VIEW_LOCATE_INFO,
+            next: std::ptr::null(),
+            view_configuration_type: xr::ViewConfigurationType::PRIMARY_STEREO,
+            display_time: time,
+            space: self.view,
+        };
+        let mut state = xr::ViewState {
+            ty: xr::StructureType::VIEW_STATE,
+            next: std::ptr::null_mut(),
+            view_state_flags: xr::ViewStateFlags::EMPTY,
+        };
+        let blank = xr::View {
+            ty: xr::StructureType::VIEW,
+            next: std::ptr::null_mut(),
+            pose: IDENTITY,
+            fov: xr::Fovf {
+                angle_left: 0.0,
+                angle_right: 0.0,
+                angle_up: 0.0,
+                angle_down: 0.0,
+            },
+        };
+        let mut views = [blank, blank];
+        let mut count = 0u32;
+        let r = (self.rt.api.locate_views)(
+            self.handle,
+            &info,
+            &mut state,
+            2,
+            &mut count,
+            views.as_mut_ptr(),
+        );
+        if r.into_raw() < 0 || count < 2 {
+            return None;
+        }
+        let (a, b) = (views[0].pose.position, views[1].pose.position);
+        let ipd = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
+        let vertical = views
+            .iter()
+            .map(|v| v.fov.angle_up - v.fov.angle_down)
+            .fold(0.0f32, f32::max);
+        (ipd.is_finite() && vertical.is_finite() && vertical > 0.1).then_some((ipd, vertical))
+    }
+
+    /// Publishes the head for the mod and remembers it by its sequence number.
+    fn publish(
+        &mut self,
+        cfg: &Config,
+        head: Option<Pose>,
+        placed: bool,
+        eyes: Option<(f32, f32)>,
+    ) {
+        let wanted = if cfg.fov_v_deg > 0.0 {
+            cfg.fov_v_deg
+        } else {
+            match eyes {
+                Some((_, vertical)) => vertical.to_degrees() * cfg.fov_margin,
+                None => 0.0,
+            }
+        };
+        let mut flags = 0;
+        let mut fov = [0.0f32; 4];
+        if wanted > 0.0 {
+            // What the mod will set: it clamps the same way.
+            self.game_fov_deg = wanted.clamp(GAME_FOV_MIN, GAME_FOV_MAX);
+            let half_v = self.game_fov_deg.to_radians() * 0.5;
+            let half_h = (half_v.tan() * 16.0 / 9.0).atan();
+            fov = [-half_h, half_h, half_v, -half_v];
+            flags |= shm::FLAG_FOV;
+        }
+        let pose = head.unwrap_or(Pose::IDENTITY);
+        // Out of focus (headset off, the runtime's menu) or just after a recentre, the head's
+        // position means nothing for the player: the orientation still goes, the position not
+        // (0.5.5).
+        let focused = self.state == xr::SessionState::FOCUSED;
+        let recentring = self.no_position_until.is_some_and(|t| Instant::now() < t);
+        // (0.5.11) A focus lost for a moment only (under cuts::FOCUS_GRACE) keeps the place.
+        let hold = self.cuts.focus_withheld(focused, Instant::now()) || recentring;
+        if hold != self.position_held {
+            self.position_held = hold;
+            log!(
+                "headset: the head's position {} the mod ({})",
+                if hold {
+                    "is no longer given to"
+                } else {
+                    "is given again to"
+                },
+                if !focused {
+                    "session not focused"
+                } else if recentring {
+                    "recentre"
+                } else {
+                    "focused"
+                }
+            );
+        }
+        if head.is_some() {
+            flags |= shm::FLAG_ORIENTATION;
+            if placed && !hold {
+                flags |= shm::FLAG_POSITION;
+            }
+        }
+        self.frame_no = self.frame_no.wrapping_add(1);
+        let seq = shm::publish_pose(&shm::PoseSample {
+            flags,
+            time_us: self.started.elapsed().as_micros() as u64,
+            orient: pose.q,
+            pos: pose.p,
+            ipd: eyes.map_or(0.0, |e| e.0),
+            fov,
+            frame: self.frame_no,
+        });
+        self.pose_published = true;
+        self.last_head_seq = seq;
+        if seq != 0 && head.is_some() {
+            self.history[(seq as usize >> 1) % HISTORY] = (seq, pose);
+        }
+        self.head = head;
+    }
+
+    fn pose_of(&self, seq: u32) -> Option<Pose> {
+        if seq == 0 {
+            return None;
+        }
+        let (stored, pose) = self.history[(seq as usize >> 1) % HISTORY];
+        (stored == seq).then_some(pose)
+    }
+
+    fn hotkeys(&mut self, cfg: &Config) {
+        if !cfg.hotkeys {
+            return;
+        }
+        for action in self.keys.poll() {
+            match action {
+                Action::DelayUp | Action::DelayDown => {
+                    let c = config::update(|c| {
+                        c.delay_frames = if action == Action::DelayUp {
+                            c.delay_frames + 1
+                        } else {
+                            c.delay_frames.saturating_sub(1)
+                        }
+                    });
+                    log!(
+                        "hotkey: delay_frames = {} (to keep it, write it in vivr_host.toml)",
+                        c.delay_frames
+                    );
+                }
+                Action::Smaller | Action::Bigger => {
+                    let c = config::update(|c| {
+                        c.image_scale += if action == Action::Bigger {
+                            0.01
+                        } else {
+                            -0.01
+                        }
+                    });
+                    log!(
+                        "hotkey: image_scale = {:.2} (to keep it, write it in vivr_host.toml)",
+                        c.image_scale
+                    );
+                }
+                Action::Recentre => {
+                    self.anchor = None;
+                    log!("hotkey: the flat screen is hung in front again");
+                }
+                Action::NextMode => {
+                    let c = config::update(|c| {
+                        c.mode = match c.mode {
+                            Mode::Auto => Mode::Screen,
+                            Mode::Screen => Mode::Vr,
+                            Mode::Vr => Mode::Auto,
+                        }
+                    });
+                    log!("hotkey: mode = {:?}", c.mode);
+                }
+                Action::StereoToggle => {
+                    let c = config::update(|c| c.stereo = !c.stereo);
+                    log!(
+                        "hotkey: stereo = {} (to keep it, write it in vivr_host.toml)",
+                        c.stereo
+                    );
+                }
+                Action::PanelToggle => {
+                    let c = config::update(|c| c.ui_panel = !c.ui_panel);
+                    log!(
+                        "hotkey: ui_panel = {} (to keep it, write it in vivr_host.toml)",
+                        c.ui_panel
+                    );
+                }
+                Action::PanelBigger | Action::PanelSmaller => {
+                    let c = config::update(|c| {
+                        c.ui_width *= if action == Action::PanelBigger {
+                            1.03
+                        } else {
+                            1.0 / 1.03
+                        }
+                    });
+                    log!(
+                        "hotkey: ui_width = {:.2} m (to keep it, write it in vivr_host.toml)",
+                        c.ui_width
+                    );
+                }
+                Action::StereoMore | Action::StereoLess => {
+                    let c = config::update(|c| {
+                        c.stereo_strength += if action == Action::StereoMore {
+                            0.1
+                        } else {
+                            -0.1
+                        }
+                    });
+                    log!(
+                        "hotkey: stereo_strength = {:.1} (to keep it, write it in vivr_host.toml)",
+                        c.stereo_strength
+                    );
+                }
+            }
+        }
+    }
+
+    /// The controllers become the game's pad, and the game's rumble goes to them. Returns what
+    /// they say now (`None`: the runtime gives them to no one).
+    unsafe fn read_controllers(&mut self, cfg: &Config) -> Result<Option<Touch>, String> {
+        let Some(input) = self.rt.input.as_ref().filter(|_| self.controllers) else {
+            return Ok(None);
+        };
+        let api = &self.rt.api;
+        let touch = input.read(api, self.handle)?;
+        if touch.is_some() && !self.controllers_seen {
+            self.controllers_seen = true;
+            log!("headset: the Quest controllers are in use: they now act as the game's pad 1");
+        }
+        if !self.controllers_seen {
+            return Ok(touch);
+        }
+        // Once seen, the pad stays plugged in (still, while the controllers say nothing) until
+        // the session ends: a pad that comes and goes would pause the game.
+        let now_ms = self.started.elapsed().as_millis() as u64;
+        let mapped = touch.map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
+        pad::set(Some(mapped.unwrap_or_default()));
+        let (low, high) = pad::rumble();
+        let strength = if touch.is_some() {
+            [low * cfg.vibration, high * cfg.vibration]
+        } else {
+            [0.0; 2]
+        };
+        input.vibrate(
+            api,
+            self.handle,
+            crate::holster::with_buzz(strength),
+            &mut self.buzz,
+        );
+        Ok(touch)
+    }
+
+    /// Publishes where the two controllers are at `time` (the head's time), for the mod's arms.
+    unsafe fn publish_hands(&mut self, touch: Option<Touch>, time: xr::Time) {
+        let (Some(input), Some(spaces)) = (self.rt.input.as_ref(), self.hand_spaces.as_ref())
+        else {
+            return;
+        };
+        let mut hands = match touch {
+            Some(_) => input.locate(&self.rt.api, spaces, self.local, time),
+            None => [shm::Hand::default(); 2],
+        };
+        if let Some(t) = touch {
+            (hands[0].trigger, hands[0].grip, hands[0].buttons) =
+                (t.left_trigger, t.left_grip, t.buttons[0]);
+            (hands[1].trigger, hands[1].grip, hands[1].buttons) =
+                (t.right_trigger, t.right_grip, t.buttons[1]);
+        }
+        let any = hands.iter().any(|h| h.flags != 0);
+        if any && !self.hands_seen {
+            self.hands_seen = true;
+            log!(
+                "headset: the controllers are placed (left at {:.2?}, right at {:.2?}; head at {:.2?}): published for the mod's arms",
+                hands[0].pos,
+                hands[1].pos,
+                self.head.map_or([0.0; 3], |h| h.p)
+            );
+        }
+        if any || self.hands_published {
+            let stick = touch
+                .map(|t| t.right_stick)
+                .filter(|s| s.iter().all(|v| v.is_finite()));
+            let left_stick = touch
+                .map(|t| t.left_stick)
+                .filter(|s| s.iter().all(|v| v.is_finite()));
+            shm::publish_hands(
+                &hands,
+                stick,
+                left_stick,
+                touch.is_some(),
+                self.started.elapsed().as_micros() as u64,
+                self.last_head_seq,
+                self.frame_no,
+            );
+            self.hands_published = any;
+        }
+        self.stats.hands[0] += u32::from(hands[0].flags & shm::HAND_POSITION != 0);
+        self.stats.hands[1] += u32::from(hands[1].flags & shm::HAND_POSITION != 0);
+        self.hand_turn(touch.is_some().then_some(hands[0]));
+    }
+
+    /// The left hand's heading from the head's, for the pad (`move_dir = hand`). A hand that
+    /// points nearly straight up or down keeps its last good heading.
+    fn hand_turn(&mut self, left: Option<shm::Hand>) {
+        let head = self.head.and_then(|h| math::flat_yaw(h.q));
+        let hand = left
+            .filter(|h| h.flags & shm::HAND_ORIENTATION != 0 && math::is_unit(h.orient))
+            .and_then(|h| match math::flat_yaw(h.orient) {
+                Some(y) => {
+                    self.hand_yaw = Some(y);
+                    Some(y)
+                }
+                None => self.hand_yaw,
+            });
+        if left.is_none() {
+            self.hand_yaw = None;
+        }
+        pad::set_hand_turn(match (hand, head) {
+            (Some(a), Some(b)) => Some(crate::padmap::hand_turn(a, b)),
+            _ => None,
+        });
+    }
+
+    unsafe fn drop_chain(&mut self) {
+        self.renderer.clear_targets();
+        if let Some(chain) = self.chain.take() {
+            (self.rt.api.destroy_swapchain)(chain.handle);
+        }
+        if self.shown.is_some_and(|s| !s.stereo) {
+            self.shown = None;
+        }
+    }
+
+    unsafe fn drop_ui(&mut self) {
+        self.renderer.clear_ui_targets();
+        if let Some(chain) = self.ui_chain.take() {
+            (self.rt.api.destroy_swapchain)(chain.handle);
+        }
+        self.ui_drawn_at = None;
+    }
+
+    /// The panel's swapchain for interfaces of `width` x `height`, `pixels` wide.
+    unsafe fn ensure_ui(&mut self, width: u32, height: u32, pixels: u32) -> Result<(), String> {
+        let h = ((u64::from(height.max(1)) * u64::from(pixels)) / u64::from(width.max(1))).max(1)
+            as u32;
+        let (w, h) = math::fit(pixels, h, self.max_size.0, self.max_size.1);
+        if self
+            .ui_chain
+            .as_ref()
+            .is_some_and(|c| c.source == (width, height) && c.width == w)
+        {
+            return Ok(());
+        }
+        self.drop_ui();
+        let Some(format) = math::choose_format(&self.formats) else {
+            return Err(format!(
+                "the runtime offers no 8-bit colour format for the panel (it offers {:?})",
+                self.formats
+            ));
+        };
+        let (handle, raw) = self.make_swapchain(format, w, h)?;
+        self.ui_chain = Some(Chain {
+            handle,
+            width: w,
+            height: h,
+            source: (width, height),
+            released: false,
+        });
+        self.renderer
+            .set_ui_targets(&raw, DXGI_FORMAT(format as i32), w, h)?;
+        log!("headset: interface panel: swapchain of {w}x{h}, format {format}, {} images, for the game's interface of {width}x{height}", raw.len());
+        Ok(())
+    }
+
+    unsafe fn drop_eyes(&mut self) {
+        self.renderer.clear_eye_targets();
+        if let Some(eyes) = self.eyes.take() {
+            for eye in eyes {
+                (self.rt.api.destroy_swapchain)(eye.handle);
+            }
+        }
+        if self.shown.is_some_and(|s| s.stereo) {
+            self.shown = None;
+        }
+    }
+
+    /// A swapchain of `width` x `height` and its images; nothing is left behind on failure.
+    unsafe fn make_swapchain(
+        &self,
+        format: i64,
+        width: u32,
+        height: u32,
+    ) -> Result<(xr::Swapchain, Vec<*mut c_void>), String> {
+        let api = &self.rt.api;
+        let info = xr::SwapchainCreateInfo {
+            ty: xr::StructureType::SWAPCHAIN_CREATE_INFO,
+            next: std::ptr::null(),
+            create_flags: xr::SwapchainCreateFlags::EMPTY,
+            usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT
+                | xr::SwapchainUsageFlags::SAMPLED,
+            format,
+            sample_count: 1,
+            width,
+            height,
+            face_count: 1,
+            array_size: 1,
+            mip_count: 1,
+        };
+        let mut handle = xr::Swapchain::NULL;
+        check(
+            "xrCreateSwapchain",
+            (api.create_swapchain)(self.handle, &info, &mut handle),
+        )?;
+        let images = (|| {
+            let mut count = 0u32;
+            check(
+                "xrEnumerateSwapchainImages",
+                (api.enumerate_swapchain_images)(handle, 0, &mut count, std::ptr::null_mut()),
+            )?;
+            let mut images = vec![
+                xr::SwapchainImageD3D12KHR {
+                    ty: xr::StructureType::SWAPCHAIN_IMAGE_D3D12_KHR,
+                    next: std::ptr::null_mut(),
+                    texture: std::ptr::null_mut(),
+                };
+                count as usize
+            ];
+            check(
+                "xrEnumerateSwapchainImages",
+                (api.enumerate_swapchain_images)(
+                    handle,
+                    count,
+                    &mut count,
+                    images.as_mut_ptr().cast(),
+                ),
+            )?;
+            Ok::<Vec<*mut c_void>, String>(
+                images
+                    .iter()
+                    .take(count as usize)
+                    .map(|i| i.texture)
+                    .collect(),
+            )
+        })();
+        match images {
+            Ok(raw) => Ok((handle, raw)),
+            Err(e) => {
+                (api.destroy_swapchain)(handle);
+                Err(e)
+            }
+        }
+    }
+
+    /// The two headset swapchains (left, right) of the stereo picture, for game pictures of
+    /// `width` x `height`, each at most `widest` pixels wide (0: as the game's).
+    unsafe fn ensure_eyes(&mut self, width: u32, height: u32, widest: u32) -> Result<(), String> {
+        let key = (width, height, widest);
+        if self.eyes.is_some() && self.eye_key == key {
+            return Ok(());
+        }
+        self.drop_eyes();
+        let (mut w, mut h) = (width.max(1), height.max(1));
+        if widest > 0 && w > widest {
+            h = ((u64::from(h) * u64::from(widest)) / u64::from(w)).max(1) as u32;
+            w = widest;
+        }
+        let (w, h) = math::fit(w, h, self.max_size.0, self.max_size.1);
+        let Some(format) = math::choose_format(&self.formats) else {
+            return Err(format!(
+                "the runtime offers no 8-bit colour format for its pictures (it offers {:?})",
+                self.formats
+            ));
+        };
+        let (left, left_raw) = self.make_swapchain(format, w, h)?;
+        let (right, right_raw) = match self.make_swapchain(format, w, h) {
+            Ok(r) => r,
+            Err(e) => {
+                (self.rt.api.destroy_swapchain)(left);
+                return Err(e);
+            }
+        };
+        let chain = |handle| Chain {
+            handle,
+            width: w,
+            height: h,
+            source: (width, height),
+            released: false,
+        };
+        // Owned from here: a failure below destroys them through `drop_eyes`.
+        self.eyes = Some([chain(left), chain(right)]);
+        self.eye_key = key;
+        self.renderer
+            .set_eye_targets([&left_raw, &right_raw], DXGI_FORMAT(format as i32), w, h)?;
+        log!(
+            "headset: stereo: two swapchains of {w}x{h} (left, right), format {format}, {} images each, for game pictures of {width}x{height}",
+            left_raw.len()
+        );
+        Ok(())
+    }
+
+    /// How each eye's picture is made from `frame` and its depth.
+    fn stereo_of(&self, cfg: &Config, frame: &Frame) -> Stereo {
+        let fov_deg = if frame.fov_deg >= GAME_FOV_MIN * 0.5 {
+            frame.fov_deg
+        } else {
+            self.game_fov_deg.max(GAME_FOV_MIN)
+        };
+        // The picture as the game drew it (not as `image_scale` shows it).
+        let (th, _) =
+            math::fov_tangents(fov_deg, frame.width, frame.height, cfg.fov_horizontal, 1.0);
+        Stereo {
+            k: math::stereo_shift(self.ipd * cfg.stereo_strength, cfg.stereo_near, th),
+            max_shift: cfg.stereo_max,
+            steps: cfg.stereo_steps,
+            inverted: true,
+            show_depth: cfg.stereo_show_depth,
+            bars: cfg.stereo_bars,
+            fill: cfg.stereo_fill,
+            fill_margin_px: cfg.stereo_fill_margin,
+            fill_blur_px: cfg.stereo_fill_blur,
+            alternate: cfg.stereo_alternate,
+            pure: cfg.stereo_alternate && cfg.stereo_alternate_pure,
+        }
+    }
+
+    /// The headset swapchain for game pictures of `width` x `height`.
+    unsafe fn ensure_chain(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if self
+            .chain
+            .as_ref()
+            .is_some_and(|c| c.source == (width, height))
+        {
+            return Ok(());
+        }
+        self.drop_chain();
+        let api = &self.rt.api;
+        let (w, h) = math::fit(width, height, self.max_size.0, self.max_size.1);
+        let Some(format) = math::choose_format(&self.formats) else {
+            return Err(format!(
+                "the runtime offers no 8-bit colour format for its pictures (it offers {:?})",
+                self.formats
+            ));
+        };
+        let info = xr::SwapchainCreateInfo {
+            ty: xr::StructureType::SWAPCHAIN_CREATE_INFO,
+            next: std::ptr::null(),
+            create_flags: xr::SwapchainCreateFlags::EMPTY,
+            usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT
+                | xr::SwapchainUsageFlags::SAMPLED,
+            format,
+            sample_count: 1,
+            width: w,
+            height: h,
+            face_count: 1,
+            array_size: 1,
+            mip_count: 1,
+        };
+        let mut handle = xr::Swapchain::NULL;
+        check(
+            "xrCreateSwapchain",
+            (api.create_swapchain)(self.handle, &info, &mut handle),
+        )?;
+        // Owned from here: a failure below destroys it through `drop_chain`.
+        self.chain = Some(Chain {
+            handle,
+            width: w,
+            height: h,
+            source: (width, height),
+            released: false,
+        });
+        let mut count = 0u32;
+        check(
+            "xrEnumerateSwapchainImages",
+            (api.enumerate_swapchain_images)(handle, 0, &mut count, std::ptr::null_mut()),
+        )?;
+        let mut images = vec![
+            xr::SwapchainImageD3D12KHR {
+                ty: xr::StructureType::SWAPCHAIN_IMAGE_D3D12_KHR,
+                next: std::ptr::null_mut(),
+                texture: std::ptr::null_mut(),
+            };
+            count as usize
+        ];
+        check(
+            "xrEnumerateSwapchainImages",
+            (api.enumerate_swapchain_images)(handle, count, &mut count, images.as_mut_ptr().cast()),
+        )?;
+        let raw: Vec<*mut c_void> = images
+            .iter()
+            .take(count as usize)
+            .map(|i| i.texture)
+            .collect();
+        self.renderer
+            .set_targets(&raw, DXGI_FORMAT(format as i32), w, h)?;
+        log!("headset: swapchain of {w}x{h}, format {format}, {} images, for game pictures of {width}x{height}", raw.len());
+        Ok(())
+    }
+
+    /// Draws the newest game picture into the headset swapchain (or, in stereo, a picture for
+    /// each eye into the two eye swapchains), when there is a new one.
+    unsafe fn take_picture(&mut self, cfg: &Config) -> Result<(), String> {
+        let (width, height, has_depth, ui_size, serial, fov_deg, head_driven) = {
+            let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            match &shared.latest {
+                Some(f) if f.serial != self.last_serial => (
+                    f.width,
+                    f.height,
+                    f.depth.is_some(),
+                    f.ui.as_ref().map(|u| (u.width, u.height)),
+                    f.serial,
+                    f.fov_deg,
+                    f.head_driven,
+                ),
+                _ => return Ok(()),
+            }
+        };
+        let around = match cfg.mode {
+            Mode::Screen => false,
+            Mode::Vr => true,
+            Mode::Auto => self.vr,
+        };
+        let now = Instant::now();
+        if let Some(t) = self.cuts.last_picture.replace(now) {
+            let gap = now.duration_since(t);
+            if gap > cuts::PICTURE_GAP && around {
+                cut!(
+                    self.cuts,
+                    "el juego tardo {} ms en dar otra imagen",
+                    gap.as_millis()
+                );
+            }
+        }
+        // (0.5.11) A picture the game drew with ANOTHER camera while the mod drives the view:
+        // some game script switched script cameras off, and until the mod takes the screen back
+        // (its next timer run) the game draws its own third-person camera. Such a picture has
+        // that camera's field of view, far from the VR camera's: it is left out, and the last
+        // VR picture stays (the headset keeps turning it with the head), for a while at most.
+        if around && head_driven && fov_deg > 0.0 {
+            let last = self.cuts.last_fov;
+            let foreign = last > 0.0 && (fov_deg - last).abs() > cuts::FOV_JUMP_DEG;
+            match (foreign, self.cuts.foreign_since) {
+                (true, None) => {
+                    self.cuts.foreign_since = Some(now);
+                    self.cuts.foreign_n = 1;
+                    self.cuts.foreign_fov = fov_deg;
+                    self.last_serial = serial;
+                    return Ok(());
+                }
+                (true, Some(t)) if now.duration_since(t) < cuts::FOREIGN_HOLD => {
+                    self.cuts.foreign_n += 1;
+                    self.last_serial = serial;
+                    return Ok(());
+                }
+                (true, Some(t)) => {
+                    // Lasting: a real change of the camera's field of view; shown from now on.
+                    self.cuts.foreign_since = None;
+                    cut!(
+                        self.cuts,
+                        "imagenes con otro campo de vision ({:.0} en vez de {:.0}) durante {} ms: se toman como un cambio real y se muestran",
+                        fov_deg,
+                        last,
+                        now.duration_since(t).as_millis()
+                    );
+                }
+                (false, Some(t)) => {
+                    self.cuts.foreign_since = None;
+                    self.cuts.foreign_hidden += self.cuts.foreign_n;
+                    cut!(
+                        self.cuts,
+                        "{} imagenes de OTRA camara del juego (campo de vision {:.0}, el de la VR {:.0}) NO se mostraron ({} ms; tercera persona tapada)",
+                        self.cuts.foreign_n,
+                        self.cuts.foreign_fov,
+                        last,
+                        now.duration_since(t).as_millis()
+                    );
+                }
+                (false, None) => {}
+            }
+            self.cuts.last_fov = fov_deg;
+        } else if !(around && head_driven) {
+            // The mod is not driving the view: the next VR picture sets the field of view again.
+            self.cuts.last_fov = 0.0;
+            self.cuts.foreign_since = None;
+        }
+        // A picture for each eye while the picture is shown around the head, its depth is there
+        // and the runtime says how far apart the eyes are.
+        let wants_stereo = cfg.stereo && around && (0.04..0.09).contains(&self.ipd);
+        let stereo = wants_stereo && has_depth;
+        if wants_stereo && !has_depth {
+            // (0.5.11) One or two pictures without their depth: the last stereo picture stays
+            // rather than the view going flat for a picture.
+            self.cuts.no_depth_run += 1;
+            if self.cuts.no_depth_run <= cuts::FLAT_SKIP
+                && self.shown.is_some_and(|s| s.stereo)
+                && self.eyes.is_some()
+            {
+                self.cuts.no_depth_skipped += 1;
+                self.last_serial = serial;
+                return Ok(());
+            }
+            self.stats.flat_for_no_depth += 1;
+        } else if has_depth {
+            self.cuts.no_depth_run = 0;
+        }
+        if stereo {
+            self.ensure_eyes(width, height, cfg.stereo_width)?;
+        } else {
+            self.ensure_chain(width, height)?;
+        }
+        // The interface on its panel: only while the picture is around the head.
+        let ui_wanted = match ui_size {
+            Some((w, h)) if cfg.ui_panel && around => match self.ensure_ui(w, h, cfg.ui_pixels) {
+                Ok(()) => true,
+                Err(e) => {
+                    log!("headset: no interface panel: {e}");
+                    config::update(|c| c.ui_panel = false);
+                    false
+                }
+            },
+            _ => false,
+        };
+        if !self.renderer.ready() {
+            self.stats.not_ready += 1;
+            return Ok(());
+        }
+        let api = &self.rt.api;
+        let mut handles: Vec<xr::Swapchain> =
+            match (stereo, self.eyes.as_ref(), self.chain.as_ref()) {
+                (true, Some(eyes), _) => vec![eyes[0].handle, eyes[1].handle],
+                (false, _, Some(chain)) => vec![chain.handle],
+                _ => return Ok(()),
+            };
+        let ui_handle = self
+            .ui_chain
+            .as_ref()
+            .filter(|_| ui_wanted)
+            .map(|c| c.handle);
+        if let Some(h) = ui_handle {
+            handles.push(h);
+        }
+
+        let mut indices = [0usize; 3];
+        for (i, handle) in handles.iter().enumerate() {
+            let mut index = 0u32;
+            check(
+                "xrAcquireSwapchainImage",
+                (api.acquire_swapchain_image)(*handle, std::ptr::null(), &mut index),
+            )?;
+            let wait = xr::SwapchainImageWaitInfo {
+                ty: xr::StructureType::SWAPCHAIN_IMAGE_WAIT_INFO,
+                next: std::ptr::null(),
+                timeout: xr::Duration::from_nanos(2_000_000_000),
+            };
+            if check(
+                "xrWaitSwapchainImage",
+                (api.wait_swapchain_image)(*handle, &wait),
+            )? == xr::Result::TIMEOUT_EXPIRED
+            {
+                return Err(
+                    "xrWaitSwapchainImage: the runtime did not hand over an image in 2 s".into(),
+                );
+            }
+            indices[i] = index as usize;
+        }
+
+        // Taken only now: from here to the draw nothing can fail, and the draw signals the read
+        // fence in every case, so the present side never waits for a read that is not coming.
+        let mut other: Option<Frame> = None;
+        let taken: Option<(Frame, ID3D12Fence, u64)> = {
+            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            match (
+                shared.epoch == self.epoch,
+                shared.latest.clone(),
+                shared.copy_fence.clone(),
+            ) {
+                (true, Some(frame), Some(fence)) => {
+                    shared.next_read += 1;
+                    let value = shared.next_read;
+                    shared.busy_until[frame.slot] = value;
+                    // Alternate-eye stereo: the other eye's own last picture is read too.
+                    if stereo && cfg.stereo_alternate && frame.eye != 0 {
+                        if let Some(o) = shared.other.clone().filter(|o| o.slot != frame.slot) {
+                            shared.busy_until[o.slot] = value;
+                            other = Some(o);
+                        }
+                    }
+                    Some((frame, fence, value))
+                }
+                _ => None,
+            }
+        };
+        let look = UiLook {
+            alpha: cfg.ui_alpha,
+            brightness: cfg.ui_brightness,
+        };
+        let ui_index = ui_handle.map(|_| (indices[handles.len() - 1], look));
+        // (The frame taken may be newer than the one looked at above, and without an interface.)
+        let ui_drawn = ui_index.is_some() && taken.as_ref().is_some_and(|(f, _, _)| f.ui.is_some());
+        // (0.5.12) Pure alternate eyes: which pictures went to which eye, for their poses.
+        let mut pure_pair: Option<(usize, u32)> = None;
+        let drawn = match &taken {
+            // (A frame that came without its depth in between is drawn the same for both eyes.)
+            Some((frame, fence, value)) if stereo => {
+                let how = self.stereo_of(cfg, frame);
+                if how.alternate && frame.eye != 0 {
+                    self.stats.alternate_pictures += 1;
+                    if other.is_some() {
+                        self.stats.alternate_with_own += 1;
+                    }
+                }
+                if how.pure {
+                    if let Some(e) = crate::render::drawn_for(frame.eye) {
+                        let o = 1 - e;
+                        if crate::render::alt_of(&how, frame, other.as_ref(), o)
+                            == crate::render::Alt::OwnOld
+                        {
+                            pure_pair = other.as_ref().map(|f| (e, f.pose_seq));
+                            self.stats.alternate_pure += 1;
+                        }
+                    }
+                }
+                self.renderer.draw_stereo(
+                    [indices[0], indices[1]],
+                    frame,
+                    other.as_ref(),
+                    &how,
+                    ui_index,
+                    fence,
+                    *value,
+                )
+            }
+            Some((frame, fence, value)) => self
+                .renderer
+                .draw(indices[0], frame, ui_index, fence, *value),
+            None => Ok(()),
+        };
+        for handle in &handles {
+            check(
+                "xrReleaseSwapchainImage",
+                (api.release_swapchain_image)(*handle, std::ptr::null()),
+            )?;
+        }
+        drawn?;
+        if let Some(chain) = self.ui_chain.as_mut().filter(|_| ui_handle.is_some()) {
+            // An image released without an interface in it is not shown.
+            chain.released = ui_drawn;
+            if ui_drawn {
+                self.ui_drawn_at = Some(Instant::now());
+                self.stats.ui_pictures += 1;
+            }
+        }
+        let Some((frame, _, _)) = taken else {
+            // The picture went away in between (a new swap chain): the image was released as it
+            // was; nothing new to show.
+            return Ok(());
+        };
+        if stereo {
+            if let Some(eyes) = self.eyes.as_mut() {
+                eyes[0].released = true;
+                eyes[1].released = true;
+            }
+            self.stats.stereo_pictures += 1;
+        } else if let Some(chain) = self.chain.as_mut() {
+            chain.released = true;
+        }
+        self.last_serial = frame.serial;
+        self.stats.pictures += 1;
+        let pose = self.pose_of(frame.pose_seq);
+        let eye_poses = pure_pair.map(|(e, other_seq)| {
+            let mut p = [None, None];
+            p[e] = pose;
+            p[1 - e] = self.pose_of(other_seq);
+            p
+        });
+        if frame.head_driven && pose.is_none() {
+            self.stats.no_label += 1;
+        }
+        if let (Some(p), Some(h), true) = (pose, self.head, around) {
+            let (deg, m) = (cuts::angle_deg(p.q, h.q), cuts::distance(p.p, h.p));
+            if deg > cuts::POSE_FAR_DEG || m > cuts::POSE_FAR_M {
+                cut!(
+                    self.cuts,
+                    "imagen con la pose lejos de la cabeza ({deg:.0} grados, {m:.2} m; frame {})",
+                    frame.pose_seq
+                );
+            }
+        }
+        self.shown = Some(Shown {
+            pose,
+            fov_deg: frame.fov_deg,
+            width: frame.width,
+            height: frame.height,
+            stereo,
+            eye_poses,
+        });
+        // Around the head or flat: changed only when a few pictures in a row agree.
+        let wants_vr = frame.head_driven && pose.is_some();
+        if wants_vr == self.vr {
+            self.streak = 0;
+        } else {
+            self.streak += 1;
+            if self.streak >= MODE_STREAK {
+                self.vr = wants_vr;
+                self.streak = 0;
+                log!(
+                    "headset: the mod {} the game camera with the head",
+                    if wants_vr {
+                        "now turns"
+                    } else {
+                        "no longer turns"
+                    }
+                );
+            }
+        }
+        Ok(())
+    }
+
+    unsafe fn frame(&mut self) -> Result<(), String> {
+        let api = &self.rt.api;
+        let cfg = config::get();
+        let mut state = xr::FrameState {
+            ty: xr::StructureType::FRAME_STATE,
+            next: std::ptr::null_mut(),
+            predicted_display_time: xr::Time::from_nanos(0),
+            predicted_display_period: xr::Duration::from_nanos(0),
+            should_render: xr::FALSE,
+        };
+        check(
+            "xrWaitFrame",
+            (api.wait_frame)(self.handle, std::ptr::null(), &mut state),
+        )?;
+        check(
+            "xrBeginFrame",
+            (api.begin_frame)(self.handle, std::ptr::null()),
+        )?;
+        let time = state.predicted_display_time;
+        let render = bool::from(state.should_render);
+        self.stats.frames += 1;
+        let now = Instant::now();
+        if let Some(t) = self.cuts.last_wait.replace(now) {
+            let gap = now.duration_since(t);
+            if gap > cuts::WAIT_GAP {
+                cut!(
+                    self.cuts,
+                    "el bucle del visor estuvo parado {} ms",
+                    gap.as_millis()
+                );
+            }
+        }
+        if let Some((n, d)) = self.cuts.no_render.step(!render, now) {
+            cut!(
+                self.cuts,
+                "el visor no pidio imagen durante {n} fotogramas ({} ms)",
+                d.as_millis()
+            );
+        }
+
+        // The head, for the game (a little ahead when asked) and for the flat screen.
+        let ahead =
+            xr::Time::from_nanos(time.as_nanos() + (f64::from(cfg.predict_ms) * 1e6) as i64);
+        let (mut head, mut placed) = self.locate_head(ahead)?;
+        // (0.5.11) The headset's place lost for a moment: the last one is kept for a while,
+        // so neither the picture nor the mod's camera jump to the space's origin.
+        if let Some(h) = head.as_mut() {
+            let given = placed;
+            let (p, held) = self.cuts.place(given.then_some(h.p), now);
+            if let Some(p) = p {
+                h.p = p;
+                placed = true;
+            }
+            if let Some((n, d)) = self.cuts.no_place.step(!given, now) {
+                cut!(
+                    self.cuts,
+                    "el visor no dio su posicion durante {n} fotogramas ({} ms){}",
+                    d.as_millis(),
+                    if d < cuts::PLACE_HOLD {
+                        "; se mantuvo la ultima"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let _ = held;
+        }
+        let eyes = self.locate_eyes(time);
+        if let Some((ipd, _)) = eyes {
+            self.ipd = ipd;
+        }
+        self.publish(&cfg, head, placed, eyes);
+        self.hotkeys(&cfg);
+        let cfg = config::get();
+        let touch = self.read_controllers(&cfg)?;
+        self.publish_hands(touch, ahead);
+
+        capture::WANT_FRAMES.store(render, Ordering::Relaxed);
+        let around = match cfg.mode {
+            Mode::Screen => false,
+            Mode::Vr => true,
+            Mode::Auto => self.vr,
+        };
+        depth::XR_WANTS.store(render && cfg.stereo && around, Ordering::Relaxed);
+        if render {
+            self.take_picture(&cfg)?;
+        }
+
+        let mut layers: Vec<*const xr::CompositionLayerBaseHeader> = Vec::new();
+        let views;
+        let projection;
+        let quad;
+        let panel;
+        // What the last picture was drawn into: the two eye swapchains, or the one for both.
+        let eyes_ready = self
+            .eyes
+            .as_ref()
+            .filter(|e| e[0].released && e[1].released);
+        let chain_ready = self.chain.as_ref().filter(|c| c.released);
+        let sub_image = |chain: &Chain| xr::SwapchainSubImage {
+            swapchain: chain.handle,
+            image_rect: xr::Rect2Di {
+                offset: xr::Offset2Di { x: 0, y: 0 },
+                extent: xr::Extent2Di {
+                    width: chain.width as i32,
+                    height: chain.height as i32,
+                },
+            },
+            image_array_index: 0,
+        };
+        // The field of view a picture drawn by the game with `shown` covers.
+        let fov_of = |shown: &Shown| {
+            let fov_deg = if shown.fov_deg >= GAME_FOV_MIN * 0.5 {
+                shown.fov_deg
+            } else {
+                self.game_fov_deg.max(GAME_FOV_MIN)
+            };
+            let (th, tv) = math::fov_tangents(
+                fov_deg,
+                shown.width,
+                shown.height,
+                cfg.fov_horizontal,
+                cfg.image_scale,
+            );
+            xr::Fovf {
+                angle_left: -th.atan(),
+                angle_right: th.atan(),
+                angle_up: tv.atan(),
+                angle_down: -tv.atan(),
+            }
+        };
+        match (render, self.shown, eyes_ready, chain_ready) {
+            (_, Some(shown), Some(eyes), _) if shown.stereo => {
+                self.stats.rendered += 1;
+                self.stats.vr_frames += 1;
+                self.anchor = None;
+                // The pose the game drew the picture with; each eye's picture was made for that
+                // eye's own place, half the distance between the eyes to its side.
+                let pose = shown.pose.or(self.head).unwrap_or(Pose::IDENTITY);
+                let fov = fov_of(&shown);
+                let view = |eye: usize| {
+                    // (0.5.12) Pure alternate eyes: each eye's own picture with its own pose.
+                    let pose = shown.eye_poses.and_then(|p| p[eye]).unwrap_or(pose);
+                    let side = if eye == 0 { -0.5 } else { 0.5 } * self.ipd;
+                    let offset = math::rotate(pose.q, [side, 0.0, 0.0]);
+                    let at = Pose {
+                        q: pose.q,
+                        p: [
+                            pose.p[0] + offset[0],
+                            pose.p[1] + offset[1],
+                            pose.p[2] + offset[2],
+                        ],
+                    };
+                    xr::CompositionLayerProjectionView {
+                        ty: xr::StructureType::COMPOSITION_LAYER_PROJECTION_VIEW,
+                        next: std::ptr::null(),
+                        pose: to_xr(at),
+                        fov,
+                        sub_image: sub_image(&eyes[eye]),
+                    }
+                };
+                views = [view(0), view(1)];
+                projection = xr::CompositionLayerProjection {
+                    ty: xr::StructureType::COMPOSITION_LAYER_PROJECTION,
+                    next: std::ptr::null(),
+                    layer_flags: xr::CompositionLayerFlags::EMPTY,
+                    space: self.local,
+                    view_count: 2,
+                    views: views.as_ptr(),
+                };
+                layers.push((&projection as *const xr::CompositionLayerProjection).cast());
+            }
+            (_, Some(shown), _, Some(chain)) if !shown.stereo => {
+                self.stats.rendered += 1;
+                let sub_image = sub_image(chain);
+                let vr = match cfg.mode {
+                    Mode::Screen => false,
+                    Mode::Vr => true,
+                    Mode::Auto => self.vr,
+                };
+                if vr {
+                    self.stats.vr_frames += 1;
+                    self.anchor = None;
+                    // The pose the game drew this picture with; without one (forced VR mode, or a
+                    // label too old), the head now: the picture then moves with the head.
+                    let pose = shown.pose.or(self.head).unwrap_or(Pose::IDENTITY);
+                    let fov = fov_of(&shown);
+                    // One flat picture for both eyes, from the head's own place: it is seen far away.
+                    let view = || xr::CompositionLayerProjectionView {
+                        ty: xr::StructureType::COMPOSITION_LAYER_PROJECTION_VIEW,
+                        next: std::ptr::null(),
+                        pose: to_xr(pose),
+                        fov,
+                        sub_image,
+                    };
+                    views = [view(), view()];
+                    projection = xr::CompositionLayerProjection {
+                        ty: xr::StructureType::COMPOSITION_LAYER_PROJECTION,
+                        next: std::ptr::null(),
+                        layer_flags: xr::CompositionLayerFlags::EMPTY,
+                        space: self.local,
+                        view_count: 2,
+                        views: views.as_ptr(),
+                    };
+                    layers.push((&projection as *const xr::CompositionLayerProjection).cast());
+                } else {
+                    let anchor = *self.anchor.get_or_insert_with(|| {
+                        math::anchor_of(self.head.unwrap_or(Pose::IDENTITY))
+                    });
+                    let pose = math::screen_pose(anchor, cfg.screen_distance);
+                    let aspect = if shown.width > 0 {
+                        shown.height as f32 / shown.width as f32
+                    } else {
+                        9.0 / 16.0
+                    };
+                    quad = xr::CompositionLayerQuad {
+                        ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                        next: std::ptr::null(),
+                        layer_flags: xr::CompositionLayerFlags::EMPTY,
+                        space: self.local,
+                        eye_visibility: xr::EyeVisibility::BOTH,
+                        sub_image,
+                        pose: to_xr(pose),
+                        size: xr::Extent2Df {
+                            width: cfg.screen_width,
+                            height: cfg.screen_width * aspect,
+                        },
+                    };
+                    layers.push((&quad as *const xr::CompositionLayerQuad).cast());
+                }
+            }
+            _ => {}
+        }
+        // The game's interface on its panel, over the picture around the head.
+        let around_shown = layers
+            .first()
+            .is_some_and(|l| (**l).ty == xr::StructureType::COMPOSITION_LAYER_PROJECTION);
+        let ui_fresh = self.ui_drawn_at.is_some_and(|t| t.elapsed() < UI_FRESH);
+        match self
+            .ui_chain
+            .as_ref()
+            .filter(|c| c.released && around_shown && ui_fresh && cfg.ui_panel)
+        {
+            Some(chain) => {
+                let now = Instant::now();
+                let dt = self
+                    .ui_placed_at
+                    .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+                self.ui_placed_at = Some(now);
+                let head = self.head.unwrap_or(Pose::IDENTITY);
+                let dir =
+                    self.ui_follow
+                        .step(math::look_of(head.q), cfg.ui_follow_deg.to_radians(), dt);
+                let pose = math::panel_pose(head.p, dir, cfg.ui_distance, cfg.ui_height);
+                let aspect = chain.height as f32 / chain.width.max(1) as f32;
+                panel = xr::CompositionLayerQuad {
+                    ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                    next: std::ptr::null(),
+                    // Premultiplied alpha (no UNPREMULTIPLIED flag): the interface over the picture.
+                    layer_flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                    space: self.local,
+                    eye_visibility: xr::EyeVisibility::BOTH,
+                    sub_image: sub_image(chain),
+                    pose: to_xr(pose),
+                    size: xr::Extent2Df {
+                        width: cfg.ui_width,
+                        height: cfg.ui_width * aspect,
+                    },
+                };
+                layers.push((&panel as *const xr::CompositionLayerQuad).cast());
+                self.stats.ui_frames += 1;
+                // larp leaves the interface out of the picture while this is said.
+                larpui::mark_shown();
+            }
+            None => {
+                // Next time it shows, it starts in front.
+                if self
+                    .ui_placed_at
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+                {
+                    self.ui_follow = math::LazyFollow::default();
+                    self.ui_placed_at = None;
+                }
+            }
+        }
+        if let Some((n, d)) = self
+            .cuts
+            .empty
+            .step(self.shown.is_some() && layers.is_empty(), now)
+        {
+            cut!(
+                self.cuts,
+                "{n} fotogramas del visor sin imagen del juego ({} ms)",
+                d.as_millis()
+            );
+        }
+        let end = xr::FrameEndInfo {
+            ty: xr::StructureType::FRAME_END_INFO,
+            next: std::ptr::null(),
+            display_time: time,
+            environment_blend_mode: xr::EnvironmentBlendMode::OPAQUE,
+            layer_count: layers.len() as u32,
+            layers: if layers.is_empty() {
+                std::ptr::null()
+            } else {
+                layers.as_ptr()
+            },
+        };
+        check("xrEndFrame", (api.end_frame)(self.handle, &end))?;
+        self.report(&cfg);
+        Ok(())
+    }
+
+    fn report(&mut self, cfg: &Config) {
+        let now = Instant::now();
+        let span = now.duration_since(self.stats_at);
+        if span < STATS_EVERY {
+            return;
+        }
+        let secs = span.as_secs_f32();
+        let presents = capture::PRESENTS.load(Ordering::Relaxed);
+        let copies = capture::COPIES.load(Ordering::Relaxed);
+        let skipped = capture::SKIPPED.load(Ordering::Relaxed);
+        let evaluates = depth::EVALUATES.load(Ordering::Relaxed);
+        let depth_copies = depth::COPIES.load(Ordering::Relaxed);
+        let depth_submitted = depth::SUBMITTED_COUNT.load(Ordering::Relaxed);
+        let s = &self.stats;
+        if cfg.stats {
+            let game = shm::game_state();
+            log!(
+                "stats: headset {:.0} frames/s ({:.0} shown, {:.0} around the head); game {:.1} presents/s, {:.1} copied, {} skipped, {:.1} drawn here, {} waited for the card, {} without their head pose; mod {}; delay_frames={} image_scale={:.2} game fov asked {:.0}, set {:.0}; controllers {}; hands placed {:.0}/{:.0} per s; stereo {} (strength {:.1}): {:.1} pictures/s for each eye, {} flat for want of depth; depth: {:.1} upscalings/s, {:.1} copied, {:.1} submitted",
+                s.frames as f32 / secs,
+                s.rendered as f32 / secs,
+                s.vr_frames as f32 / secs,
+                (presents - s.presents) as f32 / secs,
+                (copies - s.copies) as f32 / secs,
+                skipped - s.skipped,
+                s.pictures as f32 / secs,
+                s.not_ready,
+                s.no_label,
+                match game {
+                    Some(g) if g.calls != 0 => format!("calls={} flags={} pose={}", g.calls, g.flags, g.applied_seq),
+                    _ => "silent (the vivr mod must be running with VR on)".into(),
+                },
+                cfg.delay_frames,
+                cfg.image_scale,
+                self.game_fov_deg,
+                self.shown.map_or(0.0, |s| s.fov_deg),
+                if !self.controllers {
+                    "off"
+                } else if self.controllers_seen {
+                    "in use as pad 1"
+                } else {
+                    "not seen yet"
+                },
+                s.hands[0] as f32 / secs,
+                s.hands[1] as f32 / secs,
+                if cfg.stereo { "on" } else { "off" },
+                cfg.stereo_strength,
+                s.stereo_pictures as f32 / secs,
+                s.flat_for_no_depth,
+                (evaluates - s.evaluates) as f32 / secs,
+                (depth_copies - s.depth_copies) as f32 / secs,
+                (depth_submitted - s.depth_submitted) as f32 / secs
+            );
+            {
+                let tagged = capture::FRAME_TAGGED.load(Ordering::Relaxed);
+                let n = tagged - s.frame_tagged;
+                let all = (copies - s.copies).max(1);
+                let f = shm::game_frame();
+                log!(
+                    "stats: pose tags: {:.1}/s by the frame the game built (mod's viewport hook), the rest of {:.1} copied/s by delay_frames; last frame {} pose {} fov {:.1}",
+                    n as f32 / secs,
+                    all as f32 / secs,
+                    f.map_or(0, |f| f.count),
+                    f.map_or(0, |f| f.seq),
+                    f.map_or(0.0, |f| f.fov_deg)
+                );
+                if cfg.stereo_alternate || s.alternate_pictures > 0 {
+                    log!(
+                        "stats: alternate eyes {}: {:.1} pictures/s drawn for one eye, {:.1}/s with the other eye's own last picture for its gaps, {:.1}/s pure (each eye its own picture); last frame's eye {}",
+                        if cfg.stereo_alternate { "on" } else { "off" },
+                        s.alternate_pictures as f32 / secs,
+                        s.alternate_with_own as f32 / secs,
+                        s.alternate_pure as f32 / secs,
+                        f.map_or(0, |f| f.eye)
+                    );
+                }
+            }
+            if let Some((composites, left_out)) = larpui::counters() {
+                log!(
+                    "stats: interface panel {}: {:.1} drawn/s, shown in {:.0} headset frames/s, {:.1} copied/s; larp: {} composites, {} left out of the picture",
+                    if cfg.ui_panel { "on" } else { "off" },
+                    s.ui_pictures as f32 / secs,
+                    s.ui_frames as f32 / secs,
+                    (capture::UI_COPIES.load(Ordering::Relaxed) - s.ui_copies) as f32 / secs,
+                    composites,
+                    left_out
+                );
+            }
+            log!(
+                "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
+                self.cuts.total,
+                self.cuts.foreign_hidden,
+                self.cuts.no_depth_skipped
+            );
+        }
+        self.stats = Stats {
+            presents,
+            copies,
+            skipped,
+            evaluates,
+            depth_copies,
+            depth_submitted,
+            ui_copies: capture::UI_COPIES.load(Ordering::Relaxed),
+            frame_tagged: capture::FRAME_TAGGED.load(Ordering::Relaxed),
+            ..Stats::default()
+        };
+        self.stats_at = now;
+    }
+
+    /// Runs until the session has to end.
+    unsafe fn serve(&mut self) -> End {
+        loop {
+            if let Some(end) = self.poll_events() {
+                return end;
+            }
+            if let Some(end) = self.housekeeping() {
+                return end;
+            }
+            if !self.running {
+                self.idle();
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            if let Err(e) = self.frame() {
+                log!("headset: {e}: the session is made again");
+                return End::Leave(Duration::from_secs(5));
+            }
+        }
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        self.idle();
+        if self.controllers_seen {
+            pad::set(None);
+            log!("headset: the Quest controllers no longer act as the pad");
+        }
+        // SAFETY: handles of this session, destroyed once, children first.
+        unsafe {
+            self.drop_chain();
+            self.drop_eyes();
+            self.drop_ui();
+            let api = &self.rt.api;
+            for space in self
+                .hand_spaces
+                .take()
+                .into_iter()
+                .flatten()
+                .chain([self.view, self.local])
+            {
+                if space.into_raw() != 0 {
+                    (api.destroy_space)(space);
+                }
+            }
+            (api.destroy_session)(self.handle);
+        }
+        self.renderer.wait_idle(1000);
+        release_shared_reads();
+        let _ = &self.device; // kept alive until here: the runtime and the renderer used it
+        log!("headset: session ended");
+    }
+}
+
+// --- The thread ----------------------------------------------------------------------------------------
+
+/// Logs a message when it differs from the last one (the same failure repeats every few seconds).
+struct Once(String);
+
+impl Once {
+    fn say(&mut self, message: String) {
+        if self.0 != message {
+            log!("headset: {message}");
+            self.0 = message;
+        }
+    }
+}
+
+fn pause(d: Duration) {
+    // In short steps: the thread ends soon after the DLL switches itself off.
+    let until = Instant::now() + d;
+    while Instant::now() < until && !DISABLED.load(Ordering::Relaxed) {
+        std::thread::sleep(
+            Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+fn run() {
+    let mut once = Once(String::new());
+    let mut wait = Duration::ZERO;
+    let mut failures = 0u32;
+    loop {
+        pause(wait);
+        wait = Duration::from_secs(1);
+        if DISABLED.load(Ordering::Relaxed) {
+            return;
+        }
+        config::load(false);
+        if !config::get().enabled {
+            once.say("switched off in the settings (enabled = false)".into());
+            continue;
+        }
+        if shared_device().is_none() {
+            continue; // the game has no swap chain yet
+        }
+        let Some(manifest_path) = active_manifest() else {
+            once.say("no OpenXR runtime is active on this PC (no ActiveRuntime in the registry): nothing to show the game in".into());
+            wait = Duration::from_secs(5);
+            continue;
+        };
+        // SAFETY: the runtime's entry points are called as the OpenXR loader calls them.
+        let rt = match unsafe { Runtime::open(&manifest_path) } {
+            Ok(rt) => rt,
+            Err(e) => {
+                once.say(e);
+                failures += 1;
+                wait = Duration::from_secs(u64::from(5 * failures.min(12)));
+                continue;
+            }
+        };
+        once.say(format!(
+            "OpenXR runtime: {} ({})",
+            rt.name,
+            rt.manifest.display()
+        ));
+
+        let mut manifest_checked = Instant::now();
+        loop {
+            if DISABLED.load(Ordering::Relaxed) {
+                return;
+            }
+            config::load(false);
+            if !config::get().enabled || shared_device().is_none() {
+                break;
+            }
+            if manifest_checked.elapsed() >= Duration::from_secs(10) {
+                manifest_checked = Instant::now();
+                if active_manifest().is_some_and(|m| m != rt.manifest) {
+                    log!("headset: the active OpenXR runtime has changed");
+                    break;
+                }
+            }
+            // SAFETY: as above.
+            let system = match unsafe { rt.system() } {
+                Ok(Some(system)) => system,
+                Ok(None) => {
+                    once.say(format!(
+                        "no headset is connected to {} yet: waiting for it",
+                        rt.name
+                    ));
+                    pause(Duration::from_secs(2));
+                    continue;
+                }
+                Err(e) => {
+                    once.say(e);
+                    failures += 1;
+                    wait = Duration::from_secs(u64::from(5 * failures.min(12)));
+                    break;
+                }
+            };
+            let Some((device, epoch)) = shared_device() else {
+                break;
+            };
+            // SAFETY: as above; the session borrows the runtime and is dropped before it.
+            let end = unsafe {
+                match Session::create(&rt, system, &device, epoch) {
+                    Ok(mut session) => {
+                        once.0.clear();
+                        let since = Instant::now();
+                        let end = session.serve();
+                        // A session that ends soon after it starts counts as a failure: the
+                        // next tries come further and further apart.
+                        if since.elapsed() >= Duration::from_secs(30) {
+                            failures = 0;
+                        } else {
+                            failures += 1;
+                        }
+                        end
+                    }
+                    Err(e) => {
+                        once.say(format!("no session: {e}"));
+                        failures += 1;
+                        End::Again(Duration::from_secs(u64::from(5 * failures.min(12))))
+                    }
+                }
+            };
+            let backoff = Duration::from_secs(u64::from(5 * failures.min(12)));
+            match end {
+                End::Again(d) => pause(d.max(backoff)),
+                End::Leave(d) => {
+                    wait = d.max(backoff).max(Duration::from_secs(1));
+                    break;
+                }
+            }
+        }
+    }
+}

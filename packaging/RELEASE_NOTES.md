@@ -21,7 +21,7 @@ Uninstall: delete those files from `bin\mods\`. Full steps in `INSTALL.txt` insi
 
 ### Known issues
 
-- Experimental: expect crashes. Please report them with `viper_vr_host.log` and `viper_vr.log`.
+- Experimental: expect crashes. Please report them with `vivr_host.log` and `vivr.log`.
 - New in this version and tested with the headset: the body only follows the game's animated pose (fixes the body breaking while walking). Tested only with keyboard so far: hips carried under the camera, hair hidden inside the chest, the standing-height fix after leaving a car.
 - A long sleeve can stretch for a moment when your arm is far from the game's pose. A short-sleeved top looks best.
 - Quest button icons in the game's prompts and the interface on its own VR panel need a patched larp that isn't published yet.

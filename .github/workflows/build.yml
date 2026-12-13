@@ -15,22 +15,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Build viper_vr (VIper mod)
-        working-directory: viper_vr
+      - name: Build vivr (game mod)
+        working-directory: vivr
         run: cargo build --release --locked
       # The mod's .cargo/config.toml links with /NOENTRY /NODEFAULTLIB for the DLL; those flags
       # break the test executable on Windows ("/noentry must be specified with /dll"). A non-empty
       # RUSTFLAGS replaces target.<triple>.rustflags, so the tests link as a normal program.
-      - name: Test viper_vr (VIper mod)
-        working-directory: viper_vr
+      - name: Test vivr (game mod)
+        working-directory: vivr
         env:
           RUSTFLAGS: " "
         run: cargo test --release --locked
-      - name: Build viper_vr_hud (VIper mod)
-        working-directory: viper_vr_hud
+      - name: Build vivr_hud (game mod)
+        working-directory: vivr_hud
         run: cargo build --release --locked
-      - name: Build and test viper_vr_host
-        working-directory: viper_vr_host
+      - name: Build and test vivr_host
+        working-directory: vivr_host
         run: |
           cargo build --release --locked
           cargo test --release --locked

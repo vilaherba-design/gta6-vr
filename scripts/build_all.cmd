@@ -8,14 +8,14 @@ set "ROOT=%~dp0.."
 
 where cargo >nul 2>nul || (echo Rust ^(cargo^) not found: install it from https://rustup.rs & goto fail)
 
-echo [1/4] Building viper_vr...
-pushd "%ROOT%\viper_vr" && cargo build --release || goto fail
+echo [1/4] Building vivr...
+pushd "%ROOT%\vivr" && cargo build --release || goto fail
 popd
-echo [2/4] Building viper_vr_hud...
-pushd "%ROOT%\viper_vr_hud" && cargo build --release || goto fail
+echo [2/4] Building vivr_hud...
+pushd "%ROOT%\vivr_hud" && cargo build --release || goto fail
 popd
-echo [3/4] Building viper_vr_host...
-pushd "%ROOT%\viper_vr_host" && cargo build --release || goto fail
+echo [3/4] Building vivr_host...
+pushd "%ROOT%\vivr_host" && cargo build --release || goto fail
 popd
 if defined ONLY_BUILD (echo Built. & goto ok)
 
@@ -24,10 +24,10 @@ if not exist "%LARP_DIR%\bin\larp.exe" (echo larp not found in "%LARP_DIR%". & g
 set "MODS=%LARP_DIR%\bin\mods"
 echo [4/4] Copying to "%MODS%"...
 if not exist "%MODS%" mkdir "%MODS%"
-copy /y "%ROOT%\viper_vr\target\x86_64-pc-windows-msvc\release\viper_vr.dll" "%MODS%\" >nul || goto copyfail
-copy /y "%ROOT%\viper_vr_hud\target\x86_64-pc-windows-msvc\release\viper_vr_hud.dll" "%MODS%\" >nul || goto copyfail
-copy /y "%ROOT%\viper_vr_host\target\release\viper_vr_host.dll" "%MODS%\" >nul || goto copyfail
-for %%T in (viper_vr\viper_vr.toml viper_vr_hud\viper_vr_hud.toml viper_vr_host\viper_vr_host.toml) do (
+copy /y "%ROOT%\vivr\target\x86_64-pc-windows-msvc\release\vivr.dll" "%MODS%\" >nul || goto copyfail
+copy /y "%ROOT%\vivr_hud\target\x86_64-pc-windows-msvc\release\vivr_hud.dll" "%MODS%\" >nul || goto copyfail
+copy /y "%ROOT%\vivr_host\target\release\vivr_host.dll" "%MODS%\" >nul || goto copyfail
+for %%T in (vivr\vivr.toml vivr_hud\vivr_hud.toml vivr_host\vivr_host.toml) do (
   if not exist "%MODS%\%%~nxT" copy "%ROOT%\%%T" "%MODS%\" >nul
 )
 echo Done. larp loads them the next time the game starts.

@@ -37,7 +37,7 @@ screen by itself, and returns to VR afterwards.
 | Right trigger | Shoot / accelerate (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
-| B | Bullet time (the game's L3+R3); set `b_bullet_time = false` in `viper_vr_host.toml` to make it crouch (B) |
+| B | Bullet time (the game's L3+R3); set `b_bullet_time = false` in `vivr_host.toml` to make it crouch (B) |
 | Left stick click | L3 |
 | Right stick click (press and let go) | R3 |
 | Menu button (left hand) | Start (pause menu) |
@@ -110,19 +110,19 @@ The menu's labels are in Spanish for now; the English names are given below.
 Everything is in `<larp>\bin\mods\`, beside the DLLs. The menu writes them for you; edit them by
 hand only for things the menu doesn't have (each line is explained in the file):
 
-- `viper_vr_host.toml`: picture in the headset, stereo, HUD panel, controllers.
+- `vivr_host.toml`: picture in the headset, stereo, HUD panel, controllers.
   Saved changes apply at once, even with the game running.
-- `viper_vr.toml`: the mod (camera, body, arms, weapons, keys).
-- `viper_vr_hud.toml`: the HUD mod.
+- `vivr.toml`: the mod (camera, body, arms, weapons, keys).
+- `vivr_hud.toml`: the HUD mod.
 
 ## If something goes wrong
 
 | Problem | Try this |
 |---------|----------|
-| Nothing in the headset | Connect Virtual Desktop before starting the game; check `viper_vr_host.dll` is in `bin\mods`. |
+| Nothing in the headset | Connect Virtual Desktop before starting the game; check `vivr_host.dll` is in `bin\mods`. |
 | The picture shakes or doubles | Frame generation off in larp (F10). |
 | The world feels too big or zoomed | Menu > Imagen (Picture): turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
 | Hands or body don't fit you | Menu > Cuerpo > Calibrar (Body > Calibrate). |
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Mandos (Controllers) > Giro (Turn): snap turn. Keep the game's frame rate as high as you can. |
-| The game closed | Send `viper_vr_host.log` and `viper_vr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |
+| The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

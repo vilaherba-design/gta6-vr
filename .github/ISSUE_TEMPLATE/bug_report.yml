@@ -40,5 +40,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: The relevant part of `viper_vr_host.log` (in `<larp>\bin\mods\`) and `viper_vr.log` (in `bin\mods\` or `<game>\mods\`).
+      description: The relevant part of `vivr_host.log` (in `<larp>\bin\mods\`) and `vivr.log` (in `bin\mods\` or `<game>\mods\`).
       render: text

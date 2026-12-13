@@ -9,9 +9,9 @@ You need:
 
 1. Copy every file in the "mods" folder of this zip into <larp folder>\bin\mods\
    (create bin\mods if it does not exist). Nothing else is needed.
-   - viper_vr_host.dll / .toml   picture in the headset, controllers, loads the mod
-   - viper_vr.dll / .toml        the VR mod
-   - viper_vr_hud.dll / .toml    HUD for the headset (optional)
+   - vivr_host.dll / .toml   picture in the headset, controllers, loads the mod
+   - vivr.dll / .toml        the VR mod
+   - vivr_hud.dll / .toml    HUD for the headset (optional)
 
 2. In larp (F10): frame generation OFF, HDR OFF.
 
@@ -25,6 +25,6 @@ You need:
 How to play (controls, VR menu, settings): GUIDE.md
 
 Uninstall: delete those files from bin\mods\.
-Logs for bug reports: <larp>\bin\mods\viper_vr_host.log and viper_vr.log (in bin\mods\ or <game>\mods\).
+Logs for bug reports: <larp>\bin\mods\vivr_host.log and vivr.log (in bin\mods\ or <game>\mods\).
 Source, help and bug reports: https://github.com/vilaherba-design/gta6-vr
 License: GPL-3.0-or-later (LICENSE). Not affiliated with Rockstar Games or Take-Two Interactive.

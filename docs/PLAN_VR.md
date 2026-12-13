@@ -26,25 +26,25 @@ Algo parecido a VRIK de Skyrim: ves el juego con las gafas, la cámara sigue tu 
 ## Cambio de plan: cómo llega la imagen a las gafas
 
 - **Antes**: un programa puente aparte que captura la ventana de Darner y la envía a las gafas.
-- **Ahora**: un DLL, `viper_vr_host.dll`, que Darner carga él solo desde su carpeta de mods (`%LOCALAPPDATA%\darner\mods`). Comprobado en el código de Darner (`play.rs`, función `load_mods`): carga cada `.dll` de esa carpeta antes de arrancar el juego, tanto desde el lanzador como desde la línea de comandos.
+- **Ahora**: un DLL, `vivr_host.dll`, que Darner carga él solo desde su carpeta de mods (`%LOCALAPPDATA%\darner\mods`). Comprobado en el código de Darner (`play.rs`, función `load_mods`): carga cada `.dll` de esa carpeta antes de arrancar el juego, tanto desde el lanzador como desde la línea de comandos.
 - **Sigue siendo el Darner normal**, sin modificarlo, y cualquiera podrá usarlo.
 - **Por qué**: dentro de Darner podemos coger cada imagen justo cuando se termina, saber con qué posición de la cabeza se dibujó y, más adelante, leer también la profundidad (para el 3D).
 - **El programa aparte** queda solo para pruebas.
 - **Riesgo**: si el DLL falla, se cierra el juego. Por eso cada enganche irá protegido y anotará en un log lo que hace.
 
-El mod de VIper (`viper_vr.dll`) sigue haciendo la parte de dentro del juego (cámara, personaje, huesos). Los dos se comunican por una memoria compartida (`Local\ViperVrPose`, ver `PROTOCOLO_POSE.md`), que habrá que ampliar a una versión 2.
+El mod de VIper (`vivr.dll`) sigue haciendo la parte de dentro del juego (cámara, personaje, huesos). Los dos se comunican por una memoria compartida (`Local\ViperVrPose`, ver `PROTOCOLO_POSE.md`), que habrá que ampliar a una versión 2.
 
 ## Pasos
 
 ### Paso 1: base de VR
 
 **1a. Cámara suave (en curso).**
-- La versión 0.2 de `viper_vr` mueve la cámara en cada llamada del juego al mod (unas 30 por segundo), en lugar de 5-6 veces por segundo.
-- Cada 30 segundos, y otra vez al apagar la VR, escribe una línea `vr diag` en `mods\viper_vr.log` con lo que mide (llamadas por segundo, saltos, hilos, coste). Con eso sabremos si basta.
+- La versión 0.2 de `vivr` mueve la cámara en cada llamada del juego al mod (unas 30 por segundo), en lugar de 5-6 veces por segundo.
+- Cada 30 segundos, y otra vez al apagar la VR, escribe una línea `vr diag` en `mods\vivr.log` con lo que mide (llamadas por segundo, saltos, hilos, coste). Con eso sabremos si basta.
 - Si no basta: buscar un punto del juego que pase exactamente una vez por fotograma (candidatos en el anexo A).
 
 **1b. Que no se vea el interior de la cabeza.**
-- Ahora, en la 0.2: se oculta todo el cuerpo mientras la VR está activa (`hide_body = true` en `hotreload\viper_vr.toml`). Se puede desactivar. Vuelve a verse en las cinemáticas y cuando la cámara de otro script ocupa la pantalla (una tienda, una escena de misión).
+- Ahora, en la 0.2: se oculta todo el cuerpo mientras la VR está activa (`hide_body = true` en `hotreload\vivr.toml`). Se puede desactivar. Vuelve a verse en las cinemáticas y cuando la cámara de otro script ocupa la pantalla (una tienda, una escena de misión).
 - Siguiente:
   - quitar solo sombrero, gafas y pelo (VIper trata el pelo como una prenda más);
   - probar un `near_clip` mayor (el mod de ejemplo de primera persona usa 0.28);
@@ -53,7 +53,7 @@ El mod de VIper (`viper_vr.dll`) sigue haciendo la parte de dentro del juego (c�
 - Más adelante, al estilo FRIK: echar la cabeza hacia atrás y poner el torso detrás de la cámara (necesita el paso 3).
 
 **1c. Imagen en las gafas.**
-- `viper_vr_host.dll` con OpenXR, sobre el mismo dispositivo gráfico de Darner.
+- `vivr_host.dll` con OpenXR, sobre el mismo dispositivo gráfico de Darner.
 - Imagen mono con la posición exacta de la cabeza con la que se dibujó.
 - Un hilo propio a la frecuencia de las gafas, que reenvía la última imagen si el juego aún no ha terminado otra.
 - Primero con un simulador de OpenXR, después con las Quest 3 por Link o Air Link.

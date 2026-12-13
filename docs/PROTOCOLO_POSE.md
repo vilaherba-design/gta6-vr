@@ -1,7 +1,7 @@
 # Protocolo de pose VR (VRP1, VRG1 y VRH1)
 
-Tres bloques de memoria compartida entre `viper_vr_host.dll` (la parte de las gafas, que Darner
-carga desde `%LOCALAPPDATA%\darner\mods`) y el mod `viper_vr` (la parte del juego). Los tres los
+Tres bloques de memoria compartida entre `vivr_host.dll` (la parte de las gafas, que Darner
+carga desde `%LOCALAPPDATA%\darner\mods`) y el mod `vivr` (la parte del juego). Los tres los
 **crea el host** cuando Darner hace su ventana de imagen. Como el juego corre dentro del proceso
 de Darner, el mod los abre con `OpenFileMappingW` + `MapViewOfFile` (resueltos con
 `viper::host::resolve_proc`).

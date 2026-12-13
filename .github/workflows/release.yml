@@ -17,14 +17,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Build viper_vr
-        working-directory: viper_vr
+      - name: Build vivr
+        working-directory: vivr
         run: cargo build --release --locked
-      - name: Build viper_vr_hud
-        working-directory: viper_vr_hud
+      - name: Build vivr_hud
+        working-directory: vivr_hud
         run: cargo build --release --locked
-      - name: Build viper_vr_host
-        working-directory: viper_vr_host
+      - name: Build vivr_host
+        working-directory: vivr_host
         run: cargo build --release --locked
       - name: Package
         shell: pwsh
@@ -32,10 +32,10 @@ jobs:
           $name = "gta6-vr-${{ github.ref_name }}"
           $d = "dist/$name"
           New-Item -ItemType Directory -Force "$d/mods" | Out-Null
-          Copy-Item viper_vr_host/target/release/viper_vr_host.dll, viper_vr_host/viper_vr_host.toml "$d/mods/"
-          Copy-Item viper_vr/target/x86_64-pc-windows-msvc/release/viper_vr.dll, viper_vr/viper_vr.toml "$d/mods/"
-          Copy-Item viper_vr_hud/target/x86_64-pc-windows-msvc/release/viper_vr_hud.dll, viper_vr_hud/viper_vr_hud.toml "$d/mods/"
-          Copy-Item packaging/INSTALL.txt, docs/GUIDE.md, LICENSE, THIRD_PARTY.md, viper_vr/assets/DejaVu-LICENSE "$d/"
+          Copy-Item vivr_host/target/release/vivr_host.dll, vivr_host/vivr_host.toml "$d/mods/"
+          Copy-Item vivr/target/x86_64-pc-windows-msvc/release/vivr.dll, vivr/vivr.toml "$d/mods/"
+          Copy-Item vivr_hud/target/x86_64-pc-windows-msvc/release/vivr_hud.dll, vivr_hud/vivr_hud.toml "$d/mods/"
+          Copy-Item packaging/INSTALL.txt, docs/GUIDE.md, LICENSE, THIRD_PARTY.md, vivr/assets/DejaVu-LICENSE "$d/"
           Compress-Archive -Path "$d" -DestinationPath "dist/$name.zip"
           Get-FileHash "dist/$name.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Out-File -Encoding ascii "dist/$name.zip.sha256"
       - name: Create draft release

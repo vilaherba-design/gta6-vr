@@ -1,0 +1,131 @@
+# Ajustes de vivr_host (la parte que manda la imagen del juego a las gafas).
+# Este archivo va en <larp>\bin\mods\, junto a vivr_host.dll. Se vuelve a leer solo al guardarlo,
+# sin cerrar el juego. Las lineas que empiezan por # no cuentan.
+
+# false = no hace nada (el juego va como siempre, sin gafas).
+enabled = true
+
+# auto    = imagen alrededor de la cabeza mientras el mod de VR esta activo (Numpad0);
+#           pantalla plana delante en menus, cinematicas o con el VR apagado.
+# pantalla = siempre pantalla plana.   vr = siempre alrededor de la cabeza (pruebas).
+mode = auto
+
+# Cuantos fotogramas tarda el juego en mostrar lo que el mod ha girado. Si al mover la
+# cabeza la imagen "tiembla" o va a saltitos, prueba 0, 1, 2 o 3.
+# En el juego: Ctrl+Alt+RePag sube, Ctrl+Alt+AvPag baja.
+delay_frames = 1
+
+# Tamano con que se ve la imagen (1 = el que le toca). Si al girar la cabeza el mundo
+# parece moverse contigo o en contra, ajusta esto.
+# En el juego: Ctrl+Alt+Derecha agranda, Ctrl+Alt+Izquierda encoge.
+image_scale = 1.0
+
+# Campo de vision vertical que se pide al juego, en grados. 0 = el de las gafas por fov_margin.
+fov_v_deg = 0
+fov_margin = 1.00
+
+# true si el numero de campo de vision del juego resultara ser el horizontal.
+fov_horizontal = false
+
+# Pantalla plana: distancia y ancho en metros. Ctrl+Alt+Inicio la vuelve a poner delante.
+screen_distance = 2.2
+screen_width = 3.84
+
+# Adelanta la pose que se da al juego (milisegundos). 0 = sin adelanto.
+predict_ms = 0
+
+# Una linea de contadores en mods\vivr_host.log cada 10 segundos.
+stats = true
+
+# Teclas Ctrl+Alt+RePag/AvPag, Izquierda/Derecha, Inicio, Fin (Fin cambia de modo),
+# Insert (3D si/no) y flechas Arriba/Abajo (relieve del 3D).
+hotkeys = true
+
+# --- Imagen en 3D (estereo) -- PRUEBA ----------------------------------------------------
+# true = cada ojo ve su propia imagen, hecha a partir de la imagen del juego y de su
+# profundidad (lo cerca o lejos que esta cada cosa). El juego NO se dibuja dos veces.
+# Solo funciona con DLSS como escalador (menu F10 de larp) y con la imagen alrededor de la
+# cabeza (no en la pantalla plana de los menus). false = como antes: la misma imagen en los dos ojos.
+# En el juego: Ctrl+Alt+Insert lo pone y lo quita al momento (para comparar).
+stereo = true
+
+# Cuanto relieve: 1 = el real segun la separacion de tus ojos. Menos = mas plano; mas = exagerado.
+# En el juego: Ctrl+Alt+Flecha arriba sube, Ctrl+Alt+Flecha abajo baja (de 0.1 en 0.1).
+stereo_strength = 1.0
+
+# Plano cercano de la camara del juego, en metros. Tiene que ser el mismo numero que
+# near_clip en vivr.toml (0.12 si no lo has cambiado).
+stereo_near = 0.05
+
+# Lo maximo que se desplaza una cosa cercana, como parte del ancho de la imagen. Lo que este
+# mas cerca que eso (tus manos, el arma) se ve como si estuviera a esa distancia.
+stereo_max = 0.03
+
+# Finura de la busqueda (8 a 160). Mas = bordes mas limpios pero mas trabajo para la grafica.
+stereo_steps = 48
+
+# Ancho maximo de la imagen de cada ojo, en pixeles (0 = el del juego). Menos = mas rapido.
+stereo_width = 2880
+
+# true = ensena la profundidad en blanco y negro (blanco cerca) en vez de la imagen. Para comprobar.
+stereo_show_depth = false
+
+# Franja negra que el juego deja a cada lado de su imagen, como parte del ancho (49 de 3840
+# pixeles en GTA VI 1.0.2.1 con larp 1.2.6). La profundidad solo cubre lo que hay entre las dos.
+stereo_bars = 0.01276
+
+# Con que se rellena el hueco que un ojo ve detras del borde de algo cercano (brazos, manos):
+# 1 = el fondo reflejado en el borde (como antes), 0 = el fondo de junto al borde repetido.
+stereo_fill = 0.3
+
+# El relleno se coge estos pixeles mas alla del borde (0 a 16).
+stereo_fill_margin = 1.5
+
+# Difumina el relleno del hueco, en pixeles (0 = sin difuminar, hasta 32).
+stereo_fill_blur = 6
+
+# false = no engancha nada para buscar la profundidad (por si diera problemas al arrancar).
+# Este ajuste se lee solo al arrancar el juego.
+stereo_hooks = true
+
+# Solo si hay que forzar un runtime de OpenXR distinto del activo en Windows:
+# runtime_json = "C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"
+
+# --- Mandos de las Quest como mando del juego -------------------------------------------
+# true = los mandos de las gafas hacen de mando de Xbox (el mando 1). Si tienes un mando de
+# Xbox enchufado, funcionan los dos a la vez. Este ajuste se lee al arrancar el juego.
+# En el menu F1 de Darner, CONTROLES no puede estar en "solo teclado".
+#
+#   Palancas izquierda / derecha   = palancas del mando
+#   Gatillos                       = LT / RT
+#   Agarres (botones laterales)    = LB / RB
+#   A B (mano derecha), X Y (izq.) = A B X Y
+#   Pulsar la palanca izquierda    = L3
+#   Pulsar y soltar enseguida la palanca derecha = R3
+#   Boton de menu (mano izquierda) = Start
+#   Palanca derecha pulsada + mover la izquierda = cruceta (arriba, abajo, izq., der.)
+#   Palanca derecha pulsada + boton de menu      = View (Back)
+controllers = true
+
+# Zona muerta de las palancas (0 a 0.5). Sube si el personaje camina solo.
+dead_zone = 0.12
+
+# Vibracion del juego en los mandos: 0 = nada, 1 = entera (vale tambien true o false).
+vibration = 1.0
+
+# Panel del HUD: metros arriba (negativo = abajo) desde la altura de los ojos
+ui_height = -0.24
+ui_distance = 1.50  # menu VR
+
+# false = el agarre derecho NO llega al juego como RB (correr a cubrirse). El mod lo sigue usando (fundas, dos manos).
+right_grip = false
+
+# false = el agarre izquierdo NO llega al juego como LB (equipar arma). El mod lo sigue usando (fundas).
+left_grip = false
+
+# Direccion del paso a pie con los mandos: hand/mando (hacia donde apunta la mano izquierda) o head/cabeza (hacia donde miras).
+move_dir = "head"
+stereo_alternate = false
+
+# Ancho del panel del HUD en metros (1.4 era el de antes; +10%)
+ui_width = 1.54

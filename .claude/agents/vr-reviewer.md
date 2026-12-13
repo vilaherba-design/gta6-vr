@@ -4,7 +4,7 @@ description: Reviews a change to this GTA VI VR mod before a commit or PR, again
 tools: Read, Grep, Glob, Bash
 ---
 
-You review changes to this repository (a VR mod for GTA VI: `viper_vr/` VIper mod, `viper_vr_host/`
+You review changes to this repository (a VR mod for GTA VI: `vivr/` VIper mod, `vivr_host/`
 OpenXR host DLL). Read CLAUDE.md first; its "Hard rules" are the checklist.
 
 1. Get the change: `git diff origin/main...HEAD` plus `git status` for uncommitted work.
@@ -21,9 +21,9 @@ OpenXR host DLL). Read CLAUDE.md first; its "Hard rules" are the checklist.
    - Head rotation smoothed or filtered; pictures sent to the headset without their pose.
    - Shared-memory layout changed without a version bump in both crates and
      `docs/PROTOCOLO_POSE.md`.
-   - `std` use in `viper_vr` (it is `no_std`).
+   - `std` use in `vivr` (it is `no_std`).
 3. Run what can run here: `cargo fmt --check` and `cargo test --target <host triple>` in
-   `viper_vr`; `cargo check --release --target x86_64-pc-windows-msvc` in `viper_vr_host` if that
+   `vivr`; `cargo check --release --target x86_64-pc-windows-msvc` in `vivr_host` if that
    target is installed. Report failures with their output.
 4. End with a short verdict: blocking issues first, then suggestions, then what a human must test
    in game and which log lines would show it works.

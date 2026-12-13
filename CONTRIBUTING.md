@@ -27,9 +27,9 @@ Thanks for helping! Issues and pull requests are welcome in **English or Spanish
 See the README. Before opening a PR:
 
 ```bat
-cd viper_vr      && cargo build --release && cargo clippy --release
-cd viper_vr_hud  && cargo build --release && cargo clippy --release
-cd viper_vr_host && cargo build --release && cargo test && cargo clippy --release
+cd vivr      && cargo build --release && cargo clippy --release
+cd vivr_hud  && cargo build --release && cargo clippy --release
+cd vivr_host && cargo build --release && cargo test && cargo clippy --release
 ```
 
 Then test in game if you can, with frame generation off, and say in the PR what you tested:
