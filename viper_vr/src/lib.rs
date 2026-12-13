@@ -42,6 +42,7 @@
 //! | `toggle`    | Numpad0        | VR camera on / off                                    |
 //! | `recenter`  | Numpad5        | Recenter: the current head direction becomes "ahead"  |
 //! | `simulate`  | Ctrl+Numpad5   | Simulated head on / off (Numpad 4/6, 8/2, 7/9 move it) |
+//! | `simulate_move` | Ctrl+Alt+N | With the simulated head: scripted headset movement on / off |
 //! | `lead_less` / `lead_more` | Ctrl+Num- / Ctrl+Num+ | Camera lead on foot one frame less / more (fixed) |
 //! | `test_run` / `test_sprint` / `test_stop` | Ctrl+Num1 / Ctrl+Num3 / Ctrl+Num2 | Tests: run or sprint 25 m towards the view, stop |
 //! | `model_mode` | Shift+Num-    | The game's models on the player's frame: with the mod's arm, not run, as the game (in turn) |
@@ -53,7 +54,13 @@
 //! `arms_in_vehicle` (false), `arms_on_fall` (false), `every_call` (true; false = turn the camera
 //! from the timer only, as before, for comparison), `diag` (true: the rate report in the log),
 //! `hide_body` (true: the player's ped is invisible while VR is on), `hide_on_fall` (true: hide
-//! the player's ped while fallen / ragdolling even if `hide_body` is off). Booleans take true/false,
+//! the player's ped while fallen / ragdolling even if `hide_body` is off), `snap_turn` (0: degrees
+//! a flick of the right stick turns the view at once on foot, see snap.rs; 0 = smooth turn),
+//! `sharp` (true: no motion blur, depth of field, vignette, chromatic aberration, grain or lens
+//! distortion while VR is on, see sharp.rs), `postfx` (true: the game's motion blur off by its own
+//! settings manager while VR is on, see postfx.rs), `rt_ab` (0: seconds a phase of the ray-tracing
+//! test, postfx.rs) and `rt_ab_rounds` (3).
+//! Booleans take true/false,
 //! 1/0, si/no, yes/no, on/off or verdadero/falso, any case; numbers take a decimal point or a
 //! decimal comma. The settings in effect are logged when the mod starts.
 
@@ -62,13 +69,31 @@
 
 extern crate alloc;
 
+mod body;
+mod camfind;
+mod car;
+mod carry;
+mod eyes;
+mod fingers;
 mod force;
 mod head;
+mod holster;
+mod lead;
 mod pose;
+mod postfx;
 mod probe;
+mod recoil;
 mod relay;
+mod reload;
+mod roomstep;
+mod scan;
+mod sharp;
 mod sidestep;
+mod snap;
 mod strafe;
+mod twohand;
+mod viewport;
+mod vrmenu;
 mod watch;
 
 use alloc::rc::Rc;
@@ -135,6 +160,8 @@ const STAND_ARRIVED: f32 = 0.09;
 /// For the probe's line: what the last hook call held the body to (0 nothing, 1 a step to a side
 /// or back, 2 standing).
 static HOLD: AtomicU32 = AtomicU32::new(0);
+/// The viewport hook was asked for (lead.rs).
+static LEAD_HOOK: AtomicBool = AtomicBool::new(false);
 /// On foot the camera is placed where the eyes go every call, ahead of where the ped is by its
 /// velocity for this many frames (the ped may still move this frame after the call).
 const DEFAULT_LEAD_FRAMES: f32 = 1.0;
@@ -349,6 +376,9 @@ const HANDS_MAGIC: u32 = 0x3148_5256; // "VRH1"
 const HANDS_SIZE: usize = 128;
 /// Flags of one hand (the right hand's are shifted left by 8): orientation and position valid.
 const HAND_PLACED: u32 = 0b11;
+/// VRH1 flag (host 0.4.3 or later): the right controller's stick is at offset 112 (x, f32) and
+/// 116 (y, f32), -1 to 1, x to the right.
+const HANDS_STICK: u32 = 1 << 16;
 
 /// Where the two controllers are (left, right), from the host (0.3 or later): `None` for a hand
 /// the headset cannot place. Same space as the head's pose.
@@ -357,7 +387,21 @@ struct Hands {
     pos: [Option<[f32; 3]>; 2],
     /// How each controller is turned (its grip pose, a quaternion x y z w), for a hand placed.
     rot: [Option<[f32; 4]>; 2],
+    /// Each controller's trigger, grip and buttons (dedos; `None`: not sent).
+    buttons: [Option<Buttons>; 2],
 }
+
+/// A controller's trigger and grip (0 to 1) and its buttons' bits (VRH1 hand+36, fingers.rs
+/// `BTN_*` / `TOUCH_*`; `None` from a host that does not send them).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Buttons {
+    trigger: f32,
+    grip: f32,
+    bits: Option<u32>,
+}
+
+/// VRH1 flag (host "dedos"): each hand's u32 at hand+36 holds its buttons.
+const HANDS_BUTTONS: u32 = 1 << 17;
 
 struct HandsLink {
     base: usize,
@@ -409,7 +453,46 @@ impl HandsLink {
         unsafe { core::ptr::read_volatile((self.base + off) as *const u32) }
     }
 
+    /// The right controller's stick, sideways (-1 left to 1 right), if the host publishes it
+    /// (0.4.3 or later) and the hands are fresh.
+    fn right_stick(&mut self, now: u64) -> Option<f32> {
+        self.try_open(now);
+        if self.base == 0 || self.rd32(0) != HANDS_MAGIC {
+            return None;
+        }
+        for _ in 0..4 {
+            let s1 = self.rd32(8);
+            if s1 & 1 == 1 {
+                continue;
+            }
+            core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+            let flags = self.rd32(12);
+            let x = f32::from_bits(self.rd32(112));
+            core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+            if self.rd32(8) != s1 {
+                continue;
+            }
+            if s1 != self.last_seq {
+                self.last_seq = s1;
+                self.last_change_ms = now;
+            }
+            if now.saturating_sub(self.last_change_ms) > STALE_MS {
+                return None;
+            }
+            return (flags & HANDS_STICK != 0 && x.is_finite()).then_some(x.clamp(-1.0, 1.0));
+        }
+        None
+    }
+
     /// The hands now, if the host is publishing them.
+    /// One controller's grip (0 to 1), straight from the block (holster.rs); `None` without it.
+    fn grip(&self, k: usize) -> Option<f32> {
+        if self.base == 0 || self.rd32(0) != HANDS_MAGIC {
+            return None;
+        }
+        Some(f32::from_bits(self.rd32(32 + 40 * k.min(1) + 32))).filter(|g| g.is_finite())
+    }
+
     fn read(&mut self, now: u64) -> Option<Hands> {
         self.try_open(now);
         if self.base == 0 || self.rd32(0) != HANDS_MAGIC {
@@ -430,6 +513,15 @@ impl HandsLink {
             let turned =
                 |i: usize| [0, 4, 8, 12].map(|o| f32::from_bits(self.rd32(32 + 40 * i + o)));
             let quats = [turned(0), turned(1)];
+            let pressed = |i: usize| {
+                let b = 32 + 40 * i;
+                (
+                    f32::from_bits(self.rd32(b + 28)),
+                    f32::from_bits(self.rd32(b + 32)),
+                    self.rd32(b + 36),
+                )
+            };
+            let pressed = [pressed(0), pressed(1)];
             core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
             if self.rd32(8) != s1 {
                 continue;
@@ -448,9 +540,19 @@ impl HandsLink {
             };
             let unit = |q: [f32; 4]| (q.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 0.01;
             let rot = |i: usize| placed(i).and(Some(quats[i]).filter(|q| unit(*q)));
+            let buttons = |i: usize| {
+                let (trigger, grip, bits) = pressed[i];
+                let sent = flags & HANDS_BUTTONS != 0;
+                (sent || (flags >> (8 * i)) & 1 != 0).then_some(Buttons {
+                    trigger,
+                    grip,
+                    bits: sent.then_some(bits),
+                })
+            };
             return Some(Hands {
                 pos: [placed(0), placed(1)],
                 rot: [rot(0), rot(1)],
+                buttons: [buttons(0), buttons(1)],
             });
         }
         None
@@ -467,6 +569,20 @@ const GAME_HEAD_DRIVEN: u32 = 1;
 /// On foot and the stick points to a side or back: the host holds the aim (the pad's left
 /// trigger), so the body keeps facing the view (see strafe.rs).
 const GAME_STRAFE: u32 = 1 << 1;
+/// Snap turn (snap.rs; host 0.4.3 or later): the host keeps the right stick's sideways push
+/// from the game and gives it `turn_rx` (offset 28, i32) instead.
+const GAME_SNAP: u32 = 1 << 2;
+/// (Bits 3 and 4: the holsters, holster.rs.) 0.9.87: VR is on, the player is on foot (not in a
+/// vehicle) and the VR menu is closed: the host (0.5.4, `move_dir = hand`) turns the controllers'
+/// left stick so that it walks where the left hand points.
+const GAME_ON_FOOT: u32 = 1 << 5;
+/// The view is about to jump (getting in or out of a vehicle, car.rs): the host (0.5.5) fades to
+/// black for a moment.
+const GAME_FADE: u32 = 1 << 6;
+/// 0.9.107 (roomstep.rs, host 0.5.7): the player walked in the room: the host gives the game's
+/// left stick the push at offsets 44 (x, right) and 48 (y, ahead), i32 -32767..32767, while the
+/// controllers' own left stick is at rest.
+const GAME_ROOM_STEP: u32 = 1 << 7;
 const FILE_MAP_WRITE: u32 = 0x0002;
 
 /// What this mod did with the pose, for the host (which makes the block): written on every call
@@ -477,6 +593,8 @@ struct GameLink {
     calls: u32,
     /// Set when the block was just opened (the caller logs it, outside the lock).
     just_opened: bool,
+    /// The room step's push for the host (roomstep.rs), XInput axes.
+    step: Option<[i16; 2]>,
 }
 
 impl GameLink {
@@ -486,6 +604,7 @@ impl GameLink {
             next_try_ms: 0,
             calls: 0,
             just_opened: false,
+            step: None,
         }
     }
 
@@ -515,6 +634,7 @@ impl GameLink {
         }
         self.base = v as usize;
         self.just_opened = true;
+        viewport::set_game_block(self.base);
     }
 
     fn rd32(&self, off: usize) -> u32 {
@@ -525,7 +645,13 @@ impl GameLink {
         unsafe { core::ptr::write_volatile((self.base + off) as *mut u32, v) }
     }
 
-    fn put(&self, flags: u32, seq: u32, fov: f32) {
+    fn put(&self, flags: u32, seq: u32, fov: f32, turn_rx: i16) {
+        // The pose the camera now has, for the viewport's stamp (viewport.rs).
+        viewport::set_applied_seq(if flags & GAME_HEAD_DRIVEN != 0 {
+            seq
+        } else {
+            0
+        });
         if self.base == 0 || self.rd32(0) != GAME_MAGIC {
             return;
         }
@@ -537,25 +663,53 @@ impl GameLink {
         self.wr32(16, seq);
         self.wr32(20, self.calls);
         self.wr32(24, fov.to_bits());
+        self.wr32(28, i32::from(turn_rx) as u32);
+        let step = self.step.filter(|_| flags != 0);
+        let [sx, sy] = step.unwrap_or([0, 0]);
+        self.wr32(44, i32::from(sx) as u32);
+        self.wr32(48, i32::from(sy) as u32);
+        if step.is_some() {
+            self.wr32(12, flags | GAME_ROOM_STEP);
+        }
         core::sync::atomic::fence(Ordering::SeqCst);
         self.wr32(8, s.wrapping_add(1));
     }
 
     /// One call turned the camera: with the headset pose `seq` (`driven`) or without it.
-    fn turned(&mut self, now: u64, driven: bool, seq: u32, fov: f32, strafe: bool) {
+    /// `turn_rx`: snap turn on, with the right stick's sideways push the game is to see.
+    fn turned(
+        &mut self,
+        now: u64,
+        driven: bool,
+        seq: u32,
+        fov: f32,
+        strafe: bool,
+        turn_rx: Option<i16>,
+        on_foot: bool,
+    ) {
         self.try_open(now);
         self.calls = self.calls.wrapping_add(1);
-        let strafe = if strafe { GAME_STRAFE } else { 0 };
+        let strafe = if strafe { GAME_STRAFE } else { 0 } | if on_foot { GAME_ON_FOOT } else { 0 };
+        let snap = if turn_rx.is_some() { GAME_SNAP } else { 0 };
+        let rx = turn_rx.unwrap_or(0);
+        let strafe = strafe | holster::flags(viper_rt::sys::now_us());
+        let strafe = strafe
+            | if car::fading(viper_rt::sys::now_us()) {
+                GAME_FADE
+            } else {
+                0
+            };
         if driven {
-            self.put(GAME_HEAD_DRIVEN | strafe, seq, fov);
+            self.put(GAME_HEAD_DRIVEN | strafe | snap, seq, fov, rx);
         } else {
-            self.put(strafe, 0, fov);
+            self.put(strafe | snap, 0, fov, rx);
         }
     }
 
     /// The camera is no longer turned from here (VR off, camera gone, mod unloading).
     fn stopped(&mut self) {
-        self.put(0, 0, 0.0);
+        self.step = None;
+        self.put(0, 0, 0.0, 0);
     }
 }
 
@@ -616,6 +770,19 @@ fn head_basis(q: Quat) -> Option<[Vec3; 3]> {
     ])
 }
 
+/// Where the camera was drawn (`drawn`, world) from the ped `ped`, in its axes: a moving
+/// vehicle does not count as the eyes jumping.
+fn eye_on_ped(ped: usize, drawn: Vec3) -> Vec3 {
+    // SAFETY: `ped` is the live local player ped (checked by the callers).
+    let (at, b) = unsafe {
+        (
+            viper_rt::engine::position(ped),
+            viper_rt::engine::basis(ped),
+        )
+    };
+    car::to_frame(b, drawn - at)
+}
+
 /// `v` (in a frame turned by `heading`) in world axes.
 fn turn(heading: f32, v: Vec3) -> Vec3 {
     let [r, f, u] = basis(heading);
@@ -646,6 +813,87 @@ fn compose(
 
 /// A vector from the head (OpenXR axes, headset's space) in world axes, turned as [`compose`]
 /// turns the head: recentred, pitched with the body, then turned to the body's heading.
+/// Where the eyes sit from the point the head turns about (the neck), in the headset's own axes
+/// (+Y up, -Z ahead), metres.
+const NECK_TO_EYES: [f32; 3] = [0.0, 0.11, -0.09];
+/// After how long without a place from the headset (taken off) where the player stands is
+/// taken again once it gives one.
+const POSITION_LOST_US: u64 = 500_000;
+
+/// The simulated headset movement's neck height when no standing place is known yet (OpenXR
+/// LOCAL metres; only the movement from it counts).
+const SIM_STAND_NECK_Y: f32 = 1.5;
+
+/// The simulated headset movement `t` seconds after it was switched on: rounds of 8 s like
+/// the body's own test. 0-4 s straight down and up again (0.45 m at 2 s), 4-6 s forward
+/// 0.25 m and back, 6-8 s right 0.20 m and back; each leg 0.5 - 0.5 cos. Forward and right
+/// are the headset's own at `yaw` (about +Y, as the simulated head turns); OpenXR axes.
+fn sim_move_offset(t: f32, yaw: f32) -> [f32; 3] {
+    let bump = |x: f32| 0.5 - 0.5 * libm::cosf(core::f32::consts::TAU * x);
+    let t = t.max(0.0);
+    let r = t - 8.0 * libm::floorf(t / 8.0);
+    let (down, fwd, right) = if r < 4.0 {
+        (0.45 * bump(r / 4.0), 0.0, 0.0)
+    } else if r < 6.0 {
+        (0.0, 0.25 * bump((r - 4.0) / 2.0), 0.0)
+    } else {
+        (0.0, 0.0, 0.20 * bump((r - 6.0) / 2.0))
+    };
+    let q = axis_quat(1, yaw);
+    let f = xr_rotate(q, [0.0, 0.0, -1.0]);
+    let s = xr_rotate(q, [1.0, 0.0, 0.0]);
+    [f[0] * fwd + s[0] * right, -down, f[2] * fwd + s[2] * right]
+}
+
+/// `v` turned by the quaternion `q` (x, y, z, w).
+fn xr_rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    let c1 = [
+        y * v[2] - z * v[1],
+        z * v[0] - x * v[2],
+        x * v[1] - y * v[0],
+    ];
+    let c2 = [
+        y * c1[2] - z * c1[1],
+        z * c1[0] - x * c1[2],
+        x * c1[1] - y * c1[0],
+    ];
+    [
+        v[0] + 2.0 * (w * c1[0] + c2[0]),
+        v[1] + 2.0 * (w * c1[1] + c2[1]),
+        v[2] + 2.0 * (w * c1[2] + c2[2]),
+    ]
+}
+
+/// Whether a quaternion reads as a turn.
+fn xr_turn_ok(q: [f32; 4]) -> bool {
+    let n: f32 = q.iter().map(|v| v * v).sum();
+    n.is_finite() && (0.9..1.1).contains(&n)
+}
+
+/// The neck (the point the head turns about) from the headset's pose (OpenXR LOCAL space).
+fn neck_of(p: &Pose) -> [f32; 3] {
+    if !xr_turn_ok(p.orient) {
+        return [p.pos[0], p.pos[1] - NECK_TO_EYES[1], p.pos[2]];
+    }
+    let e = xr_rotate(p.orient, NECK_TO_EYES);
+    [p.pos[0] - e[0], p.pos[1] - e[1], p.pos[2] - e[2]]
+}
+
+/// How far the eyes are from where they would be with the head level (same heading): what
+/// looking up or down moves them round the neck (OpenXR axes).
+fn eyes_from_level(p: &Pose) -> [f32; 3] {
+    if !xr_turn_ok(p.orient) {
+        return [0.0; 3];
+    }
+    let f = xr_rotate(p.orient, [0.0, 0.0, -1.0]);
+    let yaw = libm::atan2f(-f[0], -f[2]);
+    let level = [0.0, libm::sinf(yaw * 0.5), 0.0, libm::cosf(yaw * 0.5)];
+    let a = xr_rotate(p.orient, NECK_TO_EYES);
+    let b = xr_rotate(level, NECK_TO_EYES);
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
 fn headset_to_world(v: [f32; 3], body_yaw: f32, body_pitch: f32, center_yaw: f32) -> Vec3 {
     let v = turn(-center_yaw, xr_to_game(v));
     let (s, c) = (libm::sinf(body_pitch), libm::cosf(body_pitch));
@@ -653,6 +901,15 @@ fn headset_to_world(v: [f32; 3], body_yaw: f32, body_pitch: f32, center_yaw: f32
         body_yaw,
         Vec3::new(v.x, v.y * c - v.z * s, v.y * s + v.z * c),
     )
+}
+
+/// The inverse of [`headset_to_world`]: a world vector in the headset's space (OpenXR axes).
+fn world_to_headset(w: Vec3, body_yaw: f32, body_pitch: f32, center_yaw: f32) -> [f32; 3] {
+    let v = turn(-body_yaw, w);
+    let (s, c) = (libm::sinf(body_pitch), libm::cosf(body_pitch));
+    let v = Vec3::new(v.x, v.y * c + v.z * s, -v.y * s + v.z * c);
+    let g = turn(center_yaw, v);
+    [g.x, g.z, -g.y]
 }
 
 /// Where the fingers of a hand that holds a controller point, and its thumb's side, in the
@@ -887,6 +1144,10 @@ struct Config {
     /// the hand is turned from the grip by `hand_roll`, `hand_side` and `hand_bend` degrees (see
     /// [`grip_directions`]).
     hand_turn: bool,
+    /// The fingers follow the controllers (`fingers`; fingers.rs), and the palm's side turned
+    /// over by hand (`finger_flip`) if they close the wrong way.
+    fingers: bool,
+    finger_flip: bool,
     hand_back: f32,
     hand_depth: f32,
     hand_tune: [f32; 3],
@@ -911,6 +1172,25 @@ struct Config {
     /// The bones that keep their place on a part of the game's arm while it moves, without
     /// hanging from the arm (`arm_follow`; 0.9.9), turn with the arms.
     arm_follow: bool,
+    /// The arm posed here also goes into the animation's frame before the game's own pose
+    /// solvers read it, so that the clothes the game works out there (the long sleeve) are on
+    /// this arm (`arm_early`, on; 0.9.38; also Ctrl+Alt+U).
+    arm_early: bool,
+    /// With `arm_early`: the game's other animation layers (an idle gesture played over the
+    /// standing pose, ...) get the arm too (`arm_early_layers`, on; 0.9.39).
+    arm_early_layers: bool,
+    /// The arms are bent by the elbows' hinges, learnt from the game's animation: the same arm
+    /// whatever pose it starts from (`arm_hinge`, on; 0.9.40).
+    arm_hinge: bool,
+    /// Whether the game's own arm solver (the animation networks' solver of type 14) may run
+    /// for the player while the arms are posed here. Off: it is blocked by the game's own
+    /// block flag, so the sleeves and what hangs from the hands stay with the arms
+    /// (`arm_game_solver`, off; 0.9.48).
+    arm_game_solver: bool,
+    /// Whether the game's idle gestures (fidgets, idle variations: arms up, hand to the face...)
+    /// may play for the player while the arms are posed here. Off: they are blocked by the game's
+    /// own attributes, so the arms stay the player's (`arm_game_idles`, off; 0.9.49).
+    arm_game_idles: bool,
     /// For the sleeve's diagnosis (0.9.21): how far the arms posed here are from the game's own
     /// goes to the log four times a second while they are posed (`arm_gap`, off; also
     /// Ctrl+Shift+NumPor).
@@ -950,6 +1230,64 @@ struct Config {
     /// the mod does not ask for the game's aim (which raises the weapon and shows the reticle);
     /// while the player holds the aim, the game's own aim has the body. Needs `sidestep`.
     sidestep_armed: bool,
+    /// While VR is on, the game's motion blur, depth of field, vignette, chromatic aberration,
+    /// grain and lens distortion are off (sharp.rs).
+    sharp: bool,
+    /// While VR is on, the game's motion blur is off through its settings manager (postfx.rs).
+    postfx: bool,
+    /// The ray-tracing test (postfx.rs): seconds a phase (0: none) and rounds of four phases.
+    rt_ab: u32,
+    rt_ab_rounds: u32,
+    /// The camera leads (0.9.58, lead.rs): on foot it sits at a fixed eye point on the body, not
+    /// on the animated head bone; the headset's own movement is put on the viewport
+    /// (`head_position`); the character's head turns with the view and is shrunk (`head_hide`).
+    camera_lead: bool,
+    head_position: bool,
+    head_hide: bool,
+    /// The body crouches and leans with the headset (body.rs; `body_lean`, on by default).
+    body_lean: bool,
+    /// Real steps in the room walk the character (roomstep.rs; `room_step`, on by default), once
+    /// the headset is `room_step_start` m from the body.
+    room_step: bool,
+    room_step_start: f32,
+    /// The body's own test for this many seconds from its first pose after loading (body.rs;
+    /// `body_test_s`, 0 = none): it crouches and leans by itself, then does what `body_lean`
+    /// says. For a check with no keys and no headset.
+    body_test_s: u32,
+    /// The body is written into the frames of the other bone maps too (body.rs; `body_layers`,
+    /// off by default: the main map only).
+    body_layers: bool,
+    /// The camera on the eyes of the game's head bone, the head turned to the view (eyes.rs;
+    /// `eye_follow`, experimental, off by default; on foot, with `camera_lead`), followed with these time
+    /// constants (s): up and down, to the sides, ahead and back.
+    eye_follow: bool,
+    eye_follow_up: f32,
+    eye_follow_side: f32,
+    eye_follow_fwd: f32,
+    /// The player's height and arm length (m; 0: measure with Ctrl+Alt+C).
+    player_height: f32,
+    arm_length: f32,
+    /// Snap turn (snap.rs): on foot with the headset, a flick of the right stick turns the view
+    /// by this many degrees at once; 0 = the game's smooth turn.
+    snap_turn: f32,
+    /// In a vehicle (car.rs): the view is the vehicle's (`veh_cockpit`; false = the old way, the
+    /// game's chase camera and the head bone), with this much of its pitch and roll
+    /// (`veh_tilt`, 0 to 1); the headset moves the picture in the cabin (`veh_lean`); getting in
+    /// and out, the picture follows the head bone smoothly (`veh_follow`).
+    veh_cockpit: bool,
+    veh_tilt: f32,
+    veh_lean: bool,
+    veh_follow: bool,
+    /// A short fade to black when the view jumps getting in or out (car.rs; host 0.5.5). Off by
+    /// default: the view keeps its heading instead (`veh_keep_view`), and the difference goes
+    /// away as the head turns (`veh_turn_gain`, 0 to 0.4) and, on foot, by turning the game's
+    /// camera under the view.
+    veh_fade: bool,
+    veh_keep_view: bool,
+    veh_turn_gain: f32,
+    /// Sitting down, the view comes round with the body at most this fast (degrees a second;
+    /// 0 = only as the head turns).
+    veh_sit_turn: f32,
 }
 
 fn f32_setting(m: &Mod, key: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -1018,7 +1356,36 @@ impl Config {
         strafe: true,
         sidestep: None,
         sidestep_armed: true,
+        sharp: true,
+        postfx: true,
+        rt_ab: 0,
+        rt_ab_rounds: 3,
+        camera_lead: true,
+        head_position: true,
+        head_hide: true,
+        body_lean: true,
+        room_step: true,
+        room_step_start: 0.30,
+        body_test_s: 0,
+        body_layers: false,
+        eye_follow: false,
+        eye_follow_up: 0.25,
+        eye_follow_side: 0.35,
+        eye_follow_fwd: 0.12,
+        player_height: 0.0,
+        arm_length: 0.0,
+        snap_turn: 0.0,
+        veh_cockpit: true,
+        veh_tilt: 1.0,
+        veh_lean: true,
+        veh_follow: true,
+        veh_fade: false,
+        veh_keep_view: true,
+        veh_turn_gain: 0.15,
+        veh_sit_turn: 90.0,
         hand_turn: true,
+        fingers: true,
+        finger_flip: false,
         hand_back: DEFAULT_HAND_BACK,
         hand_depth: DEFAULT_HAND_DEPTH,
         hand_tune: [0.0; 3],
@@ -1028,6 +1395,11 @@ impl Config {
         body_follow: true,
         twin_follow: true,
         arm_follow: true,
+        arm_early: true,
+        arm_early_layers: true,
+        arm_hinge: true,
+        arm_game_solver: false,
+        arm_game_idles: false,
         arm_gap: false,
         arm_model: None,
         hand_aim: true,
@@ -1080,6 +1452,8 @@ impl Config {
             arms_in_vehicle: bool_setting(m, "arms_in_vehicle", false),
             arms_on_fall: bool_setting(m, "arms_on_fall", false),
             hand_turn: bool_setting(m, "hand_turn", true),
+            fingers: bool_setting(m, "fingers", true),
+            finger_flip: bool_setting(m, "finger_flip", false),
             hand_back: f32_setting(m, "hand_back", DEFAULT_HAND_BACK, 0.0, 0.2),
             hand_depth: f32_setting(m, "hand_depth", DEFAULT_HAND_DEPTH, -0.1, 0.1),
             hand_tune: ["hand_roll", "hand_side", "hand_bend"]
@@ -1090,6 +1464,11 @@ impl Config {
             body_follow: bool_setting(m, "body_follow", true),
             twin_follow: bool_setting(m, "twin_follow", true),
             arm_follow: bool_setting(m, "arm_follow", true),
+            arm_early: bool_setting(m, "arm_early", true),
+            arm_early_layers: bool_setting(m, "arm_early_layers", true),
+            arm_hinge: bool_setting(m, "arm_hinge", true),
+            arm_game_solver: bool_setting(m, "arm_game_solver", false),
+            arm_game_idles: bool_setting(m, "arm_game_idles", false),
             arm_gap: bool_setting(m, "arm_gap", false),
             arm_model: match m
                 .setting("arm_model")
@@ -1134,6 +1513,33 @@ impl Config {
                     .as_deref(),
             ),
             sidestep_armed: bool_setting(m, "sidestep_armed", true),
+            sharp: bool_setting(m, "sharp", true),
+            postfx: bool_setting(m, "postfx", true),
+            rt_ab: f32_setting(m, "rt_ab", 0.0, 0.0, 120.0) as u32,
+            rt_ab_rounds: f32_setting(m, "rt_ab_rounds", 3.0, 1.0, 20.0) as u32,
+            camera_lead: bool_setting(m, "camera_lead", true),
+            head_position: bool_setting(m, "head_position", true),
+            head_hide: bool_setting(m, "head_hide", true),
+            body_lean: bool_setting(m, "body_lean", true),
+            room_step: bool_setting(m, "room_step", true),
+            room_step_start: f32_setting(m, "room_step_start", 0.30, 0.15, 1.0),
+            body_test_s: f32_setting(m, "body_test_s", 0.0, 0.0, 600.0) as u32,
+            body_layers: bool_setting(m, "body_layers", false),
+            eye_follow: bool_setting(m, "eye_follow", false),
+            eye_follow_up: f32_setting(m, "eye_follow_up", 0.25, 0.0, 2.0),
+            eye_follow_side: f32_setting(m, "eye_follow_side", 0.35, 0.0, 2.0),
+            eye_follow_fwd: f32_setting(m, "eye_follow_fwd", 0.12, 0.0, 2.0),
+            player_height: f32_setting(m, "player_height", 0.0, 0.0, 2.3),
+            arm_length: f32_setting(m, "arm_length", 0.0, 0.0, 0.9),
+            snap_turn: f32_setting(m, "snap_turn", 0.0, 0.0, 90.0),
+            veh_cockpit: bool_setting(m, "veh_cockpit", true),
+            veh_tilt: f32_setting(m, "veh_tilt", 1.0, 0.0, 1.0),
+            veh_lean: bool_setting(m, "veh_lean", true),
+            veh_follow: bool_setting(m, "veh_follow", true),
+            veh_fade: bool_setting(m, "veh_fade", false),
+            veh_keep_view: bool_setting(m, "veh_keep_view", true),
+            veh_turn_gain: f32_setting(m, "veh_turn_gain", 0.15, 0.0, 0.4),
+            veh_sit_turn: f32_setting(m, "veh_sit_turn", 90.0, 0.0, 360.0),
         }
     }
 
@@ -1537,11 +1943,25 @@ struct Frame {
     stand_follow: bool,
     side_us: u64,
     aimed: bool,
+    /// Snap turn (snap.rs), the push it asks the game to see (`None`: off), and a line about
+    /// the last turn for the log.
+    snap: snap::Snap,
+    turn_rx: Option<i16>,
+    snap_note: Option<String>,
     game: GameLink,
     center_yaw: f32,
     want_recenter: bool,
     simulate: bool,
     sim: [f32; 3], // yaw, pitch, roll
+    /// Simulated headset movement (Ctrl+Alt+N, with the simulated head on): since when (us; 0
+    /// off), the neck's place it moves from (OpenXR LOCAL space) and the heading it moves in.
+    sim_move_from_us: u64,
+    /// The simulated headset movement is the room walk (Ctrl+Alt+L, roomstep.rs `sim_walk`).
+    sim_walk: bool,
+    /// Real steps in the room (roomstep.rs).
+    room: roomstep::RoomStep,
+    sim_move_neck: [f32; 3],
+    sim_move_yaw: f32,
     /// When the head was last updated (microseconds), for the simulated head's step.
     last_us: u64,
     had_headset: bool,
@@ -1563,6 +1983,37 @@ struct Frame {
     last_head: Option<Vec3>,
     cam_off: Option<Vec3>,
     applied_off: Option<Vec3>,
+    /// The camera leads (lead.rs): the eye point on the body, the player's body as measured (this
+    /// session), where the headset stood (OpenXR LOCAL), the calibration under way (when the key
+    /// was pressed, and the sums of head, left and right grips, and how many), the headset's
+    /// movement put on the picture now (world, and the ped's axes, for the hands), the check of
+    /// the viewport, and lines for the log and the screen.
+    eye: lead::EyePoint,
+    calib: Option<lead::Calib>,
+    stand_ref: Option<[f32; 3]>,
+    /// Since when the headset gives no place (0: it does).
+    pos_lost_us: u64,
+    /// The headset staying above the standing height (lead.rs `stand_rise`): since when (us; 0
+    /// not), the least it was above in that time (m), and how many times it raised it.
+    rise_since: u64,
+    rise_least: f32,
+    stand_rises: u32,
+    calib_at: u64,
+    calib_sum: [[f32; 3]; 3],
+    calib_n: u32,
+    lean: Vec3,
+    lean_ped: Vec3,
+    /// The camera on the eyes (eyes.rs): the game's head bone as last read (the ped's axes),
+    /// the shift followed from the eye point to the eyes, the shift put on the picture now (the
+    /// ped's axes, for the hands), when it last stepped, and the stance count it last saw.
+    eye_head: Option<Vec3>,
+    eye_follow: eyes::Follow,
+    eye_shift: Vec3,
+    eye_follow_us: u64,
+    eye_relevels: u32,
+    verify: lead::Verify,
+    lead_note: Option<String>,
+    calib_msg: Option<String>,
     follow_us: u64,
     /// A line for the log, written by the timer; when the last periodic one was made; the last
     /// reason the head could not be read.
@@ -1588,6 +2039,29 @@ struct Frame {
     /// was placed then.
     prev_at: Option<(Vec3, u64)>,
     last_world: Option<Vec3>,
+    /// In a vehicle (car.rs): getting in and out as seen, the view's frame this call (the
+    /// vehicle's), where the headset was once seated (OpenXR LOCAL), the headset's place in the
+    /// cabin now (vehicle axes), the eye point that follows the head bone (the ped's axes) and
+    /// whether it did on the last call, and a line for the log.
+    car: car::Track,
+    veh_frame: Option<[Vec3; 3]>,
+    seat_ref: Option<[f32; 3]>,
+    car_lean: Vec3,
+    car_follow_eye: Option<Vec3>,
+    car_following: bool,
+    car_note: Option<String>,
+    /// The cockpit view as the vehicle last said (before any hold), and the old view's frame
+    /// held until then while the picture fades.
+    cockpit_on: bool,
+    hold: Option<(u64, Option<[Vec3; 3]>)>,
+    /// Native turning (car.rs): the view's heading kept from getting in or out (radians, left
+    /// positive), the headset's heading at the last call, and on foot the game's camera being
+    /// turned under the view (since when, us; 0 not) with its heading at the last call.
+    car_off: f32,
+    prev_head_yaw: Option<f32>,
+    aligning_since: u64,
+    prev_gp: Option<f32>,
+    car_turn_us: u64,
 }
 
 /// See [`Frame::mv`].
@@ -1691,11 +2165,19 @@ impl Frame {
             stand_follow: false,
             side_us: 0,
             aimed: false,
+            snap: snap::Snap::new(),
+            turn_rx: None,
+            snap_note: None,
             game: GameLink::new(),
             center_yaw: 0.0,
             want_recenter: true,
             simulate: false,
             sim: [0.0; 3],
+            sim_move_from_us: 0,
+            sim_walk: false,
+            room: roomstep::RoomStep::new(),
+            sim_move_neck: [0.0; 3],
+            sim_move_yaw: 0.0,
             last_us: 0,
             had_headset: false,
             head_kind: 0,
@@ -1708,6 +2190,26 @@ impl Frame {
             last_head: None,
             cam_off: None,
             applied_off: None,
+            eye: lead::EyePoint::NEW,
+            calib: None,
+            stand_ref: None,
+            pos_lost_us: 0,
+            rise_since: 0,
+            rise_least: 0.0,
+            stand_rises: 0,
+            calib_at: 0,
+            calib_sum: [[0.0; 3]; 3],
+            calib_n: 0,
+            lean: Vec3::new(0.0, 0.0, 0.0),
+            lean_ped: Vec3::new(0.0, 0.0, 0.0),
+            eye_head: None,
+            eye_follow: eyes::Follow::NEW,
+            eye_shift: Vec3::new(0.0, 0.0, 0.0),
+            eye_follow_us: 0,
+            eye_relevels: 0,
+            verify: lead::Verify::NEW,
+            lead_note: None,
+            calib_msg: None,
             follow_us: 0,
             note: None,
             note_at_us: 0,
@@ -1720,6 +2222,20 @@ impl Frame {
             lead_fixed: false,
             prev_at: None,
             last_world: None,
+            car: car::Track::NEW,
+            veh_frame: None,
+            seat_ref: None,
+            car_lean: Vec3::new(0.0, 0.0, 0.0),
+            car_follow_eye: None,
+            car_following: false,
+            car_note: None,
+            cockpit_on: false,
+            hold: None,
+            car_off: 0.0,
+            prev_head_yaw: None,
+            aligning_since: 0,
+            prev_gp: None,
+            car_turn_us: 0,
         }
     }
 
@@ -1766,6 +2282,10 @@ impl Frame {
             sidestep::rest();
         }
         pose::set_goals(0, [None; 2], [None; 2]);
+        self.lead_off();
+        self.eye.forget();
+        self.snap.off();
+        self.turn_rx = None;
         self.game.stopped();
     }
 
@@ -1826,7 +2346,58 @@ impl Frame {
             quat_mul(axis_quat(1, self.sim[0]), axis_quat(0, self.sim[1])),
             axis_quat(2, self.sim[2]),
         );
-        (head_basis(q), None)
+        // Simulated headset movement: a place as a real headset gives it (FLAG_POSITION, the
+        // eyes in front of the neck as the head is turned), so everything after this sees it as
+        // if the player moved.
+        if self.sim_move_from_us == 0 {
+            return (head_basis(q), None);
+        }
+        let t = now_us.saturating_sub(self.sim_move_from_us) as f32 / 1_000_000.0;
+        let o = if self.sim_walk {
+            let (ahead, right) = roomstep::sim_walk(t);
+            let q = axis_quat(1, self.sim_move_yaw);
+            let f = xr_rotate(q, [0.0, 0.0, -1.0]);
+            let s = xr_rotate(q, [1.0, 0.0, 0.0]);
+            [
+                f[0] * ahead + s[0] * right,
+                0.0,
+                f[2] * ahead + s[2] * right,
+            ]
+        } else {
+            sim_move_offset(t, self.sim_move_yaw)
+        };
+        let neck = [
+            self.sim_move_neck[0] + o[0],
+            self.sim_move_neck[1] + o[1],
+            self.sim_move_neck[2] + o[2],
+        ];
+        let e = xr_rotate(q, NECK_TO_EYES);
+        let pose = Pose {
+            flags: FLAG_POSITION,
+            orient: q,
+            pos: [neck[0] + e[0], neck[1] + e[1], neck[2] + e[2]],
+            fov_left: [0.0; 4],
+        };
+        (head_basis(q), Some(pose))
+    }
+
+    /// Ctrl+Alt+N: the simulated headset movement on or off (only with the simulated head on).
+    /// It moves from where the player stands now (`stand_ref`) in the simulated head's heading.
+    fn sim_move_toggle(&mut self, now_us: u64) -> Option<bool> {
+        if !self.simulate {
+            self.sim_move_from_us = 0;
+            return None;
+        }
+        if self.sim_move_from_us != 0 {
+            self.sim_move_from_us = 0;
+            return Some(false);
+        }
+        let neck = self.stand_ref.unwrap_or([0.0, SIM_STAND_NECK_Y, 0.0]);
+        self.stand_ref = Some(neck);
+        self.sim_move_neck = neck;
+        self.sim_move_yaw = self.sim[0];
+        self.sim_move_from_us = now_us.max(1);
+        Some(true)
     }
 
     /// Turns the camera: body from the gameplay camera (`gp`: the mouse), head on top.
@@ -1843,24 +2414,187 @@ impl Frame {
         };
         let body_yaw = if gp.yaw.is_finite() { gp.yaw } else { 0.0 };
         let (head, pose) = self.head(now_us);
+        // In a vehicle the view turns with the vehicle, not the game's chase camera (car.rs).
+        let fresh = self.cockpit_frame(now_us);
+        // The cockpit view goes on or off: the view's heading jumps; a short fade to black
+        // (host 0.5.5), the old view held while the picture darkens.
+        let switched = fresh.is_some() != self.cockpit_on;
+        if switched {
+            self.cockpit_on = fresh.is_some();
+            if cfg.veh_fade {
+                car::start_fade(now_us);
+                self.hold = Some((now_us + car::HOLD_US, self.veh_frame));
+            }
+        }
+        let veh_frame = match self.hold {
+            Some((until, held)) if now_us < until => held,
+            _ => {
+                self.hold = None;
+                fresh
+            }
+        };
+        // Snap turn: on foot with the headset, the view's heading turns in steps (snap.rs).
+        let snap_on = self.aligning_since == 0
+            && cfg.snap_turn > 0.0
+            && head.is_some()
+            && pose.is_some()
+            && self.target.is_some_and(|t| t.on_foot);
+        let stick_x = if snap_on {
+            self.hands.right_stick(now_us / 1000)
+        } else {
+            None
+        };
+        let body_yaw = match stick_x {
+            Some(x) => {
+                let o = self
+                    .snap
+                    .step(now_us, body_yaw, x, cfg.snap_turn.to_radians());
+                self.turn_rx = o.turn_rx;
+                if let Some(d) = self.snap.done {
+                    self.snap_note = Some(alloc::format!(
+                        "vr snap: asked {:.0} deg, the game's camera turned {:.1} deg ({:.1} of it after letting go){} | push {} ms, settle {} ms",
+                        d.step_deg,
+                        d.turned_deg,
+                        d.coast_deg,
+                        if d.cut { ", CUT: did not reach the step" } else { "" },
+                        d.push_ms,
+                        d.settle_ms
+                    ));
+                }
+                o.body_yaw
+            }
+            None => {
+                self.snap.off();
+                self.turn_rx = None;
+                body_yaw
+            }
+        };
         if let Some(h) = head {
             if self.want_recenter {
                 self.want_recenter = false;
                 self.center_yaw = heading_of(Vec3::new(h[1].x, h[1].y, 0.0));
+                self.seat_ref = None;
+                self.car_off = 0.0;
+                self.aligning_since = 0;
+                // Where the headset is now is "standing straight here" (the height stays the
+                // calibrated one, if measured this session).
+                if let Some(p) = pose.filter(|p| p.flags & FLAG_POSITION != 0) {
+                    let n = neck_of(&p);
+                    let y = self.calib.map_or_else(
+                        || self.stand_ref.map_or(n[1], |r0| r0[1]),
+                        |c| c.stand[1] - NECK_TO_EYES[1],
+                    );
+                    self.stand_ref = Some([n[0], y, n[2]]);
+                }
+                self.rise_since = 0;
             }
         }
-        let rot = match head {
-            Some(h) => compose(body_yaw, body_pitch, h, self.center_yaw, cfg.invert_roll),
-            None => Rotation {
-                pitch: if cfg.mouse_pitch {
-                    body_pitch
-                } else {
-                    gp.pitch.clamp(-1.4, 1.4)
-                },
-                roll: 0.0,
-                yaw: body_yaw,
-            },
+        // Native turning (car.rs): the head's turn eats the offset kept from getting in or out;
+        // on foot, the game's camera turned under the view comes off it (the view stays).
+        let head_yaw = head.map(|h| heading_of(Vec3::new(h[1].x, h[1].y, 0.0)));
+        if let (Some(a), Some(b)) = (head_yaw, self.prev_head_yaw) {
+            self.car_off = car::gain(self.car_off, wrap_angle(a - b), cfg.veh_turn_gain);
+        }
+        self.prev_head_yaw = head_yaw;
+        // Sitting down, the view comes round with the body as it turns to the seat: never
+        // further from the vehicle's front than the body is, and no faster than `veh_sit_turn`.
+        let call_dt = if self.car_turn_us == 0 {
+            0.0
+        } else {
+            (now_us.saturating_sub(self.car_turn_us) as f32 / 1_000_000.0).min(0.1)
         };
+        self.car_turn_us = now_us;
+        if let (Some(b), Some(t)) = (veh_frame, self.target) {
+            if self.car_off != 0.0
+                && cfg.veh_sit_turn > 0.0
+                && viper_rt::engine::local_ped() == t.ped
+            {
+                // SAFETY: `t.ped` is the live local player ped (checked here).
+                let body = unsafe { viper_rt::engine::heading(t.ped) };
+                let room = wrap_angle(body - car::heading(b)).abs();
+                self.car_off =
+                    car::sit_turn(self.car_off, room, cfg.veh_sit_turn.to_radians() * call_dt);
+            }
+        }
+        if self.aligning_since != 0 && veh_frame.is_none() {
+            if let Some(p) = self.prev_gp {
+                self.car_off = wrap_angle(self.car_off - wrap_angle(body_yaw - p));
+            }
+            self.prev_gp = Some(body_yaw);
+        }
+        let center_yaw = self.center_yaw;
+        let make = |off: f32| {
+            let vf = veh_frame.map(|b| car::turn_frame(b, off));
+            let by = body_yaw + off;
+            let rot = match (head, vf) {
+                (Some(h), Some(b)) => car::compose_in(b, h, center_yaw, cfg.invert_roll),
+                (None, Some(b)) => rotation_of(b),
+                (Some(h), None) => compose(by, body_pitch, h, center_yaw, cfg.invert_roll),
+                (None, None) => Rotation {
+                    pitch: if cfg.mouse_pitch {
+                        body_pitch
+                    } else {
+                        gp.pitch.clamp(-1.4, 1.4)
+                    },
+                    roll: 0.0,
+                    yaw: by,
+                },
+            };
+            (vf, by, rot)
+        };
+        let (mut vf, mut by, mut rot) = make(self.car_off);
+        if switched && cfg.veh_keep_view && !cfg.veh_fade {
+            if let Some(v) = self.view_yaw {
+                // Getting in or out: the view keeps looking where it looked.
+                let d = wrap_angle(v - rot.yaw);
+                self.car_off = wrap_angle(self.car_off + d);
+                (vf, by, rot) = make(self.car_off);
+                self.car_say(alloc::format!(
+                    "vr car: the view keeps its heading ({:.0} deg kept); it comes round as the head turns{}",
+                    self.car_off.to_degrees(),
+                    if vf.is_none() { ", and the game's camera turns under it" } else { "" }
+                ));
+                // On foot, the game's camera is turned under the view; in a vehicle, not.
+                self.aligning_since = if vf.is_none() { now_us.max(1) } else { 0 };
+                self.prev_gp = vf.is_none().then_some(body_yaw);
+            }
+        }
+        // On foot after getting out: the game's camera turned (its right stick) towards the view.
+        if self.aligning_since != 0 {
+            if vf.is_some()
+                || self.car_off.abs() < car::ALIGN_DONE
+                || now_us.saturating_sub(self.aligning_since) > car::ALIGN_MAX_US
+            {
+                self.car_say(alloc::format!(
+                    "vr car: the game's camera came round to the view ({:.1} deg left over, {} ms)",
+                    self.car_off.to_degrees(),
+                    now_us.saturating_sub(self.aligning_since) / 1000
+                ));
+                self.aligning_since = 0;
+                self.prev_gp = None;
+                self.turn_rx = None;
+            } else {
+                self.turn_rx = Some(car::align_push(self.car_off));
+            }
+        }
+        let veh_frame = vf;
+        let body_yaw = by;
+        if veh_frame.is_some() != self.veh_frame.is_some() {
+            self.car_say(alloc::format!(
+                "vr car: cockpit view {}; the view's heading changed by {:.0} deg",
+                if veh_frame.is_some() {
+                    "on (the vehicle's)"
+                } else {
+                    "off (the game's camera)"
+                },
+                self.view_yaw
+                    .map_or(0.0, |v| wrap_angle(rot.yaw - v).to_degrees())
+            ));
+        }
+        self.veh_frame = veh_frame;
+        // Seated, the arms and the headset go by the vehicle's heading.
+        let (body_yaw, body_pitch) =
+            veh_frame.map_or((body_yaw, body_pitch), |b| (car::heading(b), 0.0));
         let turned = rot.pitch.is_finite() && rot.yaw.is_finite() && rot.roll.is_finite();
         if turned {
             self.view_yaw = Some(rot.yaw);
@@ -1877,6 +2611,30 @@ impl Frame {
             }
         }
         self.follow_head(cam, now_us);
+        self.lead_tick(now_us, body_yaw, body_pitch, pose, turned.then_some(rot));
+        // The body goes down and bends with the headset (body.rs).
+        body::set_lean(
+            (self.lean_ped.length() > 0.0).then_some(self.lean_ped),
+            now_us,
+        );
+        // (0.9.109) And the ped's speed: standing still, the body is planned from its kept
+        // stance, not from the game's pose (body.rs). While a real step in the room pushes the
+        // ped (roomstep.rs) it walks, whatever its speed is yet.
+        body::set_speed(
+            self.target
+                .filter(|t| t.on_foot && viper_rt::engine::local_ped() == t.ped)
+                // SAFETY: `t.ped` is the local player's ped right now.
+                .and_then(|t| unsafe { viper_rt::engine::velocity(t.ped) })
+                .filter(|v| v.is_finite())
+                .map(|v| {
+                    if crate::roomstep::walking_now() {
+                        v.length().max(1.0)
+                    } else {
+                        v.length()
+                    }
+                }),
+            now_us,
+        );
         self.reach(now_us, body_yaw, body_pitch, pose);
         // On foot, the stick to a side or back: the body keeps facing the view. The mod makes the
         // game see the ped as strafing (sidestep.rs, when `sidestep` is set): with empty hands,
@@ -2014,12 +2772,16 @@ impl Frame {
         }
         // For the host: what this call turned the camera with.
         let driven = pose.is_some() && head.is_some() && turned;
+        // On foot with the VR menu closed: the host may turn the left stick to the left hand.
+        let on_foot = me.is_some() && !vrmenu::is_open();
         self.game.turned(
             now_us / 1000,
             driven,
             self.link.last_seq,
             self.applied_fov,
             self.strafing,
+            self.turn_rx,
+            on_foot,
         );
         if core::mem::take(&mut self.game.just_opened) {
             self.events |= EV_GAME_OPENED;
@@ -2047,11 +2809,21 @@ impl Frame {
             self.config.arms_on_fall,
         ) {
             ArmPause::Vehicle => {
+                holster::clear();
                 self.arm_paused[0] += 1;
                 pose::set_goals(now_us, [None; 2], [None; 2]);
+                // The arms stay the game's, but the skeleton is still learnt: the head is hidden
+                // in a vehicle too (lead.rs), also when the mod starts with the player in one.
+                if self.config.camera_lead && self.config.head_hide {
+                    // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped.
+                    if let Some(line) = unsafe { pose::prepare(t.ped) } {
+                        self.arm_note = Some(line);
+                    }
+                }
                 return;
             }
             ArmPause::Fallen => {
+                holster::clear();
                 self.arm_paused[1] += 1;
                 pose::set_goals(now_us, [None; 2], [None; 2]);
                 return;
@@ -2070,12 +2842,17 @@ impl Frame {
         }
         let mut goals = [None; 2];
         let mut turns = [None; 2];
+        let mut holster_goals: [Option<Vec3>; 2] = [None; 2];
         if let (Some(h), Some(p), Some(eyes)) = (
             hands,
             pose.filter(|p| p.flags & FLAG_POSITION != 0),
             self.applied_off,
         ) {
             let cfg = self.config;
+            // Where the picture is: the eye point, the headset's movement and the camera on the
+            // eyes (eyes.rs), so the hands stay where the controllers are in the view.
+            let eyes = eyes + self.lean_ped + self.eye_shift;
+            let arm_scale = self.scales().1;
             // SAFETY: as above.
             let axes = unsafe { viper_rt::engine::basis(t.ped) };
             let world = |v: [f32; 3]| headset_to_world(v, body_yaw, body_pitch, self.center_yaw);
@@ -2089,10 +2866,11 @@ impl Frame {
                     .map(|(a, t)| (world(a), world(t)));
                 *goal = hand_goal(
                     eyes,
-                    wrist_from_grip(grip, turn, k == 1, cfg.hand_back, cfg.hand_depth),
+                    wrist_from_grip(grip, turn, k == 1, cfg.hand_back, cfg.hand_depth) * arm_scale,
                     axes,
                 );
                 self.arm_goals[k] += u32::from(goal.is_some());
+                holster_goals[k] = *goal;
                 let [r, f, u] = axes;
                 turns[k] = goal.and(turn).map(|(a, t)| {
                     (
@@ -2101,6 +2879,20 @@ impl Frame {
                     )
                 });
             }
+        }
+        // The fingers as the controllers' trigger, grip and buttons say (fingers.rs); the
+        // support hand of the two-hand hold round the barrel.
+        fingers::set_support(0, now_us, twohand::holding(now_us));
+        fingers::set_input(
+            now_us,
+            hands.map_or([None; 2], |h| {
+                h.buttons.map(|b| b.map(|b| (b.trigger, b.grip, b.bits)))
+            }),
+            t.armed,
+        );
+        if let Some(eyes) = self.applied_off {
+            let grips = [0, 1].map(|k| holster_goals[k].and(self.hands.grip(k)));
+            holster::observe(now_us, holster_goals, eyes, grips);
         }
         pose::set_goals(now_us, goals, turns);
     }
@@ -2200,7 +2992,54 @@ impl Frame {
             None => Vec3::new(0.0, 1.0, 0.0),
         };
         let (eye_forward, eye_up) = cfg.eye_offset_for(t.on_foot);
+        // In a vehicle too (car.rs): a fixed seat eye point. Getting in or out, the picture
+        // follows the head bone on the viewport while the eye point holds.
+        let lead_on = cfg.camera_lead && (t.on_foot || cfg.veh_cockpit);
+        let following = lead_on && cfg.veh_follow && self.car.following(now_us);
+        if self.car_following && !following {
+            // Done: the eye point is taken anew where the head is, and the camera put there now.
+            self.eye.forget();
+            self.applied_off = None;
+        }
+        self.car_following = following;
+        self.car_follow_eye = None;
+        let lead_goal = if lead_on {
+            let edt = if self.follow_us == 0 {
+                0.0
+            } else {
+                (now_us.saturating_sub(self.follow_us) as f32 / 1_000_000.0).min(MAX_DT)
+            };
+            let before = self.eye.relevels;
+            // The eye point from the game's own head, not the one body.rs moved.
+            let head = head.map(|h| body::game_head(now_us).unwrap_or(h));
+            // The camera on the eyes (eyes.rs) follows this head bone, on foot.
+            self.eye_head = head.filter(|h| t.on_foot && h.is_finite());
+            if following {
+                if let Some(h) = head {
+                    let s = self.car.follow_head(h, edt);
+                    self.car_follow_eye = Some(lead::eye_point(s, eye_forward, eye_up));
+                }
+            }
+            let anchor = if following && self.eye.anchor.is_some() {
+                self.eye.anchor
+            } else {
+                self.eye.step(head, edt, now_us)
+            };
+            if self.eye.relevels != before {
+                self.lead_note = Some(alloc::format!(
+                    "vr lead: the stance changed: the eye point goes to the head bone's new height {:.2} (change {})",
+                    anchor.map_or(0.0, |a| a.z),
+                    self.eye.relevels
+                ));
+            }
+            Some(anchor.map_or(t.base, |a| lead::eye_point(a, eye_forward, eye_up)))
+        } else {
+            self.eye.forget();
+            self.eye_head = None;
+            None
+        };
         let goal = match head {
+            _ if lead_goal.is_some() => lead_goal.unwrap_or(t.base),
             Some(h) => {
                 let g = h + ahead * eye_forward + Vec3::new(0.0, 0.0, eye_up);
                 Vec3::new(
@@ -2253,8 +3092,12 @@ impl Frame {
                 .filter(|v| v.is_finite() && v.length() < 50.0)
                 .unwrap_or(Vec3::new(0.0, 0.0, 0.0));
             let speed = vel.length();
-            // Attached (not placed): a bit further ahead while running, where the head leans.
-            if !place && speed > MOVING_SPEED {
+            // Attached (not placed): a bit further ahead while running, where the head leans (also with
+            // camera_lead: the running head leans past the fixed eye point). Not with the camera on
+            // the eyes: the head bone it follows already goes ahead.
+            let ahead = !place && speed > MOVING_SPEED && !(lead_on && cfg.eye_follow);
+            pose::reach_bucket(ahead);
+            if ahead {
                 off.y += cfg.run_forward;
             }
             let eyes = at + r * off.x + f * off.y + u * off.z;
@@ -2335,6 +3178,520 @@ impl Frame {
         self.note_offset(off);
     }
 
+    /// The player's body for this session: measured with the key, or from the settings.
+    fn body(&self) -> Option<lead::Calib> {
+        self.calib.or_else(|| {
+            let c = self.config;
+            (c.player_height > 1.0 && c.arm_length > 0.3).then(|| lead::Calib {
+                height: c.player_height,
+                eyes: c.player_height * 0.936,
+                arm: c.arm_length,
+                stand: self.stand_ref.unwrap_or([0.0; 3]),
+            })
+        })
+    }
+
+    /// How the player's movements are scaled to the character's body: (head, arms).
+    fn scales(&self) -> (f32, f32) {
+        let eyes_z = self.applied_off.map_or(0.0, |o| o.z);
+        let (c_eyes, c_arm) = lead::character(eyes_z);
+        lead::scales(self.body().as_ref(), c_eyes, c_arm)
+    }
+
+    /// A line for the log about the vehicle, after any not yet written.
+    fn car_say(&mut self, line: String) {
+        self.car_note = Some(match self.car_note.take() {
+            Some(before) => alloc::format!("{before} || {line}"),
+            None => line,
+        });
+    }
+
+    /// One hook call: in a vehicle or not (getting in and out, car.rs), and the view's frame if
+    /// the player sits in one (`veh_cockpit`).
+    fn cockpit_frame(&mut self, now_us: u64) -> Option<[Vec3; 3]> {
+        let t = self.target?;
+        if viper_rt::engine::local_ped() != t.ped {
+            return None;
+        }
+        // SAFETY: inside the hook; `t.ped` is the live local player ped (checked above).
+        let (veh, pending) = unsafe {
+            (
+                viper_rt::engine::ped_vehicle(t.ped),
+                car::pending_seat(t.ped),
+            )
+        };
+        if let Some(line) = self.car.step(veh.is_some(), pending, now_us) {
+            self.car_say(line);
+        }
+        if !self.config.veh_cockpit {
+            return None;
+        }
+        // SAFETY: a live vehicle the game just gave as the player's.
+        car::cockpit(
+            unsafe { viper_rt::engine::basis(veh?) },
+            self.config.veh_tilt,
+        )
+    }
+
+    /// Getting in or out: from where the camera is attached to the eye point that follows the
+    /// head bone (world axes; nothing when not following).
+    fn follow_world(&self, t: Target) -> Vec3 {
+        let zero = Vec3::new(0.0, 0.0, 0.0);
+        let (Some(e), Some(a)) = (self.car_follow_eye, self.applied_off) else {
+            return zero;
+        };
+        // SAFETY: `t.ped` is the live local player ped (checked by the callers).
+        let w = car::in_frame(unsafe { viper_rt::engine::basis(t.ped) }, e - a);
+        if w.is_finite() && w.length() < 3.0 {
+            w
+        } else {
+            zero
+        }
+    }
+
+    /// Seated: the headset's place in the cabin, and the head followed getting in or out, on
+    /// the picture (car.rs).
+    fn car_tick(&mut self, now_us: u64, placed: Option<Pose>, t: Target) {
+        let cfg = self.config;
+        let mut world = self.follow_world(t);
+        if !self.car.settled(now_us) {
+            self.seat_ref = None;
+        } else if self.seat_ref.is_none() {
+            self.seat_ref = placed.map(|p| p.pos);
+        }
+        self.car_lean = Vec3::new(0.0, 0.0, 0.0);
+        if let (true, Some(p), Some(r0), Some(b)) =
+            (cfg.veh_lean, placed, self.seat_ref, self.veh_frame)
+        {
+            // Seated, one to one: the character's eye height says nothing about a seat.
+            let raw = [p.pos[0] - r0[0], p.pos[1] - r0[1], p.pos[2] - r0[2]];
+            let cab = car::clamp_cabin(turn(-self.center_yaw, xr_to_game(raw)));
+            self.car_lean = cab;
+            world = world + car::in_frame(b, cab);
+        }
+        if cfg.head_position {
+            // SAFETY: GET_FINAL_RENDERED_CAM_COORD takes no arguments and returns a Vec3.
+            let drawn =
+                unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
+            self.verify.sample(viewport::seen().0, drawn);
+            let following = self.car_following;
+            self.car.note_eye(eye_on_ped(t.ped, drawn), following);
+        }
+        if cfg.head_position && self.verify.ok() && world.length() > 0.0005 {
+            viewport::set_offset(Some([world.x, world.y, world.z]));
+        } else {
+            viewport::set_offset(None);
+        }
+    }
+
+    /// For the report: the vehicle.
+    fn car_line(&mut self) -> String {
+        let l = self.car_lean;
+        alloc::format!(
+            "{}; cockpit {}; view kept {:.1} deg{}; headset in the cabin ({:.2}, {:.2}, {:.2}){}",
+            self.car.describe(),
+            if self.veh_frame.is_some() {
+                "on"
+            } else {
+                "off"
+            },
+            self.car_off.to_degrees(),
+            if self.aligning_since != 0 {
+                " (turning the game's camera)"
+            } else {
+                ""
+            },
+            l.x,
+            l.y,
+            l.z,
+            if self.seat_ref.is_some() {
+                ""
+            } else {
+                " (no seat zero yet)"
+            }
+        )
+    }
+
+    /// The camera no longer leads: nothing on the viewport, the head back to the game.
+    fn lead_off(&mut self) {
+        viewport::set_offset(None);
+        self.room.cut(viper_rt::sys::now_us());
+        self.game.step = None;
+        lead::set_head(None, false, 0);
+        self.lean = Vec3::new(0.0, 0.0, 0.0);
+        self.lean_ped = Vec3::new(0.0, 0.0, 0.0);
+        self.eye_follow.forget();
+        self.eye_follow_us = 0;
+        self.eye_shift = Vec3::new(0.0, 0.0, 0.0);
+    }
+
+    /// One hook call with the camera turned to `rot`: the calibration under way, the headset's
+    /// movement on the picture, and the head turned with the view (lead.rs).
+    fn lead_tick(
+        &mut self,
+        now_us: u64,
+        body_yaw: f32,
+        body_pitch: f32,
+        pose: Option<Pose>,
+        rot: Option<Rotation>,
+    ) {
+        let cfg = self.config;
+        let placed = pose.filter(|p| p.flags & FLAG_POSITION != 0);
+        // The calibration: wait, then average the headset and both grips for a moment.
+        if self.calib_at != 0 {
+            let since = now_us.saturating_sub(self.calib_at);
+            if since >= lead::CALIB_WAIT_US {
+                let hands = self.hands.read(now_us / 1000);
+                if let (Some(p), Some([Some(l), Some(r)])) = (placed, hands.map(|h| h.pos)) {
+                    for (sum, v) in self.calib_sum.iter_mut().zip([p.pos, l, r]) {
+                        for k in 0..3 {
+                            sum[k] += v[k];
+                        }
+                    }
+                    self.calib_n += 1;
+                }
+                if since >= lead::CALIB_WAIT_US + lead::CALIB_MEASURE_US {
+                    self.calib_at = 0;
+                    let n = self.calib_n.max(1) as f32;
+                    let [h, l, r] = self.calib_sum.map(|v| v.map(|x| x / n));
+                    let got = if self.calib_n < 5 {
+                        Err(alloc::format!(
+                            "only {} readings with the headset and both controllers",
+                            self.calib_n
+                        ))
+                    } else {
+                        lead::calibrate(h, l, r)
+                    };
+                    match got {
+                        Ok(c) => {
+                            self.calib = Some(c);
+                            // Where the neck was, at the height measured (standing straight).
+                            let y = c.stand[1] - NECK_TO_EYES[1];
+                            self.stand_ref =
+                                Some(placed.map_or([c.stand[0], y, c.stand[2]], |p| {
+                                    let n = neck_of(&p);
+                                    [n[0], y, n[2]]
+                                }));
+                            self.lead_note = Some(alloc::format!(
+                                "vr lead: calibrated: height {:.2} m, eyes {:.2} m, arm {:.2} m (put player_height = {:.2} and arm_length = {:.2} in viper_vr.toml to keep it)",
+                                c.height, c.eyes, c.arm, c.height, c.arm
+                            ));
+                            self.calib_msg = Some(alloc::format!(
+                                "VR: calibrado. Altura {:.2} m, brazo {:.2} m",
+                                c.height,
+                                c.arm
+                            ));
+                        }
+                        Err(e) => {
+                            self.lead_note =
+                                Some(alloc::format!("vr lead: calibration failed: {e}"));
+                            self.calib_msg = Some(String::from(
+                                "VR: calibracion fallida. Ponte recto, brazos en cruz, y repite",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let Some(t) = self
+            .target
+            .filter(|t| cfg.camera_lead && viper_rt::engine::local_ped() == t.ped)
+        else {
+            self.lead_off();
+            return;
+        };
+        if !t.on_foot {
+            self.room.cut(now_us);
+            self.game.step = None;
+            // In a vehicle the camera stays at its seat eye point, but the head still turns
+            // with the view and stays hidden: braking and speeding up throw it into the view.
+            self.lean = Vec3::new(0.0, 0.0, 0.0);
+            self.lean_ped = Vec3::new(0.0, 0.0, 0.0);
+            // The camera on the eyes is for on foot: taken anew (at once) when out again.
+            self.eye_follow.forget();
+            self.eye_follow_us = 0;
+            self.eye_shift = Vec3::new(0.0, 0.0, 0.0);
+            match rot {
+                Some(r) => {
+                    let (rel, pitch) = match self.veh_frame {
+                        Some(b) => {
+                            let (y, p) = car::turn_in(b, r);
+                            (wrap_angle(y + self.car_off), p)
+                        }
+                        None => {
+                            // SAFETY: `t.ped` is the live local player ped (checked above).
+                            let heading = unsafe { viper_rt::engine::heading(t.ped) };
+                            (wrap_angle(r.yaw - heading), r.pitch)
+                        }
+                    };
+                    lead::set_head(Some(lead::view_turn(rel, pitch)), cfg.head_hide, now_us);
+                }
+                None => lead::set_head(None, false, 0),
+            }
+            if cfg.veh_cockpit {
+                self.car_tick(now_us, placed, t);
+            } else {
+                viewport::set_offset(None);
+            }
+            return;
+        }
+        // SAFETY: `t.ped` is the live local player ped (checked above).
+        let heading = unsafe { viper_rt::engine::heading(t.ped) };
+        // The head turned with the view, and hidden.
+        let view = match rot {
+            Some(r) => {
+                let rel = wrap_angle(r.yaw - heading);
+                let q = lead::view_turn(rel, r.pitch);
+                lead::set_head(Some(q), cfg.head_hide, now_us);
+                Some(q)
+            }
+            None => {
+                lead::set_head(None, false, 0);
+                None
+            }
+        };
+        // The camera on the eyes (eyes.rs): from the eye point the camera is attached at to the
+        // eyes of the head bone, turned to the view (world axes; nothing when off).
+        let shift = self.eye_step(now_us, heading, view);
+        // The headset's movement from where it stood, scaled to the character, on the picture
+        // once the viewport's frame is known to be the camera's.
+        // Measured at the neck: looking down is not crouching. The headset taken off (no place
+        // for a while): where the player stands is taken again sideways when it gives one (the
+        // height kept).
+        match placed {
+            None => {
+                if self.pos_lost_us == 0 {
+                    self.pos_lost_us = now_us.max(1);
+                }
+            }
+            Some(p) => {
+                if self.pos_lost_us != 0
+                    && now_us.saturating_sub(self.pos_lost_us) >= POSITION_LOST_US
+                {
+                    if let Some(r0) = self.stand_ref {
+                        let n = neck_of(&p);
+                        self.stand_ref = Some([n[0], r0[1], n[2]]);
+                        self.lead_note = Some(String::from(
+                            "vr lead: the headset gives its place again: where you stand is taken again (height kept)",
+                        ));
+                    }
+                }
+                self.pos_lost_us = 0;
+            }
+        }
+        if self.stand_ref.is_none() {
+            self.stand_ref = placed.map(|p| neck_of(&p));
+        }
+        // Standing straight is the highest the headset stays: one that stays above the reference
+        // raises it (lead.rs). On foot only (the vehicle branch returned above); not with the
+        // simulated head.
+        if let (Some(p), Some(r0), true) = (placed, self.stand_ref, self.head_kind == 2) {
+            let up = neck_of(&p)[1] - r0[1];
+            if let Some(rise) =
+                lead::stand_rise(&mut self.rise_since, &mut self.rise_least, up, now_us)
+            {
+                self.stand_ref = Some([r0[0], r0[1] + rise, r0[2]]);
+                self.stand_rises += 1;
+                self.lead_note = Some(alloc::format!(
+                    "vr lead: the headset stays {:.2} m above where you stood straight: that height is now standing straight (rise {})",
+                    rise, self.stand_rises
+                ));
+            }
+        } else {
+            self.rise_since = 0;
+        }
+        // Real steps in the room (roomstep.rs): what the character walked for the room comes off
+        // the headset's offset every call, so the camera stays and the body comes in under it.
+        {
+            // SAFETY: `t.ped` is the live local player ped (checked above).
+            let at = unsafe { viper_rt::engine::position(t.ped) };
+            let d = self.room.follow([at.x, at.y, at.z]);
+            if let (true, Some(r0)) = (d[0] != 0.0 || d[1] != 0.0, self.stand_ref) {
+                let back = world_to_headset(
+                    Vec3::new(d[0], d[1], 0.0),
+                    body_yaw,
+                    body_pitch,
+                    self.center_yaw,
+                );
+                let k = 1.0 / self.scales().0.max(0.05);
+                self.stand_ref = Some([r0[0] + back[0] * k, r0[1], r0[2] + back[2] * k]);
+            }
+        }
+        let (Some(p), Some(r0)) = (placed, self.stand_ref) else {
+            self.room.cut(now_us);
+            self.game.step = None;
+            self.lean = Vec3::new(0.0, 0.0, 0.0);
+            self.lean_ped = Vec3::new(0.0, 0.0, 0.0);
+            // No place from the headset: the camera still goes on the eyes.
+            if cfg.head_position && self.verify.ok() && shift.length() > 0.0005 {
+                viewport::set_offset(Some([shift.x, shift.y, shift.z]));
+            } else {
+                viewport::set_offset(None);
+                self.eye_shift = Vec3::new(0.0, 0.0, 0.0);
+            }
+            return;
+        };
+        let n = neck_of(&p);
+        let raw = [n[0] - r0[0], n[1] - r0[1], n[2] - r0[2]];
+        let scale = self.scales().0;
+        let world = headset_to_world(raw, body_yaw, body_pitch, self.center_yaw) * scale;
+        self.lean = lead::clamp_lean(world);
+        // The headset farther than the body can lean: the character walks there (roomstep.rs).
+        {
+            // SAFETY: `t.ped` is the live local player ped (checked above).
+            let speed = unsafe { viper_rt::engine::velocity(t.ped) }
+                .map_or(0.0, |v| libm::sqrtf(v.x * v.x + v.y * v.y));
+            let (lr, ud) = stick_now();
+            let seen = roomstep::Seen {
+                head: [world.x, world.y, world.z],
+                speed,
+                cam_yaw: gameplay_rotation().yaw,
+                stick: [lr, -ud],
+                allowed: cfg.room_step
+                    && cfg.head_position
+                    && self.verify.ok()
+                    && !vrmenu::is_open(),
+            };
+            let tune = roomstep::Tune {
+                start: cfg.room_step_start,
+                ..roomstep::Tune::default()
+            };
+            self.game.step = self
+                .room
+                .decide(seen, &tune, now_us)
+                .map(roomstep::to_xinput);
+            // Small gaps (and what a walk left) are slid exactly (roomstep.rs, 0.9.114).
+            if let Some(d) = self.room.slide {
+                // SAFETY: `t.ped` is the live local player ped (checked above).
+                unsafe {
+                    let at = viper_rt::engine::position(t.ped);
+                    viper_rt::engine::set_ped_position(
+                        t.ped,
+                        Vec3::new(at.x + d[0], at.y + d[1], at.z),
+                        false,
+                    );
+                }
+            }
+            if let Some(n) = self.room.take_note() {
+                let line = alloc::format!("vr room step: {} | {}", n, self.room.line());
+                self.lead_note = Some(match self.lead_note.take() {
+                    Some(b) => alloc::format!("{b} || {line}"),
+                    None => line,
+                });
+            }
+        }
+        // The eyes on the picture: the neck's movement and the eyes round it. With the camera
+        // on the eyes the head bone, turned to the view, already swings them round the neck.
+        let eyes = if cfg.eye_follow {
+            self.lean + shift
+        } else {
+            let swing =
+                headset_to_world(eyes_from_level(&p), body_yaw, body_pitch, self.center_yaw)
+                    * scale;
+            self.lean + swing
+        };
+        if cfg.head_position {
+            // SAFETY: GET_FINAL_RENDERED_CAM_COORD takes no arguments and returns a Vec3.
+            let drawn =
+                unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
+            // The frame's place as the game made it (before this mod's offset) against where the
+            // game says its camera is: the same, if the frame is the camera's.
+            self.verify.sample(viewport::seen().0, drawn);
+            let following = self.car_following;
+            self.car.note_eye(eye_on_ped(t.ped, drawn), following);
+        }
+        if cfg.head_position && self.verify.ok() {
+            let fol = self.follow_world(t);
+            viewport::set_offset(Some([eyes.x + fol.x, eyes.y + fol.y, eyes.z + fol.z]));
+            let [r, f, u] = basis(heading);
+            self.lean_ped = Vec3::new(self.lean.dot(r), self.lean.dot(f), self.lean.dot(u));
+        } else {
+            viewport::set_offset(None);
+            self.lean_ped = Vec3::new(0.0, 0.0, 0.0);
+            self.eye_shift = Vec3::new(0.0, 0.0, 0.0);
+        }
+    }
+
+    /// The camera on the eyes (eyes.rs), on foot: the shift from where the camera is attached
+    /// (the eye point) to the eyes of the game's head bone turned by `view` (lead.rs
+    /// `view_turn`), followed slowly up and to the sides and fast ahead; kept in the ped's axes
+    /// for the hands, returned in world axes for the picture. Nothing when off or not known.
+    fn eye_step(&mut self, now_us: u64, heading: f32, view: Option<[f32; 4]>) -> Vec3 {
+        let zero = Vec3::new(0.0, 0.0, 0.0);
+        let cfg = self.config;
+        let goal = match (cfg.eye_follow, self.eye_head, self.applied_off, view) {
+            (true, Some(h), Some(a), Some(q)) if a.is_finite() => {
+                let (forward, up) = cfg.eye_offset_for(true);
+                let e = eyes::turned_eye([h.x, h.y, h.z], q, forward, up);
+                Some([e[0] - a.x, e[1] - a.y, e[2] - a.z])
+            }
+            _ => None,
+        };
+        let Some(goal) = goal else {
+            self.eye_follow.forget();
+            self.eye_follow_us = 0;
+            self.eye_shift = zero;
+            return zero;
+        };
+        let dt = if self.eye_follow_us == 0 {
+            0.0
+        } else {
+            now_us.saturating_sub(self.eye_follow_us) as f32 / 1_000_000.0
+        };
+        self.eye_follow_us = now_us;
+        // A new stance: the eye point jumped with it, the shift is taken anew at once.
+        let snap = self.eye.relevels != self.eye_relevels;
+        self.eye_relevels = self.eye.relevels;
+        let s = self.eye_follow.step(
+            goal,
+            dt,
+            [cfg.eye_follow_side, cfg.eye_follow_fwd, cfg.eye_follow_up],
+            snap,
+        );
+        let s = Vec3::new(s[0], s[1], s[2]);
+        if !s.is_finite() {
+            self.eye_follow.forget();
+            self.eye_shift = zero;
+            return zero;
+        }
+        self.eye_shift = s;
+        let [r, f, u] = basis(heading);
+        r * s.x + f * s.y + u * s.z
+    }
+
+    /// For the report: the camera leading.
+    fn lead_line(&self) -> String {
+        if !self.config.camera_lead {
+            return String::from("lead off");
+        }
+        let (sh, sa) = self.scales();
+        let (c_eyes, c_arm) = lead::character(self.applied_off.map_or(0.0, |o| o.z));
+        alloc::format!(
+            "lead: eye point {} (stance changes {}); body {}; character eyes {:.2} arm {:.2}; scales head {:.2} arms {:.2}; headset moved ({:.2}, {:.2}, {:.2}); viewport check {} good {} bad; {}; {}; frames stamped for the host {}; {} | eyes: follow {}, shift ({:.2}, {:.2}, {:.2}), snaps {}",
+            self.eye.anchor.map_or(String::from("-"), |a| alloc::format!("({:.2}, {:.2}, {:.2})", a.x, a.y, a.z)),
+            self.eye.relevels,
+            self.body().map_or(String::from("not measured"), |c| alloc::format!("{:.2} m, arm {:.2}", c.height, c.arm)),
+            c_eyes,
+            c_arm,
+            sh,
+            sa,
+            self.lean.x,
+            self.lean.y,
+            self.lean.z,
+            self.verify.good,
+            self.verify.bad,
+            viewport::offset_note(),
+            lead::head_note(),
+            viewport::stamps(),
+            body::note(),
+            if self.config.eye_follow { "on" } else { "off" },
+            self.eye_shift.x,
+            self.eye_shift.y,
+            self.eye_shift.z,
+            self.eye_follow.snaps
+        )
+    }
+
     /// For the report: one more placing of the camera, at `off` from the ped.
     fn note_offset(&mut self, off: Vec3) {
         self.attaches += 1;
@@ -2366,6 +3723,24 @@ impl Frame {
         }
         let gp = gameplay_rotation();
         let diag = self.config.diag;
+        // The game's recoil on its camera, at every call (agarre7; the timer alone saw 2 looks a shot).
+        recoil::tick(now_us, gp.yaw, gp.pitch, pose::shots_mine());
+        // giro1: the body's turn on a shot.
+        {
+            let ped = viper_rt::engine::local_ped();
+            if viper_rt::engine::plausible(ped) {
+                // SAFETY: `ped` is the local player's ped right now.
+                let h = unsafe { viper_rt::engine::heading(ped) };
+                recoil::body_tick(
+                    now_us,
+                    pose::shots_mine(),
+                    h,
+                    self.view_yaw,
+                    gp.yaw,
+                    HOLD.load(Ordering::Acquire),
+                );
+            }
+        }
         if diag {
             // One more command per call, only for the report: calls in the same game frame.
             let game_ms = game_timer();
@@ -2374,6 +3749,7 @@ impl Frame {
                 Some(prev) if prev == game_ms => d.same_frame += 1,
                 Some(prev) => {
                     d.new_frames += 1;
+                    postfx::FRAMES.fetch_add(1, Ordering::Relaxed);
                     d.game_ms += u64::from(game_ms.wrapping_sub(prev));
                 }
                 None => {}
@@ -2421,6 +3797,7 @@ impl Frame {
             self.mv.describe(),
             self.lead.unwrap_or(self.config.lead_frames)
         );
+        let car_line = self.car_line();
         let d = &self.diag;
         let ms_per_frame = if d.new_frames > 0 {
             d.game_ms as f32 / d.new_frames as f32
@@ -2430,11 +3807,12 @@ impl Frame {
         let cost_avg = d.cost_sum_us.checked_div(u64::from(d.calls.n)).unwrap_or(0);
         let head = match self.head_kind {
             2 => "headset",
+            1 if self.sim_move_from_us != 0 => "simulated+moving",
             1 => "simulated",
             _ => "none",
         };
         let line = alloc::format!(
-            "vr diag {secs:.1}s{} rotation_by={} | calls {} threads={} on_home={} skipped={} same_frame={} game_ms/frame={ms_per_frame:.1} cost_us avg/max={cost_avg}/{} gone={} | timer {} timer_writes={} | head={head} | follow {}/{} read well, {}; camera offset {} times, x/y/z {} | {} | last {}",
+            "vr diag {secs:.1}s{} rotation_by={} | calls {} threads={} on_home={} skipped={} same_frame={} game_ms/frame={ms_per_frame:.1} cost_us avg/max={cost_avg}/{} gone={} | timer {} timer_writes={} | head={head} | follow {}/{} read well, {}; camera offset {} times, x/y/z {} | {} | last {} | {}",
             if last { " (vr off)" } else { "" },
             if self.config.every_call { "every_call" } else { "timer" },
             d.calls.describe(secs),
@@ -2456,7 +3834,14 @@ impl Frame {
             )),
             moving,
             head_line(&self.follower),
+            alloc::format!("{} | {} | {}", self.lead_line(), self.room.line(), car_line),
         );
+        // The reach measure (pose.rs; its counts go back to 0 here, once a diag).
+        let line = if self.config.arms {
+            alloc::format!("{line} | {}", pose::reach_note())
+        } else {
+            line
+        };
         self.diag.next_window(now_us);
         self.off_range = None;
         self.attaches = 0;
@@ -2835,7 +4220,17 @@ fn on_hook_call() {
         return;
     }
     let now_us = viper_rt::sys::now_us();
+    // The settings menu's input (vrmenu.rs).
+    vrmenu::on_hook_call(now_us);
+    // The game's own arm solver: a block bit left set is cleared once the arms stop.
+    // SAFETY: inside the hook; the local player's ped right now (checked there).
+    unsafe { pose::block_tick(viper_rt::engine::local_ped(), now_us) };
+    // The game's idle gestures are blocked for the player while the arms are posed here.
+    // SAFETY: inside the hook; the local player's ped right now (checked there).
+    unsafe { pose::idle_tick(viper_rt::engine::local_ped(), now_us) };
     probe::tick(now_us);
+    // The game's own first-person view, held while switched on (camfind.rs).
+    camfind::hold();
     for line in force::tick(now_us, force_sample) {
         viper::log!("{line}");
     }
@@ -2844,6 +4239,24 @@ fn on_hook_call() {
     }
     if let Some(line) = pose::shot_line() {
         viper::log!("{line}");
+    }
+    // The search for the game's other copy of the arm (0.9.23): its report, once done.
+    if let Some(report) = scan::take_report() {
+        for line in report.lines() {
+            viper::log!("{line}");
+        }
+    }
+    // The search for the game's first-person camera (0.9.56): its report, once done.
+    if let Some(report) = camfind::take_report() {
+        for line in report.lines() {
+            viper::log!("{line}");
+        }
+    }
+    // The frame the main viewport is made from (0.9.57): the copy asked for, once taken.
+    if let Some(report) = viewport::take_dump() {
+        for line in report.lines() {
+            viper::log!("{line}");
+        }
     }
     // The sleeve's diagnosis: the arms' gap to the game's own, four times a second.
     if pose::gap_on() {
@@ -2895,10 +4308,17 @@ fn register(m: &mut Mod) {
     m.author("Axel")
         .description("VR: camara en primera persona que sigue la cabeza (Numpad0)");
     let config = Config::from_mod(m);
+    holster::configure(
+        bool_setting(m, "holster", true),
+        bool_setting(m, "holster_instant", true),
+        f32_setting(m, "holster_size", 1.0, 0.5, 2.0),
+    );
+    holster::configure_all(bool_setting(m, "instant_draw", false));
+    viper::log!("vr: settings {}", holster::settings_line());
     // The settings in effect (viper.toml's `[mod]` wins over viper_vr.toml; a value that doesn't
     // read is the default), so a test log says what was tested.
     viper::log!(
-        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={}",
+        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={} arm_early={} arm_early_layers={} arm_hinge={} arm_game_solver={} arm_game_idles={} snap_turn={} sharp={} postfx={} rt_ab={}x{} camera_lead={} head_position={} head_hide={} body_lean={} body_test_s={} body_layers={} eye_follow={} player_height={} arm_length={}",
         config.fov,
         config.fov_from_headset,
         config.mouse_pitch,
@@ -2960,7 +4380,47 @@ fn register(m: &mut Mod) {
         },
         config.aim_dot_scale,
         config.aim_dot_far,
-        config.arm_gap
+        config.arm_gap,
+        config.arm_early,
+        config.arm_early_layers,
+        config.arm_hinge,
+        config.arm_game_solver,
+        config.arm_game_idles,
+        config.snap_turn,
+        config.sharp,
+        config.postfx,
+        config.rt_ab,
+        config.rt_ab_rounds,
+        config.camera_lead,
+        config.head_position,
+        config.head_hide,
+        config.body_lean,
+        config.body_test_s,
+        config.body_layers,
+        config.eye_follow,
+        config.player_height,
+        config.arm_length
+    );
+    viper::log!(
+        "vr eyes: eye_follow={} (camera on the eyes of the head bone, turned to the view; on foot, with camera_lead={}), followed up {:.2} s, side {:.2} s, ahead {:.2} s, taken at once past {:.1} m; run_forward {} while on",
+        config.eye_follow,
+        config.camera_lead,
+        config.eye_follow_up,
+        config.eye_follow_side,
+        config.eye_follow_fwd,
+        eyes::SNAP_M,
+        if config.eye_follow && config.camera_lead { "not used" } else { "used" }
+    );
+    viper::log!(
+        "vr car: settings veh_cockpit={} veh_tilt={} veh_lean={} veh_follow={} veh_fade={} veh_keep_view={} veh_turn_gain={} veh_sit_turn={}",
+        config.veh_cockpit,
+        config.veh_tilt,
+        config.veh_lean,
+        config.veh_follow,
+        config.veh_fade,
+        config.veh_keep_view,
+        config.veh_turn_gain,
+        config.veh_sit_turn
     );
     DOT_ON.store(config.aim_dot.is_some(), Ordering::Relaxed);
     DOT_SCALE.store(config.aim_dot_scale.to_bits(), Ordering::Relaxed);
@@ -2972,11 +4432,27 @@ fn register(m: &mut Mod) {
     pose::set_twin_follow(config.twin_follow);
     pose::set_arm_follow(config.arm_follow);
     pose::set_gap(config.arm_gap);
+    pose::set_early_wanted(config.arm_early, config.arm_early_layers);
+    pose::set_hinge(config.arm_hinge);
+    fingers::set_on(config.fingers);
+    fingers::set_flip(config.finger_flip);
+    pose::set_game_solver(config.arm_game_solver);
+    pose::set_game_idles(config.arm_game_idles);
     pose::set_model_mode(
         config.arm_model.unwrap_or(pose::MODEL_LEAVE),
         config.arm_model.is_some(),
     );
     pose::set_hand_aim(config.hand_aim);
+    // Two-handed weapons (twohand.rs): on unless `two_hand = false`.
+    twohand::set_palm(config.hand_back, config.hand_depth);
+    reload::set_on(bool_setting(m, "reload_hand", true));
+    pose::set_grip_game(bool_setting(m, "grip_game", true));
+    recoil::set_on(bool_setting(m, "recoil_off", true));
+    twohand::set_mode(if bool_setting(m, "two_hand", true) {
+        twohand::ON
+    } else {
+        twohand::OFF
+    });
     pose::set_hand_move(config.hand_move);
     pose::set_record_mode(config.aim_record.unwrap_or(0));
     if let Some(raw) = m.setting("sidestep") {
@@ -2986,6 +4462,9 @@ fn register(m: &mut Mod) {
             viper::log!("vr: sidestep = '{word}' not understood (words joined by +, as in property+body): off");
         }
     }
+    body::set_layers(config.body_layers);
+    body::set_follow(config.body_lean);
+    body::set_test(config.body_test_s);
     let _ = FRAME.with(|f| f.config = config);
     let shared: Shared = Rc::new(RefCell::new(State {
         config,
@@ -3005,6 +4484,9 @@ fn register(m: &mut Mod) {
         turns: 0,
     }));
 
+    // The settings menu (vrmenu.rs): Ctrl+Alt+M or both thumbsticks held in.
+    vrmenu::register(m, shared.clone());
+
     let s = shared.clone();
     m.action("toggle", Key::Numpad0, move |g| toggle(g, &s));
     m.action("recenter", Key::Numpad5, |g| {
@@ -3014,20 +4496,89 @@ fn register(m: &mut Mod) {
         g.notify("VR: recentrado")
     });
     m.action("simulate", Chord::new(Key::Numpad5).ctrl(), |g| {
-        let on = FRAME
+        let (on, was_moving) = FRAME
             .with(|f| {
                 f.simulate = !f.simulate;
                 f.sim = [0.0; 3];
                 f.want_recenter = true;
-                f.simulate
+                // The simulated headset movement goes with the simulated head.
+                let was_moving = f.sim_move_from_us != 0;
+                f.sim_move_from_us = 0;
+                (f.simulate, was_moving)
             })
             .ok_or_else(|| busy(g))?;
         viper::log!("vr: simulated head {}", if on { "on" } else { "off" });
+        if was_moving {
+            viper::log!("vr: simulated headset movement off");
+        }
         g.notify(if on {
             "VR: cabeza simulada ON (Num 4/6 girar, 8/2 arriba/abajo, 7/9 inclinar)"
         } else {
             "VR: cabeza simulada OFF"
         })
+    });
+    // With the simulated head on: a scripted headset movement (8 s rounds: down 0.45 m, forward
+    // 0.25 m, right 0.20 m) fed in where a real headset's place comes in.
+    m.action("simulate_move", Chord::new(Key::N).alt().ctrl(), |g| {
+        let now = viper_rt::sys::now_us();
+        let on = FRAME
+            .with(|f| {
+                f.sim_walk = false;
+                f.sim_move_toggle(now)
+            })
+            .ok_or_else(|| busy(g))?;
+        match on {
+            Some(on) => {
+                viper::log!(
+                    "vr: simulated headset movement {}",
+                    if on { "on" } else { "off" }
+                );
+                g.notify(if on {
+                    "VR: movimiento simulado del visor ON (agacharse, adelante, derecha; 8 s)"
+                } else {
+                    "VR: movimiento simulado del visor OFF"
+                })
+            }
+            None => {
+                viper::log!(
+                    "vr: simulated headset movement: the simulated head is off (Ctrl+Num5 first)"
+                );
+                g.notify("VR: primero la cabeza simulada (Ctrl+Num5)")
+            }
+        }
+    });
+
+    // With the simulated head on: the simulated room walk (roomstep.rs `sim_walk`: a square of
+    // 1.0 m ahead, 0.8 m right, back and left, 20 s a round), for the real steps in the room.
+    m.action("simulate_walk", Chord::new(Key::L).alt().ctrl(), |g| {
+        let now = viper_rt::sys::now_us();
+        let on = FRAME
+            .with(|f| {
+                if f.sim_move_from_us != 0 && !f.sim_walk {
+                    f.sim_move_toggle(now);
+                }
+                f.sim_walk = true;
+                let r = f.sim_move_toggle(now);
+                if r != Some(true) {
+                    f.sim_walk = false;
+                }
+                r
+            })
+            .ok_or_else(|| busy(g))?;
+        match on {
+            Some(on) => {
+                viper::log!("vr: simulated room walk {}", if on { "on" } else { "off" });
+                g.notify(if on {
+                    "VR: paseo simulado ON (1 m delante, derecha, atras, izquierda; 20 s)"
+                } else {
+                    "VR: paseo simulado OFF"
+                })
+            }
+            None => {
+                viper::log!("vr: simulated room walk: the simulated head is off (Ctrl+Num5 first)");
+                g.notify("VR: primero la cabeza simulada (Ctrl+Num5)")
+            }
+        }
     });
 
     // Tests without anyone at the controls: the player runs (Ctrl+Num1) or sprints (Ctrl+Num3)
@@ -3068,6 +4619,8 @@ fn register(m: &mut Mod) {
                 viper::log!("vr arms: test on ({how})");
                 // SAFETY: on the home thread; patches the game's model function the first time.
                 viper::log!("vr arms: model detour: {}", unsafe { pose::start_model() });
+                // SAFETY: on the home thread; patches the game's context set-up the first time.
+                viper::log!("vr early: {}", unsafe { pose::start_early() });
                 // SAFETY: on the home thread; patches the game's shot function the first time.
                 viper::log!(
                     "vr aim: shot detour: {}; muzzle detour: {}",
@@ -3324,6 +4877,63 @@ fn register(m: &mut Mod) {
     );
     // The player's shots from the gun in the hand, or from the camera as the game has them. The
     // counts so far go to the log first.
+    // Two-handed weapons: on, on with the hands test holding the gun in both hands (Ctrl+Num*
+    // runs the hands test), off. The counts so far go to the log first.
+    m.action("two_hand", Chord::new(Key::D).alt().ctrl(), |g| {
+        let next = match twohand::mode() {
+            twohand::ON => twohand::TEST,
+            twohand::TEST => twohand::OFF,
+            _ => twohand::ON,
+        };
+        viper::log!(
+            "vr two hands: {} from now | until now:{}",
+            match next {
+                twohand::TEST => "on, the hands test holds the gun in both hands",
+                twohand::OFF => "off",
+                _ => "on",
+            },
+            twohand::note() + &reload::note()
+        );
+        twohand::reset_counts();
+        twohand::set_mode(next);
+        // The test wants a long gun in the hands: one the player carries (dosmanos2: the game's
+        // list has none of the rifle groups loaded, and the GTA V hashes are not weapons here).
+        if next == twohand::TEST {
+            let me = g.player()?;
+            let all = g.weapons();
+            viper::log!(
+                "vr two hands: weapons the game lists (carried marked *): {}",
+                all.iter()
+                    .map(|m| alloc::format!(
+                        "{}{} ({}, {:#010x})",
+                        if me.has_weapon(m.weapon).unwrap_or(false) {
+                            "*"
+                        } else {
+                            ""
+                        },
+                        m.label(),
+                        m.group,
+                        m.weapon.hash()
+                    ))
+                    .collect::<alloc::vec::Vec<_>>()
+                    .join(", ")
+            );
+            // The game's list gives no groups (dosmanos3), so the long guns by their hashes:
+            // the assault rifle, else the shotgun, given with 60 rounds and drawn.
+            for w in [0xE33B_F980_u32, 0xA13B_CF8E].map(viper::Weapon::from_hash) {
+                let r = me.give_weapon(w, 60);
+                viper::log!("vr two hands: long gun {:#010x} given: {:?}", w.hash(), r);
+                if r.is_ok() {
+                    break;
+                }
+            }
+        }
+        g.notify(match next {
+            twohand::TEST => "VR: dos manos: prueba (Ctrl+Num* con un arma en la mano)",
+            twohand::OFF => "VR: dos manos: apagado",
+            _ => "VR: dos manos: encendido",
+        })
+    });
     m.action("hand_aim", Chord::new(Key::NumpadAdd).shift(), |g| {
         // Three ways in turn: from the gun with its muzzle record made as the game wants it (the
         // game fires wherever the hand points; the shot gets the gun's real line), from the gun
@@ -3360,6 +4970,143 @@ fn register(m: &mut Mod) {
             "VR: el disparo sale del arma de la mano"
         } else {
             "VR: el disparo sale del arma de la mano (solo si apunta donde el juego)"
+        })
+    });
+    // The search for where else the game keeps the player's arm (0.9.23): needs the arms posed
+    // here (the hands test or VR); the report goes to the log when the search is done.
+    m.action("arm_scan", Chord::new(Key::Y).alt().ctrl(), |g| {
+        let ped = viper_rt::engine::local_ped();
+        if !viper_rt::engine::plausible(ped) {
+            viper::log!("vr scan: no player ped");
+            return Ok(());
+        }
+        // SAFETY: the local player's ped, live now.
+        let (ped_at, ped_axes) = unsafe {
+            (
+                viper_rt::engine::position(ped),
+                viper_rt::engine::basis(ped),
+            )
+        };
+        let said = scan::start(scan::Frames {
+            ped_at,
+            ped_axes,
+            camera_at: g.rendered_camera().position,
+        });
+        viper::log!("vr scan: {said}");
+        g.notify("VR: busqueda del brazo")
+    });
+    // The game's own first-person view on/off (0.9.56, camfind.rs).
+    m.action("native_fp", Chord::new(Key::F).alt().ctrl(), |g| {
+        let said = camfind::set_native(!camfind::native());
+        viper::log!("vr camfind: {said}; {}", camfind::mode_note());
+        g.notify(if camfind::native() {
+            "VR: primera persona del juego ON"
+        } else {
+            "VR: primera persona del juego OFF"
+        })
+    });
+    // The search for where the game keeps its drawn camera (0.9.56): VR off, the player still.
+    m.action("camfind", Chord::new(Key::K).alt().ctrl(), |g| {
+        if LIVE.load(Ordering::Acquire) {
+            viper::log!("vr camfind: turn VR off first (the drawn camera must be the game's)");
+            return g.notify("VR: apaga la VR para buscar la camara del juego");
+        }
+        let view = g.rendered_camera();
+        let fwd = viper_rt::math::look_direction(view.rotation);
+        let said = camfind::start(camfind::Want {
+            at: view.position,
+            fwd,
+            fov: view.fov,
+        });
+        viper::log!("vr camfind: {said}; {}", camfind::mode_note());
+        g.notify("VR: buscando la camara del juego")
+    });
+    // The frame the game makes its main viewport from (0.9.57, viewport.rs): the hook in (the
+    // first time) and the next frame copied for the log, next to the camera the game reports.
+    m.action("viewport_dump", Chord::new(Key::J).alt().ctrl(), |g| {
+        let view = g.rendered_camera();
+        let fwd = viper_rt::math::look_direction(view.rotation);
+        let said = viewport::dump();
+        viper::log!(
+            "vr viewport: {said}; the game's camera now at [{:.3}, {:.3}, {:.3}] rot p/r/y [{:.2}, {:.2}, {:.2}] fwd [{:.4}, {:.4}, {:.4}] fov {:.2}; {}",
+            view.position.x, view.position.y, view.position.z,
+            view.rotation.pitch, view.rotation.roll, view.rotation.yaw,
+            fwd.x, fwd.y, fwd.z,
+            view.fov,
+            camfind::mode_note()
+        );
+        g.notify("VR: copia del encuadre de la camara")
+    });
+    // A test on that frame (0.9.57): turned 30 degrees, lifted half a metre, off.
+    // Calibration (0.9.58, lead.rs): stand straight with both arms stretched out to the sides;
+    // the mod measures after 4 s.
+    // The body's crouch and lean (body.rs): follows the headset, test, off.
+    m.action("body", Chord::new(Key::B).alt().ctrl(), |g| {
+        let said = body::cycle(viper_rt::sys::now_us());
+        viper::log!("vr body: {said}");
+        // The body goes into the game's animation frame through the solvers' detour (0.9.80).
+        viper::log!("vr early (body): {}", unsafe { pose::start_early() });
+        g.notify(said)
+    });
+    // The game's solver of type 3 blocked while the arms are posed (0.9.86, pose.rs): on / off.
+    m.action("arm_block3", Chord::new(Key::G).alt().ctrl(), |g| {
+        let on = !pose::block3_on();
+        pose::set_block3(on);
+        viper::log!(
+            "vr arms: game solver type 3 {}",
+            if on { "blocked" } else { "allowed" }
+        );
+        g.notify(if on {
+            "VR: ajuste 3 del juego bloqueado"
+        } else {
+            "VR: ajuste 3 del juego permitido"
+        })
+    });
+    // The forearms' roll (0.9.84, pose.rs): on / off, to compare the sleeve behind the cuff.
+    m.action("arm_roll", Chord::new(Key::R).alt().ctrl(), |g| {
+        let on = !pose::roll_on();
+        pose::set_roll(on);
+        viper::log!("vr arms: forearm roll {}", if on { "on" } else { "off" });
+        g.notify(if on {
+            "VR: giro del antebrazo activado"
+        } else {
+            "VR: giro del antebrazo desactivado"
+        })
+    });
+    m.action("calibrate", Chord::new(Key::C).alt().ctrl(), |g| {
+        FRAME
+            .with(|f| {
+                f.calib_at = viper_rt::sys::now_us().max(1);
+                f.calib_sum = [[0.0; 3]; 3];
+                f.calib_n = 0;
+            })
+            .ok_or_else(|| busy(g))?;
+        viper::log!("vr lead: calibration asked: measuring in 4 s");
+        g.notify("VR: calibrar. Ponte recto con los brazos en cruz (4 s)")
+    });
+    m.action("viewport_test", Chord::new(Key::V).alt().ctrl(), |g| {
+        let (t, said) = viewport::next_test();
+        viper::log!("vr viewport: {said}");
+        g.notify(match t {
+            viewport::TEST_TURN => "VR: prueba encuadre girado 30",
+            viewport::TEST_LIFT => "VR: prueba encuadre subido 0,5 m",
+            viewport::TEST_SWING => "VR: prueba ojos alternos +-32 mm",
+            _ => "VR: prueba encuadre OFF",
+        })
+    });
+    // The early feed on/off (0.9.37; the key was the arm watch's, 0.9.25 to 0.9.36): the arm
+    // posed here also goes into the animation's frame before the game's own pose solvers read
+    // it, so that what the game works out from the arm before the pose function (the sleeve?)
+    // gets this arm. Needs the arms posed here (the hands test or VR).
+    m.action("arm_early", Chord::new(Key::U).alt().ctrl(), |g| {
+        let next = pose::early_next(pose::early_kind());
+        // SAFETY: on the home thread; patches the game's context set-up the first time.
+        let said = unsafe { pose::set_early(next) };
+        viper::log!("vr early: {said}");
+        g.notify(match pose::early_kind() {
+            pose::EARLY_ALL => "VR: brazo en la animacion ON (todas las capas)",
+            pose::EARLY_MAIN => "VR: brazo en la animacion ON (solo la principal)",
+            _ => "VR: brazo en la animacion OFF",
         })
     });
     // The sleeve's diagnosis on/off: the gap between the arms posed here and the game's own.
@@ -3471,6 +5218,71 @@ fn register(m: &mut Mod) {
             }
         }
     });
+    // Grip check (pose.rs): how the hands hold each weapon, measured only. Each press logs the
+    // last weapon's report and draws the next (pistol, shotgun, assault rifle, knife) with both
+    // hands in the test (two hands on its test); the press after the last ends it.
+    m.action("grip_check", Chord::new(Key::NumpadDivide).ctrl().alt(), |g| {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        const LIST: [(u32, &str); 3] = [
+            (0x362C_337E, "pistol"),
+            (0xE33B_F980, "shotgun"),
+            (0xA13B_CF8E, "assault rifle"),
+        ];
+        if let Some(line) = pose::grip_report() {
+            viper::log!("vr grip: {line}");
+        }
+        let i = NEXT.fetch_add(1, Ordering::Relaxed) as usize;
+        if i >= LIST.len() {
+            NEXT.store(0, Ordering::Relaxed);
+            pose::grip_start(None);
+            twohand::set_mode(twohand::ON);
+            viper::log!("vr grip: check over");
+            return g.notify("VR: comprobacion de agarre terminada");
+        }
+        let (hash, name) = LIST[i];
+        let me = g.player()?;
+        let w = viper::Weapon::from_hash(hash);
+        let given = me.give_weapon(w, 60);
+        let drawn = me.select_weapon(w);
+        twohand::set_mode(twohand::TEST);
+        pose::grip_start(Some(name));
+        viper::log!("vr grip: {name} ({hash:#010x}) given {given:?}, drawn {drawn:?}; two hands on its test");
+        g.notify(&alloc::format!("VR: agarre: {name}"))
+    });
+    // The weapon held as the game holds it, or as the rest pose has it (agarre3): to compare.
+    m.action(
+        "grip_game",
+        Chord::new(Key::NumpadMultiply).ctrl().alt(),
+        |g| {
+            let on = pose::flip_grip_game();
+            viper::log!(
+                "vr grip: as the game holds it {}{}",
+                if on { "ON" } else { "OFF (rest pose)" },
+                pose::gh_note()
+            );
+            g.notify(if on {
+                "VR: arma como la sujeta el juego"
+            } else {
+                "VR: arma como en reposo"
+            })
+        },
+    );
+    // What the player carries and what hangs near the hands (carry.rs, holsters thread).
+    m.action("carry_probe", Chord::new(Key::O).ctrl().alt(), |g| {
+        viper::log!("{}", carry::items_line(g));
+        viper::log!(
+            "vr carry: {}",
+            pose::near_hands_note()
+                .unwrap_or_else(|| alloc::string::String::from("no skeleton yet"))
+        );
+        g.notify("VR: inventario y huesos junto a las manos (log)")
+    });
+    m.action("holster_test", Chord::new(Key::H).ctrl().alt(), |g| {
+        holster::start(g);
+        let place = holster::test_grab(viper_rt::sys::now_us());
+        viper::log!("vr holster: test grab at the {}", place.name());
+        g.notify(&alloc::format!("VR: prueba de funda: {}", place.nombre()))
+    });
     m.action("test_stop", Chord::new(Key::Numpad2).ctrl(), |g| {
         let me = g.player()?;
         // In a vehicle: drive to where it is (it brakes and the task ends); clearing the tasks
@@ -3499,6 +5311,9 @@ fn register(m: &mut Mod) {
     // a clean reload the alpha may also still read 0 for a frame: the old copy's reset shows from
     // the next frame. Resetting again is harmless; the log line names no cause.)
     m.on_start(|g| {
+        // Reload by hand and the game's reload control in the log (reload.rs).
+        reload::start(g);
+        holster::start(g);
         let me = g.player()?;
         let body = me.entity();
         if matches!(body.alpha(), Ok(0)) {
@@ -3523,8 +5338,40 @@ fn register(m: &mut Mod) {
             viper::log!("vr: {note}");
         }
         dot_hide(g);
+        viewport::unload();
         pose::unload();
         deactivate(g, &s, true);
+        sharp::unload(g);
+        postfx::unload();
+        Ok(())
+    });
+}
+
+/// The game's own settings back after VR (postfx.rs): again every 100 ms, for up to 10 s, until
+/// done (VR on again meanwhile: the timer has them).
+fn postfx_back(g: &Game<'_>) {
+    if !postfx::keep(false, false, 0, 0, viper_rt::sys::now_us()) {
+        POSTFX_TRIES.store(0, Ordering::Relaxed);
+        postfx_retry(g);
+    }
+}
+
+static POSTFX_TRIES: AtomicU32 = AtomicU32::new(0);
+
+fn postfx_retry(g: &Game<'_>) {
+    g.after(100, |g| {
+        // VR on again: the timer has the settings.
+        if LIVE.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if postfx::keep(false, false, 0, 0, viper_rt::sys::now_us()) {
+            return Ok(());
+        }
+        if POSTFX_TRIES.fetch_add(1, Ordering::Relaxed) < 100 {
+            postfx_retry(g);
+        } else {
+            viper::log!("vr postfx: the game's settings manager stayed busy: its own values were not put back");
+        }
         Ok(())
     });
 }
@@ -3585,6 +5432,8 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
                 viper::log!("vr arms: ready ({how}); the hands follow the controllers once the host says where they are");
                 // SAFETY: on the home thread; patches the game's model function the first time.
                 viper::log!("vr arms: model detour: {}", unsafe { pose::start_model() });
+                // SAFETY: on the home thread; patches the game's context set-up the first time.
+                viper::log!("vr early: {}", unsafe { pose::start_early() });
                 // SAFETY: on the home thread; patches the game's shot function the first time.
                 viper::log!(
                     "vr aim: shot detour: {}; muzzle detour: {}",
@@ -3978,6 +5827,12 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
         }
     }
     show_player(g, shared);
+    sharp::release(g);
+    // The game's own settings back (postfx.rs), retried while its settings manager is busy (at
+    // unload, postfx::unload tries once: no task may outlive this copy of the mod).
+    if !unloading {
+        postfx_back(g);
+    }
     // The arms: nothing more to pose, unless the test is on.
     if pose::mode() != pose::SIM {
         dot_hide(g);
@@ -4030,6 +5885,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             viper::log!("vr: paused for cutscene");
         }
         show_player(g, shared);
+        sharp::release(g);
         return Ok(Flow::Continue);
     }
     let Ok(me) = g.player() else {
@@ -4053,6 +5909,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             if g.cameras_rendering() {
                 // Another script's camera is on screen: the player shows in it.
                 show_player(g, shared);
+                sharp::release(g);
                 return Ok(Flow::Continue);
             }
             let Ok(c) = create_camera(g, shared) else {
@@ -4151,6 +6008,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     let now_us = viper_rt::sys::now_us();
     let thread = viper_rt::sys::thread_id();
     let gp = gameplay_rotation();
+    recoil::tick(now_us, gp.yaw, gp.pitch, pose::shots_mine());
     let target = me.entity().handle().ok().map(|handle| Target {
         ped: me.entity().address(),
         handle,
@@ -4158,7 +6016,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         on_foot: !in_vehicle,
         armed: me.is_armed().unwrap_or(false),
     });
-    let Some((report, events, note, view_yaw, fallen)) = FRAME.with(|f| {
+    let Some((report, events, note, view_yaw, fallen, calib_msg)) = FRAME.with(|f| {
         if fresh {
             // A new camera, made with `cfg.fov`: the game may give it the id of the one that is
             // gone, so the fov applied to that one must not carry over, and that id, ours again,
@@ -4176,13 +6034,39 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         (
             report,
             events,
-            f.note.take().or_else(|| f.arm_note.take()),
+            f.note
+                .take()
+                .or_else(|| f.snap_note.take())
+                .or_else(|| f.arm_note.take())
+                .or_else(|| f.lead_note.take())
+                .or_else(|| f.car_note.take()),
             f.view_yaw,
             f.follower.fallen(ARMS_FALL_STREAK),
+            f.calib_msg.take(),
         )
     }) else {
         return Ok(Flow::Continue);
     };
+    if let Some(msg) = calib_msg {
+        let _ = g.notify(&msg);
+    }
+    // The headset's movement goes on the game's viewport (lead.rs): its hook, once.
+    if cfg.camera_lead && cfg.head_position && !LEAD_HOOK.swap(true, Ordering::AcqRel) {
+        match viewport::ensure() {
+            Ok(how) => viper::log!("vr lead: viewport hook {how}: the headset's movement can go on the picture once the frame is checked"),
+            Err(e) => viper::log!("vr lead: no viewport hook ({e}): the camera stays at the eye point, without the headset's movement"),
+        }
+    }
+    // A sharp picture while our camera has the screen (sharp.rs).
+    sharp::keep(g, cfg.sharp && !lost_screen);
+    // The game's motion blur off by its own settings while VR is on (postfx.rs).
+    postfx::keep(
+        true,
+        cfg.postfx,
+        cfg.rt_ab,
+        cfg.rt_ab_rounds,
+        viper_rt::sys::now_us(),
+    );
     if should_hide_body(cfg.hide_body, cfg.hide_on_fall, lost_screen, fallen) {
         hide_player_now(g, shared);
     } else {

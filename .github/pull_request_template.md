@@ -2,7 +2,7 @@
 
 
 ## How did you test it?
-<!-- Game build, Darner and VIper versions, GPU, headset/runtime. "Builds only" is fine for docs or refactors. -->
+<!-- Game build, larp version, GPU, headset/runtime. "Builds only" is fine for docs or refactors. -->
 
 
 ## Checklist

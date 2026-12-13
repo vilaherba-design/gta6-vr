@@ -86,6 +86,17 @@ pub(crate) fn write(args: std::fmt::Arguments<'_>) {
     }
 }
 
+/// The wall clock of the PC (local time) as `HH:MM:SS.mmm`, for lines a person matches with
+/// what they saw (0.5.11).
+pub(crate) fn clock() -> String {
+    // SAFETY: no arguments; it fills and returns a plain struct.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+    )
+}
+
 #[macro_export]
 macro_rules! log {
     ($($arg:tt)*) => {

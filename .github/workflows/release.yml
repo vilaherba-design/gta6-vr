@@ -1,0 +1,48 @@
+name: Release
+
+# Push a tag like v0.9.128 to build the DLLs and create a DRAFT release with an install zip.
+# The draft is checked by hand and published from the Releases page.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build viper_vr
+        working-directory: viper_vr
+        run: cargo build --release --locked
+      - name: Build viper_vr_hud
+        working-directory: viper_vr_hud
+        run: cargo build --release --locked
+      - name: Build viper_vr_host
+        working-directory: viper_vr_host
+        run: cargo build --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "gta6-vr-${{ github.ref_name }}"
+          $d = "dist/$name"
+          New-Item -ItemType Directory -Force "$d/mods" | Out-Null
+          Copy-Item viper_vr_host/target/release/viper_vr_host.dll, viper_vr_host/viper_vr_host.toml "$d/mods/"
+          Copy-Item viper_vr/target/x86_64-pc-windows-msvc/release/viper_vr.dll, viper_vr/viper_vr.toml "$d/mods/"
+          Copy-Item viper_vr_hud/target/x86_64-pc-windows-msvc/release/viper_vr_hud.dll, viper_vr_hud/viper_vr_hud.toml "$d/mods/"
+          Copy-Item packaging/INSTALL.txt, LICENSE, THIRD_PARTY.md, viper_vr/assets/DejaVu-LICENSE "$d/"
+          Compress-Archive -Path "$d" -DestinationPath "dist/$name.zip"
+          Get-FileHash "dist/$name.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Out-File -Encoding ascii "dist/$name.zip.sha256"
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          body_path: packaging/RELEASE_NOTES.md
+          files: |
+            dist/*.zip
+            dist/*.zip.sha256

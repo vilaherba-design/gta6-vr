@@ -23,9 +23,13 @@
 
 mod capture;
 mod config;
+mod cuts;
 mod depth;
 mod dump;
+mod holster;
 mod hooks;
+mod larpui;
+mod loader;
 mod logger;
 mod manifest;
 mod math;
@@ -74,6 +78,7 @@ pub unsafe extern "system" fn DllMain(
             log!("viper_vr_host {VERSION} loaded into {}", logger::exe_name());
             config::load(true);
             hooks::install();
+            loader::install();
         });
         if ok.is_err() {
             DISABLED.store(true, Ordering::SeqCst);

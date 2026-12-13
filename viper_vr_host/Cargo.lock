@@ -53,10 +53,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "viper-layout"
+version = "0.2.21"
+source = "git+https://github.com/viper-community/viper?tag=v0.2.22#e05638128b3624caecafd74a8b3d2145ba6bb59a"
+
+[[package]]
 name = "viper_vr_host"
-version = "0.4.2"
+version = "0.5.11-cargador.1"
 dependencies = [
  "openxr-sys",
+ "viper-layout",
  "windows",
 ]
 

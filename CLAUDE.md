@@ -5,15 +5,17 @@ see README.md and CONTRIBUTING.md.
 
 ## What this is
 
-A VR mod for GTA VI (game build **1.0.2.1**) running on the Xbox Series emulators Darner or larp,
-with the VIper mod loader. Target: Meta Quest 3 through Virtual Desktop (VDXR OpenXR runtime).
+A VR mod for GTA VI (game build **1.0.2.1**) running on the Xbox Series emulator larp.
+Players copy the three DLLs into `<larp>\bin\mods\`: larp loads the host, and the host's
+`loader.rs` links the two game mods into game 1.0.2.1 (they use the VIper mod format and API). Target: Meta Quest 3 through Virtual Desktop (VDXR OpenXR runtime).
 Long-term goal: something like VRIK for Skyrim (full body, arm IK, hand aiming, holsters).
 
-Two Rust crates, each its own workspace (build them separately, from their own folder):
+Three Rust crates, each its own workspace (build them separately, from their own folder):
 
 | Crate | Output | Notes |
 |-------|--------|-------|
 | `viper_vr/` | `viper_vr.dll`, a VIper mod | `no_std`, freestanding DLL (`/NOENTRY /NODEFAULTLIB`, see `.cargo/config.toml`), links `viper` + `viper-rt` from the VIper git tag `v0.2.22`. Runs inside the game: camera, body, arms, shots, aim dot, locomotion. |
+| `viper_vr_hud/` | `viper_vr_hud.dll`, an optional VIper mod | `no_std` like `viper_vr`; shrinks the game's HUD movies to the centre for the headset. |
 | `viper_vr_host/` | `viper_vr_host.dll`, loaded by the emulator from its mods folder | `std` Rust with `windows` 0.62 and `openxr-sys` 0.14 (no OpenXR loader). Hooks DXGI and XInput, runs the OpenXR session on the emulator's D3D12 device, controllers as Xbox pad. |
 
 They talk through two shared-memory blocks, `Local\ViperVrPose` (VRP1, host -> mod: head and hand
@@ -22,9 +24,13 @@ Plan and lessons from other VR mods: `docs/PLAN_VR.md` (Spanish).
 
 Key modules: `viper_vr/src/lib.rs` (entry, settings, keys table at the top), `head.rs` (camera on
 the head bone), `pose.rs` (arms after the animation, shots from the gun, aim dot), `strafe.rs` and
-`sidestep.rs` (walking sideways/backwards), `relay.rs` (detours that survive hot reload);
-`force.rs`, `probe.rs`, `watch.rs` are research experiments behind developer keys.
-Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo test).
+`sidestep.rs` (walking sideways/backwards), `relay.rs` (detours that survive hot reload),
+`lead.rs` + `eyes.rs` (camera leads the body), `body.rs` + `roomstep.rs` (crouch, lean, room
+steps), `fingers.rs`, `twohand.rs`, `holster.rs`, `reload.rs`, `recoil.rs`, `snap.rs`, `car.rs`,
+`postfx.rs` + `sharp.rs` (picture settings), `vrmenu.rs` (in-game VR menu, VIper's menu movie in
+`assets/`); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
+experiments behind developer keys.
+Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo), `holster.rs`, `larpui.rs` (UI panel, needs a patched larp).
 
 ## Build and test
 

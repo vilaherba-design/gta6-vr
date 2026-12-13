@@ -1,0 +1,18 @@
+# Ajustes del mod viper_vr_hud (HUD para las gafas). Va junto a viper_vr_hud.dll.
+[mod]
+# true = el HUD se adapta a VR al arrancar (Ctrl+Alt+Num1 lo cambia en el juego).
+enabled = true
+# Parte de la imagen que ocupa el HUD: 1.00 = como el juego, 0.30 = el 30 % central.
+# En el juego: Ctrl+Alt+Num2 mas pequeno, Ctrl+Alt+Num3 mas grande.
+scale = 0.20
+# Mover el HUD hacia abajo (positivo) o arriba (negativo), en partes de la altura de la imagen.
+# En el juego: Ctrl+Alt+Num8 sube, Ctrl+Alt+Num5 baja.
+offset_y = 0.04
+# Quitar la cruceta del centro (Ctrl+Alt+Num0 la pone y la quita).
+hide_reticle = true
+# Peliculas del juego que se dejan como estan (nombres separados por comas), p. ej. "pause".
+skip = ""
+# Metodo escala (root): el mejor en las gafas (Axel 9-12). Ctrl+Alt+Num7 cambia de metodo.
+method = "root"
+# Mover el HUD a la derecha (positivo) o izquierda (negativo). En el juego: Ctrl+Alt+Num6 / Num4.
+offset_x = 0.02

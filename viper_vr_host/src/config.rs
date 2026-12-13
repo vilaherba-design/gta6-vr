@@ -17,6 +17,16 @@ pub(crate) enum Mode {
     Vr,
 }
 
+/// Where the controllers' left stick walks to (`move_dir`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveDir {
+    /// Where the left hand points (on foot, with the mod's flag): the stick is turned by the
+    /// hand's heading from the head's.
+    Hand,
+    /// Where the head looks (the game takes the stick from the camera, which the head turns).
+    Head,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Config {
     pub enabled: bool,
@@ -47,6 +57,17 @@ pub(crate) struct Config {
     pub dead_zone: f32,
     /// The game's rumble in the controllers, 0 (off) to 1.
     pub vibration: f32,
+    /// The right grip reaches the game as RB (take cover); false: only the mod gets it.
+    pub right_grip: bool,
+    /// The left grip reaches the game as LB (weapon); false: only the mod gets it.
+    pub left_grip: bool,
+    /// On foot the controllers' B is the game's L3+R3 (bullet time) instead of B (crouch).
+    pub b_bullet_time: bool,
+    /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
+    /// aims (LB), the right trigger shoots (RB) and the left trigger is the handbrake (RB).
+    pub stick_drive: bool,
+    /// Where the controllers' left stick walks to on foot (`move_dir` / `direccion_paso`).
+    pub move_dir: MoveDir,
     /// A picture for each eye, made from the game's picture and its depth (needs DLSS as the
     /// upscaler: the depth is taken where DLSS is given it).
     pub stereo: bool,
@@ -67,8 +88,37 @@ pub(crate) struct Config {
     /// width (the depth covers only what lies between the two). Measured on a dump of GTA VI
     /// 1.0.2.1 under larp 1.2.6: 49 of 3840 pixels.
     pub stereo_bars: f32,
+    /// What fills the gap an eye sees past the rim of something nearer: 1 the far side mirrored
+    /// at the rim (as before), 0 the far side by the rim repeated across the gap.
+    pub stereo_fill: f32,
+    /// The gap's fill taken this many pixels (of the eye's picture) past the rim.
+    pub stereo_fill_margin: f32,
+    /// The gap's fill blurred over places this many pixels apart (0: not blurred).
+    pub stereo_fill_blur: f32,
     /// The hooks that find the depth are installed at the game's start (read then only).
     pub stereo_hooks: bool,
+    /// Alternate-eye stereo: while the mod moves the game's camera to the left and the right eye
+    /// by turns (it says which in each frame), the eye a picture was drawn for shows it as it is,
+    /// and the other eye's gap beside near things is filled from that eye's own last picture.
+    pub stereo_alternate: bool,
+    /// The game's interface (HUD, menus, map) on a panel of its own, sharp, while the picture is
+    /// around the head (needs larp with `LARP_VR_UI=1`; without it nothing changes).
+    pub ui_panel: bool,
+    /// The panel: metres in front of the head, its width in metres, metres up (negative: down)
+    /// from the eyes' height.
+    pub ui_distance: f32,
+    pub ui_width: f32,
+    pub ui_height: f32,
+    /// The panel stays where it is until the head looks this far away from it (degrees, sideways
+    /// and up or down), then glides back in front (0: it always follows the head).
+    pub ui_follow_deg: f32,
+    /// How wide the panel's picture is made, pixels (the game's interface is resized to it).
+    pub ui_pixels: u32,
+    /// How the interface's alpha is read: 0 colour already multiplied by it (the title's), 1 not,
+    /// 2 alpha counts the other way.
+    pub ui_alpha: u32,
+    /// Multiplies the interface's brightness on the panel.
+    pub ui_brightness: f32,
 }
 
 impl Config {
@@ -88,6 +138,11 @@ impl Config {
         controllers: true,
         dead_zone: 0.12,
         vibration: 1.0,
+        right_grip: true,
+        left_grip: true,
+        b_bullet_time: true,
+        stick_drive: true,
+        move_dir: MoveDir::Hand,
         stereo: false,
         stereo_strength: 1.0,
         stereo_near: 0.12,
@@ -96,7 +151,19 @@ impl Config {
         stereo_width: 2880,
         stereo_show_depth: false,
         stereo_bars: 49.0 / 3840.0,
+        stereo_fill: 1.0,
+        stereo_fill_margin: 0.0,
+        stereo_fill_blur: 0.0,
         stereo_hooks: true,
+        stereo_alternate: false,
+        ui_panel: true,
+        ui_distance: 1.5,
+        ui_width: 1.4,
+        ui_height: -0.05,
+        ui_follow_deg: 20.0,
+        ui_pixels: 1920,
+        ui_alpha: 0,
+        ui_brightness: 1.0,
     };
 }
 
@@ -132,6 +199,8 @@ pub(crate) fn update(f: impl FnOnce(&mut Config)) -> Config {
     c.delay_frames = c.delay_frames.min(MAX_DELAY);
     c.image_scale = c.image_scale.clamp(0.5, 2.0);
     c.stereo_strength = c.stereo_strength.clamp(0.0, 3.0);
+    c.ui_distance = c.ui_distance.clamp(0.4, 5.0);
+    c.ui_width = c.ui_width.clamp(0.2, 6.0);
     DELAY.store(c.delay_frames, Ordering::Relaxed);
     *c
 }
@@ -218,6 +287,25 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 }
                 None => parse_f32(v, 0.0, 1.0).map(|x| c.vibration = x).is_some(),
             },
+            "right_grip" | "agarre_derecho" => parse_bool(v).map(|x| c.right_grip = x).is_some(),
+            "left_grip" | "agarre_izquierdo" => parse_bool(v).map(|x| c.left_grip = x).is_some(),
+            "b_bullet_time" | "b_tiempo_bala" => {
+                parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
+            }
+            "stick_drive" | "conducir_palanca" => {
+                parse_bool(v).map(|x| c.stick_drive = x).is_some()
+            }
+            "move_dir" | "direccion_paso" => match v.to_ascii_lowercase().as_str() {
+                "hand" | "mando" | "mano" => {
+                    c.move_dir = MoveDir::Hand;
+                    true
+                }
+                "head" | "cabeza" => {
+                    c.move_dir = MoveDir::Head;
+                    true
+                }
+                _ => false,
+            },
             "stereo" | "estereo" | "3d" => parse_bool(v).map(|x| c.stereo = x).is_some(),
             "stereo_strength" => parse_f32(v, 0.0, 3.0)
                 .map(|x| c.stereo_strength = x)
@@ -239,6 +327,46 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "stereo_show_depth" => parse_bool(v).map(|x| c.stereo_show_depth = x).is_some(),
             "stereo_bars" => parse_f32(v, 0.0, 0.2).map(|x| c.stereo_bars = x).is_some(),
             "stereo_hooks" => parse_bool(v).map(|x| c.stereo_hooks = x).is_some(),
+            "stereo_alternate" | "ojos_alternos" => {
+                parse_bool(v).map(|x| c.stereo_alternate = x).is_some()
+            }
+            "stereo_fill" => parse_f32(v, 0.0, 1.0).map(|x| c.stereo_fill = x).is_some(),
+            "stereo_fill_margin" => parse_f32(v, 0.0, 16.0)
+                .map(|x| c.stereo_fill_margin = x)
+                .is_some(),
+            "stereo_fill_blur" => parse_f32(v, 0.0, 32.0)
+                .map(|x| c.stereo_fill_blur = x)
+                .is_some(),
+            "ui_panel" | "panel_hud" => parse_bool(v).map(|x| c.ui_panel = x).is_some(),
+            "ui_distance" => parse_f32(v, 0.4, 5.0).map(|x| c.ui_distance = x).is_some(),
+            "ui_width" => parse_f32(v, 0.2, 6.0).map(|x| c.ui_width = x).is_some(),
+            "ui_height" => parse_f32(v, -2.0, 2.0).map(|x| c.ui_height = x).is_some(),
+            "ui_follow_deg" => parse_f32(v, 0.0, 90.0)
+                .map(|x| c.ui_follow_deg = x)
+                .is_some(),
+            "ui_alpha" => match v.to_ascii_lowercase().as_str() {
+                "0" | "premultiplied" | "premultiplicado" => {
+                    c.ui_alpha = 0;
+                    true
+                }
+                "1" | "straight" | "normal" => {
+                    c.ui_alpha = 1;
+                    true
+                }
+                "2" | "inverted" | "invertido" => {
+                    c.ui_alpha = 2;
+                    true
+                }
+                _ => false,
+            },
+            "ui_brightness" => parse_f32(v, 0.2, 3.0)
+                .map(|x| c.ui_brightness = x)
+                .is_some(),
+            "ui_pixels" => v
+                .parse::<u32>()
+                .ok()
+                .map(|x| c.ui_pixels = x.clamp(640, 4096))
+                .is_some(),
             "runtime_json" => {
                 // A Windows path: taken whole (a `#` in it is not a comment).
                 runtime = line
@@ -280,7 +408,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}) runtime_json={}",
         if stamp.is_some() { "viper_vr_host.toml" } else { "defaults, no viper_vr_host.toml" },
         c.enabled,
         c.mode,
@@ -297,6 +425,11 @@ pub(crate) fn load(first: bool) {
         c.controllers,
         c.dead_zone,
         c.vibration,
+        c.right_grip,
+        c.left_grip,
+        c.b_bullet_time,
+        c.stick_drive,
+        c.move_dir,
         c.stereo,
         c.stereo_strength,
         c.stereo_near,
@@ -306,6 +439,18 @@ pub(crate) fn load(first: bool) {
         c.stereo_show_depth,
         c.stereo_bars,
         c.stereo_hooks,
+        c.stereo_fill,
+        c.stereo_fill_margin,
+        c.stereo_fill_blur,
+        c.stereo_alternate,
+        c.ui_panel,
+        c.ui_width,
+        c.ui_distance,
+        c.ui_height,
+        c.ui_follow_deg,
+        c.ui_pixels,
+        c.ui_alpha,
+        c.ui_brightness,
         if runtime.is_empty() { "(the system's)" } else { runtime.as_str() }
     );
 }
@@ -329,6 +474,13 @@ mod tests {
         assert!(!c.controllers && bad.is_empty());
         assert!((c.dead_zone - 0.2).abs() < 1e-6 && (c.vibration - 0.5).abs() < 1e-6);
         assert_eq!(parse("vibration = off").0.vibration, 0.0);
+        assert_eq!(parse("").0.move_dir, MoveDir::Hand);
+        assert_eq!(
+            parse("direccion_paso = \"cabeza\"").0.move_dir,
+            MoveDir::Head
+        );
+        assert_eq!(parse("move_dir = mando").0.move_dir, MoveDir::Hand);
+        assert_eq!(parse("move_dir = sideways").2.len(), 1);
     }
 
     #[test]
@@ -342,6 +494,19 @@ mod tests {
                 && (c.stereo_max - 0.08).abs() < 1e-6
         );
         assert!(!Config::DEFAULT.stereo && Config::DEFAULT.stereo_hooks);
+    }
+
+    #[test]
+    fn reads_the_panel_settings() {
+        let (c, _, bad) = parse("ui_panel = no\nui_distance = 1,2\nui_width = 9\nui_height = -0.1\nui_follow_deg = 0\nui_pixels = 100\n");
+        assert!(bad.is_empty(), "{bad:?}");
+        assert!(!c.ui_panel && c.ui_pixels == 640 && c.ui_follow_deg == 0.0);
+        assert!(
+            (c.ui_distance - 1.2).abs() < 1e-6
+                && (c.ui_width - 6.0).abs() < 1e-6
+                && (c.ui_height + 0.1).abs() < 1e-6
+        );
+        assert!(Config::DEFAULT.ui_panel);
     }
 
     #[test]

@@ -5,13 +5,15 @@
 | Project | Licence | Used by |
 |---------|---------|---------|
 | [VIper](https://github.com/viper-community/viper) (`viper`, `viper-rt`) | GPL-3.0-or-later | `viper_vr` |
+| VIper's menu movie (`viper_vr/assets/menu.gfx`, unchanged copy of VIper's `crates/viper/menu/menu.gfx`, with the DejaVu Sans font embedded) | GPL-3.0-or-later; font: DejaVu licence (`viper_vr/assets/DejaVu-LICENSE`) | `viper_vr` (VR menu) |
 | [libm](https://crates.io/crates/libm) | MIT OR Apache-2.0 | `viper_vr` |
+| [VIper](https://github.com/viper-community/viper) (`viper`, `viper-rt`) | GPL-3.0-or-later | `viper_vr_hud` |
+| [VIper](https://github.com/viper-community/viper) (`viper-layout`, the mod link-block layout used by the loader) | GPL-3.0-or-later | `viper_vr_host` |
 | [windows](https://crates.io/crates/windows) | MIT OR Apache-2.0 | `viper_vr_host` |
 | [openxr-sys](https://crates.io/crates/openxr-sys) | MIT OR Apache-2.0 | `viper_vr_host` |
 
-The host DLL runs inside the Xbox Series emulators [Darner](https://git.gtahub.st/TrustNo1/Darner)
-(GPL-3.0-or-later) or [larp](https://github.com/larpcity/larp) (GPL-3.0), but does not link to them
-or include any of their code.
+The host DLL runs inside the Xbox Series emulator [larp](https://github.com/larpcity/larp) (GPL-3.0),
+but does not link to it or include any of its code.
 
 ## Projects we learned from (no code copied so far)
 

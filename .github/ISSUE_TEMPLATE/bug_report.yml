@@ -18,8 +18,8 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: viper_vr / viper_vr_host commit or release, VIper version, Darner version, game build.
-      placeholder: "viper_vr 0.3.0, host 0.1.0, VIper 0.2.22, Darner 2026.12.03.01, game 1.0.2.1"
+      description: Release (or mod / host / HUD versions), larp version, game build.
+      placeholder: "release v0.9.128 (mod 0.9.128, host 0.5.11), larp v1.3.1, game 1.0.2.1"
     validations:
       required: true
   - type: input
@@ -41,5 +41,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: The relevant part of `<game>\mods\viper_vr.log` and `<game>\mods\viper_vr_host.log`.
+      description: The relevant part of `viper_vr_host.log` (in `<larp>\bin\mods\`) and `viper_vr.log` (in `bin\mods\` or `<game>\mods\`).
       render: text

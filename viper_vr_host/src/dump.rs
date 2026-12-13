@@ -22,6 +22,11 @@ use crate::log;
 /// Presents left in which a picture with depth is waited for (0: no dump asked for).
 static ARMED: AtomicU32 = AtomicU32::new(0);
 static OUT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// A pair asked for (`viper_vr_host.dump2`: two pictures in a row, into subfolders a and b, for
+/// alternate-eye stereo): pictures still to take after the one being taken (0: a single dump).
+static PAIR_LEFT: AtomicU32 = AtomicU32::new(0);
+/// Which picture of the pair is being taken (0: not a pair, 1 the first, 2 the second).
+static PAIR_AT: AtomicU32 = AtomicU32::new(0);
 
 const TRIES: u32 = 240;
 
@@ -43,11 +48,19 @@ pub(crate) fn poll(presents: u64) {
     if presents % 30 != 0 {
         return;
     }
-    let ask = crate::logger::dir().join("viper_vr_host.dump");
+    let single = crate::logger::dir().join("viper_vr_host.dump");
+    let pair = crate::logger::dir().join("viper_vr_host.dump2");
+    let (ask, is_pair) = if pair.is_file() {
+        (pair, true)
+    } else {
+        (single, false)
+    };
     let Ok(text) = std::fs::read_to_string(&ask) else {
         return;
     };
     let _ = std::fs::remove_file(&ask);
+    PAIR_LEFT.store(u32::from(is_pair), Ordering::Relaxed);
+    PAIR_AT.store(u32::from(is_pair), Ordering::Relaxed);
     let folder = text.trim().trim_start_matches('\u{feff}').trim_matches('"');
     let out = if folder.is_empty() {
         crate::logger::dir().to_path_buf()
@@ -69,6 +82,10 @@ pub(crate) struct Pending {
     used: (u32, u32),
     serial: u64,
     fov_deg: f32,
+    /// The eye the mod drew it for (0 none, 1 left, 2 right).
+    eye: u8,
+    /// In a pair: 1 the first (subfolder a), 2 the second (b); 0 not a pair.
+    pair_at: u32,
 }
 
 unsafe fn readback(
@@ -148,6 +165,7 @@ pub(crate) unsafe fn record(
     back_desc: &D3D12_RESOURCE_DESC,
     depth: Option<&Depth>,
     fov_deg: f32,
+    eye: u8,
 ) -> Option<Pending> {
     let depth = depth?;
     let (color, color_fp) = readback(device, back_desc)?;
@@ -164,8 +182,17 @@ pub(crate) unsafe fn record(
         D3D12_RESOURCE_STATE_COPY_SOURCE,
         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
     )]);
-    ARMED.store(0, Ordering::Relaxed);
-    depth::DUMP_WANTS.store(false, Ordering::Relaxed);
+    let pair_at = PAIR_AT.load(Ordering::Relaxed);
+    if PAIR_LEFT.load(Ordering::Relaxed) > 0 {
+        // The next picture is taken too.
+        PAIR_LEFT.store(0, Ordering::Relaxed);
+        PAIR_AT.store(2, Ordering::Relaxed);
+        ARMED.store(TRIES, Ordering::Relaxed);
+    } else {
+        PAIR_AT.store(0, Ordering::Relaxed);
+        ARMED.store(0, Ordering::Relaxed);
+        depth::DUMP_WANTS.store(false, Ordering::Relaxed);
+    }
     Some(Pending {
         color,
         color_fp,
@@ -175,6 +202,8 @@ pub(crate) unsafe fn record(
         used: depth.used,
         serial: depth.serial,
         fov_deg,
+        eye,
+        pair_at,
     })
 }
 
@@ -206,6 +235,11 @@ pub(crate) fn finish(p: Pending, fence: ID3D12Fence, value: u64) {
         .unwrap_or_else(|e| e.into_inner())
         .clone()
         .unwrap_or_else(|| crate::logger::dir().to_path_buf());
+    let out = match p.pair_at {
+        1 => out.join("a"),
+        2 => out.join("b"),
+        _ => out,
+    };
     let spawned = std::thread::Builder::new().name("viper_vr_host dump".into()).spawn(move || {
         crate::guarded("the dump", || {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -230,8 +264,8 @@ pub(crate) fn finish(p: Pending, fence: ID3D12Fence, value: u64) {
                 let color_name = format!("estereo_color_{cw}x{ch}_f{}.raw", p.color_format);
                 let depth_name = format!("estereo_depth_{dw}x{dh}.f32");
                 let info = format!(
-                    "color = {color_name}\ncolor_width = {cw}\ncolor_height = {ch}\ncolor_format = {}\ndepth = {depth_name}\ndepth_width = {dw}\ndepth_height = {dh}\ndepth_used_width = {}\ndepth_used_height = {}\ndepth_serial = {}\nfov_deg = {}\n",
-                    p.color_format, p.used.0, p.used.1, p.serial, p.fov_deg
+                    "color = {color_name}\ncolor_width = {cw}\ncolor_height = {ch}\ncolor_format = {}\ndepth = {depth_name}\ndepth_width = {dw}\ndepth_height = {dh}\ndepth_used_width = {}\ndepth_used_height = {}\ndepth_serial = {}\nfov_deg = {}\neye = {}\n",
+                    p.color_format, p.used.0, p.used.1, p.serial, p.fov_deg, p.eye
                 );
                 let ok = std::fs::write(out.join(&color_name), &color).is_ok()
                     && std::fs::write(out.join(&depth_name), &depth).is_ok()

@@ -25,11 +25,18 @@ const ALLOCATORS: usize = 4;
 const SHADER: &str = r#"
 Texture2D src : register(t0);
 Texture2D<float> dep : register(t1);
+// Alternate-eye stereo: the newest picture drawn for this eye (and its depth).
+Texture2D hsrc : register(t2);
+Texture2D<float> hdep : register(t3);
 SamplerState smp : register(s0);
 cbuffer C : register(b0) {
     uint src_linear; uint dst_srgb; uint view; uint steps;
     float eye; float k; float max_shift; float edge;
     float2 depth_used; float inverted; float bars;
+    float fill; float fill_margin; float fill_blur; float fill_blur_v;
+    // alt: 0 the picture is from between the eyes; 1 it was drawn for this eye (shown as it is);
+    // 2 it was drawn for the other eye (moved the whole way, gaps from hsrc when `hist`).
+    float alt; float hist; float hist_used_x; float hist_used_y;
 };
 
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -66,6 +73,17 @@ float4 ps(V i) : SV_Target {
     return float4(encode(c), 1.0);
 }
 
+// The game's interface for its panel: alpha kept. c.alpha mode (`view`): 0 the colour is already
+// multiplied by alpha, 1 it is not, 2 alpha counts the other way (1 = see-through). `k`: brightness.
+float4 ps_ui(V i) : SV_Target {
+    float4 c = saturate(src.SampleLevel(smp, i.uv, 0));
+    if (view == 2) c.a = 1.0 - c.a;
+    if (view == 1) c.rgb *= c.a;
+    if (c.a <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
+    float3 straight = saturate(c.rgb / c.a * k);
+    return float4(encode(straight) * c.a, c.a);
+}
+
 // How far (in widths of the picture) what is seen at `uv` of the game's picture moves sideways
 // for one eye: nearer things move more. The depth is the title's own (1 at the near plane, 0 far
 // away, when inverted), so the move is the depth times a constant.
@@ -81,6 +99,17 @@ float shift_at(float u, float v) {
     return min(saturate(d) * k, max_shift);
 }
 
+// The same for this eye's own last picture (its depth, as it was drawn).
+float hist_shift_at(float u, float v) {
+    float du = (u - bars) / (1.0 - 2.0 * bars);
+    if (du < 0.0 || du > 1.0) return 0.0;
+    float2 used = float2(hist_used_x, hist_used_y);
+    int2 p = clamp(int2(float2(du, v) * used), int2(0, 0), int2(used) - 1);
+    float d = hdep.Load(int3(p, 0));
+    if (inverted == 0) d = 1.0 - d;
+    return min(saturate(d) * k, max_shift);
+}
+
 // One eye's picture made from the game's (drawn from between the eyes) and its depth. For each
 // point of the eye's picture, a ray is walked from near to far along the row: at move `s` it is
 // over the game's picture at u + eye * s, and it has reached what is seen there once that thing's
@@ -88,7 +117,19 @@ float shift_at(float u, float v) {
 float4 ps_stereo(V i) : SV_Target {
     float u = i.uv.x;
     float v = i.uv.y;
+    if (alt == 1.0) {
+        // Drawn from this eye: nothing to move, no gap.
+        float3 o = encode(saturate(src.SampleLevel(smp, i.uv, 0).rgb));
+        if (view == 1) {
+            float g = shift_at(u, v) / max(max_shift, 1e-6);
+            o = float3(g, g, g);
+            if (dst_srgb != 0) o = to_linear(o);
+        }
+        return float4(o, 1.0);
+    }
     float found = 0.0;
+    // In the gap behind a rim: the far side's own move there (else -1).
+    float rim_d = -1.0;
     float sp = max_shift;
     float dp = shift_at(u + eye * sp, v);
     if (dp >= sp) {
@@ -102,7 +143,8 @@ float4 ps_stereo(V i) : SV_Target {
                 if (dc - dp > edge) {
                     // The ray went behind the rim of something nearer: this eye sees past it
                     // what the game's picture does not have. The rim is looked for, and what is
-                    // beside it (farther) is shown, mirrored at the rim.
+                    // beside it (farther) is shown: mirrored at the rim (fill 1), repeated
+                    // (fill 0) or in between, `fill_margin` past the rim.
                     float lo = s;
                     float hi = sp;
                     float dhi = dp;
@@ -111,7 +153,9 @@ float4 ps_stereo(V i) : SV_Target {
                         float dm = shift_at(u + eye * m, v);
                         if (dm - dhi > 0.5 * edge) { lo = m; } else { hi = m; dhi = dm; }
                     }
-                    found = max(2.0 * hi - dhi, dhi);
+                    float g = max(hi - dhi, 0.0);
+                    found = max(hi + fill_margin + fill * g, dhi);
+                    rim_d = dhi;
                 } else {
                     float fc = dc - s;
                     float fp = dp - sp;
@@ -124,6 +168,32 @@ float4 ps_stereo(V i) : SV_Target {
         }
     }
     float3 c = saturate(src.SampleLevel(smp, float2(u + eye * found, v), 0).rgb);
+    bool real = false;
+    if (alt == 2.0 && hist != 0.0 && rim_d >= 0.0) {
+        // In the gap: what this eye really saw there in its own last picture, when that was the
+        // far side (not the near thing, which may have moved since).
+        if (hist_shift_at(u, v) - rim_d <= edge) {
+            c = saturate(hsrc.SampleLevel(smp, i.uv, 0).rgb);
+            real = true;
+        }
+    }
+    if (!real && fill_blur > 0.0 && rim_d >= 0.0) {
+        // The gap blurred: 3 x 3 places `fill_blur` apart around a point one step farther from
+        // the rim, leaving out any nearer than the far side (the near thing stays out of it).
+        float cu = u + eye * (found + fill_blur);
+        float3 sum = float3(0.0, 0.0, 0.0);
+        float n = 0.0;
+        [unroll] for (int ty = -1; ty <= 1; ty++) {
+            [unroll] for (int tx = -1; tx <= 1; tx++) {
+                float2 t = float2(cu + eye * float(tx) * fill_blur, v + float(ty) * fill_blur_v);
+                if (shift_at(t.x, t.y) - rim_d <= edge) {
+                    sum += saturate(src.SampleLevel(smp, t, 0).rgb);
+                    n += 1.0;
+                }
+            }
+        }
+        if (n > 0.0) c = sum / n;
+    }
     c = encode(c);
     if (view == 1) {
         // The depth as the eye would use it: white near, black far.
@@ -138,6 +208,23 @@ float4 ps_stereo(V i) : SV_Target {
 /// The source holds linear values (the others the title presents with hold encoded ones).
 pub(crate) fn is_linear_source(format: DXGI_FORMAT) -> bool {
     format == DXGI_FORMAT_R16G16B16A16_FLOAT
+}
+
+/// A plain 2D shader view of `format`.
+fn srv_desc(format: DXGI_FORMAT) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+    D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                PlaneSlice: 0,
+                ResourceMinLODClamp: 0.0,
+            },
+        },
+    }
 }
 
 /// The target encodes what is written to it.
@@ -172,6 +259,17 @@ pub(crate) struct Stereo {
     /// The black bar the game leaves at each side of its picture, in widths of the picture: the
     /// depth covers what lies between the two.
     pub bars: f32,
+    /// What fills the gap beside a rim: 1 the far side mirrored at the rim, 0 the far side by the
+    /// rim repeated.
+    pub fill: f32,
+    /// The gap's fill taken this far past the rim, in pixels of the eye's picture.
+    pub fill_margin_px: f32,
+    /// The gap's fill blurred over places this far apart, in pixels of the eye's picture (0: not
+    /// blurred).
+    pub fill_blur_px: f32,
+    /// Alternate-eye stereo is on (`stereo_alternate`): pictures the mod drew for one eye are
+    /// shown as they are in that eye and moved the whole way for the other.
+    pub alternate: bool,
 }
 
 pub(crate) struct Renderer {
@@ -181,6 +279,7 @@ pub(crate) struct Renderer {
     vs: Vec<u8>,
     ps: Vec<u8>,
     ps_stereo: Vec<u8>,
+    ps_ui: Vec<u8>,
     srv_heap: ID3D12DescriptorHeap,
     srv_size: usize,
     allocators: Vec<ID3D12CommandAllocator>,
@@ -198,6 +297,22 @@ pub(crate) struct Renderer {
     targets: Option<Targets>,
     /// A picture for each eye (left, right).
     eyes: Option<[Targets; 2]>,
+    /// The game's interface on a panel of its own.
+    ui: Option<Targets>,
+}
+
+/// Descriptors per allocator: the picture, its depth, the other eye's last picture and its depth;
+/// then the interface (four times: the table is four wide).
+const VIEWS: usize = 8;
+/// The table's width.
+const TABLE: usize = 4;
+
+/// How the interface is drawn on its panel (`ps_ui`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UiLook {
+    /// 0 premultiplied, 1 straight alpha, 2 inverted alpha.
+    pub alpha: u32,
+    pub brightness: f32,
 }
 
 type SerializeRootSignature = unsafe extern "system" fn(
@@ -275,13 +390,13 @@ pub(crate) unsafe fn serialize_root(
 }
 
 /// 32-bit values of the shaders' constants.
-const CONSTANTS: usize = 12;
+const CONSTANTS: usize = 20;
 
 unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, String> {
-    // The game's picture (t0) and its depth (t1).
+    // The game's picture (t0) and its depth (t1); this eye's own last picture (t2) and its depth (t3).
     let range = D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-        NumDescriptors: 2,
+        NumDescriptors: TABLE as u32,
         BaseShaderRegister: 0,
         RegisterSpace: 0,
         OffsetInDescriptorsFromTableStart: 0,
@@ -334,31 +449,100 @@ unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, S
     serialize_root(device, &desc)
 }
 
+/// How a picture is used for one eye in alternate-eye stereo (`alt` in the shader).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alt {
+    /// From between the eyes: each eye moves it half the way (as without alternation).
+    None,
+    /// Drawn for this eye: shown as it is.
+    Own,
+    /// Drawn for the other eye: moved the whole way; the gaps from this eye's own last picture
+    /// when there is one (its depth's used size).
+    Other(Option<(u32, u32)>),
+}
+
+/// Which eye (0 left, 1 right) a picture was drawn for, from the mod's stamp (1 left, 2 right).
+pub(crate) fn drawn_for(eye: u8) -> Option<usize> {
+    match eye {
+        1 => Some(0),
+        2 => Some(1),
+        _ => None,
+    }
+}
+
+/// How `frame` is used for eye `i` (0 left, 1 right), with `other` the newest picture drawn for
+/// the other eye than `frame`'s.
+pub(crate) fn alt_of(stereo: &Stereo, frame: &Frame, other: Option<&Frame>, i: usize) -> Alt {
+    if !stereo.alternate {
+        return Alt::None;
+    }
+    match drawn_for(frame.eye) {
+        None => Alt::None,
+        Some(e) if e == i => Alt::Own,
+        Some(_) => Alt::Other(
+            other
+                .filter(|o| {
+                    drawn_for(o.eye) == Some(i)
+                        && o.width == frame.width
+                        && o.height == frame.height
+                })
+                .and_then(|o| o.depth.as_ref().map(|d| d.used)),
+        ),
+    }
+}
+
 /// The shader constants of one eye's picture (`eye`: -1 left, +1 right).
 fn stereo_constants(
     frame: &Frame,
     target: DXGI_FORMAT,
+    size: (u32, u32),
     stereo: &Stereo,
     eye: f32,
+    alt: Alt,
 ) -> [u32; CONSTANTS] {
     let mut c = [0u32; CONSTANTS];
     c[0] = u32::from(is_linear_source(frame.format));
     c[1] = u32::from(is_srgb_target(target));
+    // Drawn for the other eye: everything moves twice as far (the whole way between the eyes).
+    let scale = if matches!(alt, Alt::Other(_)) {
+        2.0
+    } else {
+        1.0
+    };
     match &frame.depth {
         Some(depth) if stereo.k > 0.0 && stereo.max_shift > 0.0 => {
             let steps = stereo.steps.clamp(4, 256);
+            let max_shift = stereo.max_shift * scale;
             c[2] = u32::from(stereo.show_depth);
             c[3] = steps;
             c[4] = eye.to_bits();
-            c[5] = stereo.k.to_bits();
-            c[6] = stereo.max_shift.to_bits();
+            c[5] = (stereo.k * scale).to_bits();
+            c[6] = max_shift.to_bits();
             // Between two places looked at, a surface seen at a slant gets this much nearer at
             // most; more is the rim of something in front.
-            c[7] = (2.0 * stereo.max_shift / steps as f32).to_bits();
+            c[7] = (2.0 * max_shift / steps as f32).to_bits();
             c[8] = (depth.used.0 as f32).to_bits();
             c[9] = (depth.used.1 as f32).to_bits();
             c[10] = (if stereo.inverted { 1.0f32 } else { 0.0 }).to_bits();
             c[11] = stereo.bars.clamp(0.0, 0.2).to_bits();
+            // Pixels of the eye's picture as parts of its width (and, for the blur, its height).
+            let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+            c[12] = stereo.fill.clamp(0.0, 1.0).to_bits();
+            c[13] = (stereo.fill_margin_px.max(0.0) / w).to_bits();
+            c[14] = (stereo.fill_blur_px.max(0.0) / w).to_bits();
+            c[15] = (stereo.fill_blur_px.max(0.0) / h).to_bits();
+            match alt {
+                Alt::None => {}
+                Alt::Own => c[16] = 1f32.to_bits(),
+                Alt::Other(hist) => {
+                    c[16] = 2f32.to_bits();
+                    if let Some((hw, hh)) = hist {
+                        c[17] = 1f32.to_bits();
+                        c[18] = (hw as f32).to_bits();
+                        c[19] = (hh as f32).to_bits();
+                    }
+                }
+            }
         }
         _ => {
             // No depth: nothing moves (t1 is the picture itself, read as far away everywhere).
@@ -370,6 +554,7 @@ fn stereo_constants(
             c[8] = 1f32.to_bits();
             c[9] = 1f32.to_bits();
             c[10] = 1f32.to_bits();
+            c[12] = 1f32.to_bits();
         }
     }
     c
@@ -392,10 +577,11 @@ impl Renderer {
         let vs = compile(SHADER, s!("vs"), s!("vs_5_0"))?;
         let ps = compile(SHADER, s!("ps"), s!("ps_5_0"))?;
         let ps_stereo = compile(SHADER, s!("ps_stereo"), s!("ps_5_0"))?;
+        let ps_ui = compile(SHADER, s!("ps_ui"), s!("ps_5_0"))?;
         let srv_heap: ID3D12DescriptorHeap = device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: (ALLOCATORS * 2) as u32,
+                NumDescriptors: (ALLOCATORS * VIEWS) as u32,
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 NodeMask: 0,
             })
@@ -428,6 +614,7 @@ impl Renderer {
             vs,
             ps,
             ps_stereo,
+            ps_ui,
             srv_heap,
             srv_size,
             allocators,
@@ -440,6 +627,7 @@ impl Renderer {
             keep: Vec::new(),
             targets: None,
             eyes: None,
+            ui: None,
         })
     }
 
@@ -577,6 +765,26 @@ impl Renderer {
         Ok(())
     }
 
+    /// The images of the interface panel's swapchain.
+    pub(crate) unsafe fn set_ui_targets(
+        &mut self,
+        raw: &[*mut c_void],
+        format: DXGI_FORMAT,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        self.clear_ui_targets();
+        self.ui = Some(self.make_targets(raw, format, width, height, &self.ps_ui)?);
+        Ok(())
+    }
+
+    pub(crate) fn clear_ui_targets(&mut self) {
+        if self.ui.is_some() {
+            self.wait_idle(500);
+            self.ui = None;
+        }
+    }
+
     /// Lets go of the headset swapchain's images (before that swapchain is destroyed).
     pub(crate) fn clear_targets(&mut self) {
         if self.targets.is_some() {
@@ -609,30 +817,54 @@ impl Renderer {
     /// (`copy_fence` at the frame's value) is done on the card; `value`: what the read fence is
     /// signalled with afterwards, in every case (the present side waits for it before it writes
     /// that texture again).
+    /// With `ui` (image index of the panel's swapchain, and how it looks), the frame's interface
+    /// is drawn into the panel too, in the same list.
     pub(crate) unsafe fn draw(
         &mut self,
         index: usize,
         frame: &Frame,
+        ui: Option<(usize, UiLook)>,
         copy_fence: &ID3D12Fence,
         value: u64,
     ) -> Result<(), String> {
-        let recorded = self.record(index, frame);
+        let recorded = self
+            .record(index, frame)
+            .and_then(|()| self.record_ui(frame, ui));
+        let recorded = recorded.and_then(|()| self.list.Close());
         self.submit(recorded, frame, copy_fence, value)
     }
 
     /// Draws `frame` as a picture for each eye into the images `indices` (left, right) of the eye
     /// targets, each eye seeing nearer things moved sideways by `stereo` and the frame's depth
     /// (without depth: the same picture for both). Fences as in `draw`.
+    /// `other`: the newest picture drawn for the other eye than `frame`'s (alternate-eye stereo;
+    /// its copy is done on the card, it is older than `frame`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn draw_stereo(
         &mut self,
         indices: [usize; 2],
         frame: &Frame,
+        other: Option<&Frame>,
         stereo: &Stereo,
+        ui: Option<(usize, UiLook)>,
         copy_fence: &ID3D12Fence,
         value: u64,
     ) -> Result<(), String> {
-        let recorded = self.record_stereo(indices, frame, stereo);
-        self.submit(recorded, frame, copy_fence, value)
+        let other = other.filter(|_| stereo.alternate);
+        let recorded = self
+            .record_stereo(indices, frame, other, stereo)
+            .and_then(|()| self.record_ui(frame, ui));
+        let recorded = recorded.and_then(|()| self.list.Close());
+        let result = self.submit(recorded, frame, copy_fence, value);
+        if result.is_ok() {
+            if let Some(o) = other {
+                self.keep.push((value, o.tex.clone()));
+                if let Some(depth) = &o.depth {
+                    self.keep.push((value, depth.tex.clone()));
+                }
+            }
+        }
+        result
     }
 
     unsafe fn submit(
@@ -656,6 +888,9 @@ impl Renderer {
                         if let Some(depth) = &frame.depth {
                             self.keep.push((value, depth.tex.clone()));
                         }
+                        if let Some(ui) = &frame.ui {
+                            self.keep.push((value, ui.tex.clone()));
+                        }
                     }
                 }
                 Err(e) => result = Err(format!("the command list: {e}")),
@@ -669,8 +904,14 @@ impl Renderer {
     }
 
     /// Resets the list on the next allocator and puts the frame's picture (t0) and its depth
-    /// (t1; without one, the picture again) into that allocator's two descriptors.
-    unsafe fn begin(&self, pso: &ID3D12PipelineState, frame: &Frame) -> windows::core::Result<()> {
+    /// (t1; without one, the picture again), and `other`'s picture (t2) and depth (t3; without
+    /// them, the frame's again) into that allocator's first four descriptors.
+    unsafe fn begin(
+        &self,
+        pso: &ID3D12PipelineState,
+        frame: &Frame,
+        other: Option<&Frame>,
+    ) -> windows::core::Result<()> {
         let a = self.next_allocator;
         let allocator = &self.allocators[a];
         allocator.Reset()?;
@@ -678,22 +919,10 @@ impl Renderer {
         let list = &self.list;
 
         let mut srv_cpu = self.srv_heap.GetCPUDescriptorHandleForHeapStart();
-        srv_cpu.ptr += a * 2 * self.srv_size;
+        srv_cpu.ptr += a * VIEWS * self.srv_size;
         let mut srv_gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
-        srv_gpu.ptr += (a * 2 * self.srv_size) as u64;
-        let view = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: format,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                    PlaneSlice: 0,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        };
+        srv_gpu.ptr += (a * VIEWS * self.srv_size) as u64;
+        let view = |format: DXGI_FORMAT| srv_desc(format);
         self.device
             .CreateShaderResourceView(&frame.tex, Some(&view(frame.format)), srv_cpu);
         let second = D3D12_CPU_DESCRIPTOR_HANDLE {
@@ -708,6 +937,26 @@ impl Renderer {
             None => {
                 self.device
                     .CreateShaderResourceView(&frame.tex, Some(&view(frame.format)), second)
+            }
+        }
+        let third = D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: srv_cpu.ptr + 2 * self.srv_size,
+        };
+        let fourth = D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: srv_cpu.ptr + 3 * self.srv_size,
+        };
+        let hist = other.unwrap_or(frame);
+        self.device
+            .CreateShaderResourceView(&hist.tex, Some(&view(hist.format)), third);
+        match (&hist.depth, &frame.depth) {
+            (Some(depth), _) | (None, Some(depth)) => self.device.CreateShaderResourceView(
+                &depth.tex,
+                Some(&view(DXGI_FORMAT_R32_FLOAT)),
+                fourth,
+            ),
+            (None, None) => {
+                self.device
+                    .CreateShaderResourceView(&frame.tex, Some(&view(frame.format)), fourth)
             }
         }
         list.SetGraphicsRootSignature(&self.root);
@@ -750,18 +999,60 @@ impl Renderer {
         if index >= t.images.len() {
             return Err(windows::core::Error::empty());
         }
-        self.begin(&t.pso, frame)?;
+        self.begin(&t.pso, frame, None)?;
         let mut constants = [0u32; CONSTANTS];
         constants[0] = u32::from(is_linear_source(frame.format));
         constants[1] = u32::from(is_srgb_target(t.format));
         self.fill(t, index, &constants);
-        self.list.Close()
+        Ok(())
+    }
+
+    /// The frame's interface into image `ui.0` of the panel's targets, in the open list (after
+    /// `begin`, which put the views of the allocator in use in place).
+    unsafe fn record_ui(
+        &mut self,
+        frame: &Frame,
+        ui: Option<(usize, UiLook)>,
+    ) -> windows::core::Result<()> {
+        let (Some((index, look)), Some(src), Some(t)) = (ui, frame.ui.as_ref(), self.ui.as_ref())
+        else {
+            return Ok(());
+        };
+        if index >= t.images.len() {
+            return Err(windows::core::Error::empty());
+        }
+        let a = self.next_allocator;
+        let cpu = self.srv_heap.GetCPUDescriptorHandleForHeapStart().ptr
+            + (a * VIEWS + TABLE) * self.srv_size;
+        let desc = srv_desc(src.format);
+        for k in 0..TABLE {
+            self.device.CreateShaderResourceView(
+                &src.tex,
+                Some(&desc),
+                D3D12_CPU_DESCRIPTOR_HANDLE {
+                    ptr: cpu + k * self.srv_size,
+                },
+            );
+        }
+        let gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart().ptr
+            + ((a * VIEWS + TABLE) * self.srv_size) as u64;
+        self.list.SetPipelineState(&t.pso);
+        self.list
+            .SetGraphicsRootDescriptorTable(0, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu });
+        let mut constants = [0u32; CONSTANTS];
+        constants[0] = u32::from(is_linear_source(src.format));
+        constants[1] = u32::from(is_srgb_target(t.format));
+        constants[2] = look.alpha.min(2);
+        constants[5] = look.brightness.clamp(0.2, 3.0).to_bits();
+        self.fill(t, index, &constants);
+        Ok(())
     }
 
     unsafe fn record_stereo(
         &mut self,
         indices: [usize; 2],
         frame: &Frame,
+        other: Option<&Frame>,
         stereo: &Stereo,
     ) -> windows::core::Result<()> {
         let Some(eyes) = self.eyes.as_ref() else {
@@ -770,14 +1061,21 @@ impl Renderer {
         if indices[0] >= eyes[0].images.len() || indices[1] >= eyes[1].images.len() {
             return Err(windows::core::Error::empty());
         }
-        self.begin(&eyes[0].pso, frame)?;
+        self.begin(&eyes[0].pso, frame, other)?;
         for (i, t) in eyes.iter().enumerate() {
             self.list.SetPipelineState(&t.pso);
-            let constants =
-                stereo_constants(frame, t.format, stereo, if i == 0 { -1.0 } else { 1.0 });
+            let alt = alt_of(stereo, frame, other, i);
+            let constants = stereo_constants(
+                frame,
+                t.format,
+                (t.width, t.height),
+                stereo,
+                if i == 0 { -1.0 } else { 1.0 },
+                alt,
+            );
             self.fill(t, indices[i], &constants);
         }
-        self.list.Close()
+        Ok(())
     }
 
     /// Waits (at most `ms`) until the card has finished every draw sent. Returns whether it has.
@@ -1165,6 +1463,18 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(1920);
         let mut fov_deg = 104.0f32;
+        let fill: f32 = std::env::var("VR_FILL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
+        let fill_margin_px: f32 = std::env::var("VR_MARGIN_PX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0);
+        let fill_blur_px: f32 = std::env::var("VR_BLUR_PX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0);
         let bars: Option<f32> = std::env::var("VR_BARS").ok().and_then(|v| v.parse().ok());
 
         // The game's picture and depth: a dump when there is one, else the made-up scene.
@@ -1226,12 +1536,26 @@ mod tests {
             inverted: true,
             show_depth: false,
             // The made-up scene has no bars; the game's picture has the ones the host takes.
+            fill,
+            fill_margin_px,
+            fill_blur_px,
             bars: bars.unwrap_or(if dump.is_some() {
                 crate::config::Config::DEFAULT.stereo_bars
             } else {
                 0.0
             }),
+            alternate: false,
         };
+        // Alternate eyes: VR_EYE (1 left, 2 right) the eye the dump was drawn for, and
+        // VR_DUMP_OTHER a dump of the picture before it (drawn for the other eye).
+        let eye_of_dump: u8 = std::env::var("VR_EYE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let other_dump = std::env::var("VR_DUMP_OTHER")
+            .ok()
+            .map(PathBuf::from)
+            .filter(|d| d.join("estereo_info.txt").is_file());
         println!("picture {w}x{h} format {}, depth {dw}x{dh} (used {used:?}), fov {fov_deg}, eyes {eye_w}x{eye_h}, {stereo:?}", format.0);
         let (lo, hi) = depth
             .iter()
@@ -1291,6 +1615,7 @@ mod tests {
                 format,
                 head_driven: true,
                 pose_seq: 0,
+                ui: None,
                 fov_deg,
                 depth: Some(Depth {
                     tex: depth_tex,
@@ -1299,14 +1624,67 @@ mod tests {
                     used,
                     made: std::time::Instant::now(),
                 }),
+                eye: eye_of_dump,
             };
+            // The other eye's last picture, from its own dump (same sizes).
+            let other: Option<Frame> = other_dump.as_ref().map(|dir| {
+                let info = std::fs::read_to_string(dir.join("estereo_info.txt")).unwrap();
+                let name = |k: &str| {
+                    info.lines()
+                        .find_map(|l| {
+                            l.split_once('=')
+                                .filter(|(a, _)| a.trim() == k)
+                                .map(|(_, v)| v.trim().to_string())
+                        })
+                        .unwrap()
+                };
+                let get = |k: &str| info_value(&info, k).unwrap() as u32;
+                let c = std::fs::read(dir.join(name("color"))).unwrap();
+                let d = std::fs::read(dir.join(name("depth"))).unwrap();
+                let (ow, oh, odw, odh) = (
+                    get("color_width"),
+                    get("color_height"),
+                    get("depth_width"),
+                    get("depth_height"),
+                );
+                assert_eq!(
+                    (ow, oh, odw, odh),
+                    (w, h, dw, dh),
+                    "the other dump has other sizes"
+                );
+                Frame {
+                    tex: upload(&device, &queue, w, h, format, &c),
+                    slot: 1,
+                    fence_value: 0,
+                    serial: 0,
+                    width: w,
+                    height: h,
+                    format,
+                    head_driven: true,
+                    pose_seq: 0,
+                    ui: None,
+                    fov_deg,
+                    depth: Some(Depth {
+                        tex: upload(&device, &queue, dw, dh, DXGI_FORMAT_R32_FLOAT, &d),
+                        serial: 0,
+                        size: (dw, dh),
+                        used: (get("depth_used_width"), get("depth_used_height")),
+                        made: std::time::Instant::now(),
+                    }),
+                    eye: 3 - eye_of_dump.clamp(1, 2),
+                }
+            });
             let mut value = 0u64;
-            let mut shot = |renderer: &mut Renderer, frame: &Frame, how: &Stereo, name: &str| {
+            let mut shot = |renderer: &mut Renderer,
+                            frame: &Frame,
+                            other: Option<&Frame>,
+                            how: &Stereo,
+                            name: &str| {
                 assert!(renderer.ready());
                 value += 1;
                 let started = std::time::Instant::now();
                 renderer
-                    .draw_stereo([0, 0], frame, how, &copy_fence, value)
+                    .draw_stereo([0, 0], frame, other, how, None, &copy_fence, value)
                     .unwrap();
                 assert!(renderer.wait_idle(20_000));
                 println!(
@@ -1322,22 +1700,36 @@ mod tests {
                     );
                 }
             };
-            shot(&mut renderer, &frame, &stereo, "estereo");
+            shot(&mut renderer, &frame, None, &stereo, "estereo");
             // Timed again now that the pipelines are warm.
-            shot(&mut renderer, &frame, &stereo, "estereo");
+            shot(&mut renderer, &frame, None, &stereo, "estereo");
             shot(
                 &mut renderer,
                 &frame,
+                None,
                 &Stereo {
                     show_depth: true,
                     ..stereo
                 },
                 "profundidad",
             );
+            if eye_of_dump != 0 {
+                let alt = Stereo {
+                    alternate: true,
+                    ..stereo
+                };
+                // The gaps filled as before (no picture of the other eye) and with it.
+                shot(&mut renderer, &frame, None, &alt, "alternos_sin_previo");
+                if let Some(o) = other.as_ref() {
+                    shot(&mut renderer, &frame, Some(o), &alt, "alternos");
+                }
+            }
             frame.depth = None;
-            shot(&mut renderer, &frame, &stereo, "sin_profundidad");
+            shot(&mut renderer, &frame, None, &stereo, "sin_profundidad");
             assert!(renderer.ready());
-            renderer.draw(0, &frame, &copy_fence, value + 1).unwrap();
+            renderer
+                .draw(0, &frame, None, &copy_fence, value + 1)
+                .unwrap();
             assert!(renderer.wait_idle(20_000));
             write_bmp(
                 &out.join("mono.bmp"),

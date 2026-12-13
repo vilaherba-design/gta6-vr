@@ -15,6 +15,9 @@
 //! | direction pad       | hold the right stick pressed and push the left stick     |
 //! | Back (View)         | hold the right stick pressed and press the menu button   |
 //!
+//! B alone also sets [`Pad::focus`]: on foot pad.rs makes it the game's L3+R3 (bullet time)
+//! instead of B (crouch, which in VR is the body's own). B with the right stick held is B.
+//!
 //! The right stick's press is the "shift" of this layout: while it is held the left stick is the
 //! direction pad (and does not move the character), and only a short press with nothing else is
 //! passed on as R3, when it is let go.
@@ -62,6 +65,8 @@ pub struct Touch {
     pub menu: bool,
     pub left_click: bool,
     pub right_click: bool,
+    /// Per hand (left, right) the VRH1 buttons' bits (see shm.rs `BTN_*`): pressed and touched.
+    pub buttons: [u32; 2],
 }
 
 /// An Xbox pad as XInput gives it.
@@ -74,6 +79,41 @@ pub struct Pad {
     pub ly: i16,
     pub rx: i16,
     pub ry: i16,
+    /// The controllers' B pressed without the shift (the right stick held): bullet time on
+    /// foot (pad.rs). Not an XInput button: never reaches the game as it is.
+    pub focus: bool,
+}
+
+/// In a vehicle (pad.rs, `stick_drive`): the pad the game gets from `merged` (both pads, after
+/// the grips the game must not see were taken out), where the controllers' own part `quest`
+/// drives with the left stick and the right hand holds the gun. A real pad's (`real`) own
+/// buttons, triggers and stick are left as they are.
+pub fn drive(merged: Pad, quest: Pad, real: Pad) -> Pad {
+    let mut out = merged;
+    // The left stick's ahead and back are the pedals; the stick itself only steers.
+    let pedal = |v: i32| -> u8 { ((v * 255) / 32767).clamp(0, 255) as u8 };
+    let y = i32::from(quest.ly);
+    out.rt = real.rt.max(pedal(y));
+    out.lt = real.lt.max(pedal(-y));
+    out.ly = real.ly;
+    out.lx = if i32::from(quest.lx).abs() >= i32::from(real.lx).abs() {
+        quest.lx
+    } else {
+        real.lx
+    };
+    // The grips and the triggers of the controllers.
+    let grip_r = quest.buttons & RIGHT_SHOULDER != 0;
+    let fire = quest.rt > 128;
+    let handbrake = quest.lt > 128 && !grip_r;
+    let shoulders = LEFT_SHOULDER | RIGHT_SHOULDER;
+    out.buttons = (out.buttons & !shoulders) | (real.buttons & shoulders);
+    if grip_r {
+        out.buttons |= LEFT_SHOULDER;
+    }
+    if fire || handbrake {
+        out.buttons |= RIGHT_SHOULDER;
+    }
+    out
 }
 
 impl Pad {
@@ -97,6 +137,7 @@ impl Pad {
             ly,
             rx,
             ry,
+            focus: self.focus || other.focus,
         }
     }
 }
@@ -125,6 +166,36 @@ fn stick(v: [f32; 2], dead: f32) -> (i16, i16) {
     let scale = ((len - dead) / (1.0 - dead)).min(1.0) / len;
     let to = |v: f32| (v * scale * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
     (to(x), to(y))
+}
+
+/// An angle (radians) wrapped to [-pi, pi].
+pub fn wrap_angle(a: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let mut d = a % tau;
+    if d > std::f32::consts::PI {
+        d -= tau;
+    } else if d < -std::f32::consts::PI {
+        d += tau;
+    }
+    d
+}
+
+/// The turn from the head's heading to the hand's (radians, positive to the left seen from
+/// above, as OpenXR turns about +Y), wrapped to [-pi, pi].
+pub fn hand_turn(hand_yaw: f32, head_yaw: f32) -> f32 {
+    wrap_angle(hand_yaw - head_yaw)
+}
+
+/// A stick (x to the right, y forward) turned by `d` (positive: to the left): pushed forward with
+/// the hand turned 90 degrees to the left of the head, it points to the left.
+pub fn turn_stick(x: i16, y: i16, d: f32) -> (i16, i16) {
+    if !d.is_finite() {
+        return (x, y);
+    }
+    let (s, c) = d.sin_cos();
+    let (fx, fy) = (f32::from(x), f32::from(y));
+    let to = |v: f32| v.round().clamp(-32767.0, 32767.0) as i16;
+    (to(fx * c - fy * s), to(fx * s + fy * c))
 }
 
 /// What is remembered from one moment to the next.
@@ -189,7 +260,7 @@ impl Mapper {
             }
             (lx, ly) = (0, 0);
             set(t.menu, BACK);
-            if self.dpad != 0 || t.menu {
+            if self.dpad != 0 || t.menu || t.b {
                 self.chord = true;
             }
             buttons |= self.dpad;
@@ -215,6 +286,7 @@ impl Mapper {
             ly,
             rx,
             ry,
+            focus: t.b && !t.right_click,
         }
     }
 }
@@ -358,6 +430,110 @@ mod tests {
     }
 
     #[test]
+    fn b_alone_is_focus_and_b_with_the_shift_is_not() {
+        let mut m = Mapper::default();
+        let p = m.map(
+            &Touch {
+                b: true,
+                ..Touch::default()
+            },
+            0,
+            DEAD,
+        );
+        assert_eq!(p.buttons, B);
+        assert!(p.focus);
+        let p = m.map(
+            &Touch {
+                b: true,
+                right_click: true,
+                ..Touch::default()
+            },
+            10,
+            DEAD,
+        );
+        assert_eq!(p.buttons, B);
+        assert!(!p.focus);
+        // Shift + B is a chord: letting go of the stick is no R3 press.
+        assert_eq!(m.map(&Touch::default(), 100, DEAD).buttons, 0);
+        assert!(!m.map(&Touch::default(), 110, DEAD).focus);
+    }
+
+    #[test]
+    fn stick_follows_the_left_hand() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        // Hand turned 90 degrees to the left of the head, stick forward: the stick points left.
+        let d = hand_turn(FRAC_PI_2, 0.0);
+        assert_eq!(turn_stick(0, 32767, d), (-32767, 0));
+        // To the right: right.
+        assert_eq!(turn_stick(0, 32767, hand_turn(-FRAC_PI_2, 0.0)), (32767, 0));
+        // Same heading: untouched; behind: reversed.
+        assert_eq!(turn_stick(1000, 32767, 0.0), (1000, 32767));
+        assert_eq!(turn_stick(0, 32767, PI), (0, -32767));
+        // Wrapped across the back: 170 and -170 degrees are 20 degrees apart.
+        let w = hand_turn(170f32.to_radians(), -170f32.to_radians());
+        assert!((w - (-20f32).to_radians()).abs() < 1e-4, "{w}");
+        // A diagonal is held at the stick's edge, not wrapped round.
+        let (x, y) = turn_stick(32767, 32767, 0.3);
+        assert!(x > 15000 && y == 32767, "{x} {y}");
+        assert_eq!(turn_stick(5, 5, f32::NAN), (5, 5));
+    }
+
+    #[test]
+    fn in_a_vehicle_the_left_stick_drives_and_the_right_hand_shoots() {
+        let none = Pad::default();
+        // Stick ahead: gas, no brake, the stick's ahead goes nowhere; sideways steers.
+        let q = Pad {
+            lx: -12000,
+            ly: 32767,
+            ..none
+        };
+        let d = drive(q, q, none);
+        assert_eq!((d.rt, d.lt, d.ly, d.lx), (255, 0, 0, -12000));
+        // Half back: brake.
+        let q = Pad { ly: -16384, ..none };
+        let d = drive(q, q, none);
+        assert_eq!((d.rt, d.lt), (0, 127));
+        // The triggers are not pedals any more: right trigger = RB (shoot), left = RB (handbrake).
+        let q = Pad { rt: 255, ..none };
+        assert_eq!(drive(q, q, none).buttons, RIGHT_SHOULDER);
+        assert_eq!(drive(q, q, none).rt, 0);
+        let q = Pad { lt: 255, ..none };
+        assert_eq!(drive(q, q, none).buttons, RIGHT_SHOULDER);
+        // Right grip = LB (aim); with it held the left trigger is not the handbrake.
+        let q = Pad {
+            buttons: RIGHT_SHOULDER,
+            lt: 255,
+            ..none
+        };
+        assert_eq!(drive(q, q, none).buttons, LEFT_SHOULDER);
+        let q = Pad {
+            buttons: RIGHT_SHOULDER,
+            rt: 255,
+            ..none
+        };
+        assert_eq!(drive(q, q, none).buttons, LEFT_SHOULDER | RIGHT_SHOULDER);
+        // The left grip is nothing; other buttons stay.
+        let q = Pad {
+            buttons: LEFT_SHOULDER | A,
+            ..none
+        };
+        assert_eq!(drive(q, q, none).buttons, A);
+        // A real pad keeps its own triggers, shoulders and stick.
+        let real = Pad {
+            buttons: LEFT_SHOULDER,
+            lt: 90,
+            rt: 200,
+            ly: 5000,
+            lx: 3000,
+            ..none
+        };
+        let q = Pad { ly: 32767, ..none };
+        let d = drive(real.merged(q), q, real);
+        assert_eq!((d.rt, d.lt, d.ly, d.lx), (255, 90, 5000, 3000));
+        assert_eq!(d.buttons, LEFT_SHOULDER);
+    }
+
+    #[test]
     fn merged_takes_the_most_of_both() {
         let a = Pad {
             buttons: A,
@@ -367,6 +543,7 @@ mod tests {
             ly: 0,
             rx: 0,
             ry: -30000,
+            focus: false,
         };
         let b = Pad {
             buttons: START,
@@ -376,9 +553,11 @@ mod tests {
             ly: -20000,
             rx: 10,
             ry: 10,
+            focus: true,
         };
         let m = a.merged(b);
         assert_eq!(m.buttons, A | START);
+        assert!(m.focus);
         assert_eq!((m.lt, m.rt), (50, 200));
         assert_eq!((m.lx, m.ly), (0, -20000));
         assert_eq!((m.rx, m.ry), (0, -30000));

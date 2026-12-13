@@ -20,9 +20,10 @@ use crate::dump;
 use crate::log;
 use crate::shm;
 
-/// Textures the copies rotate through: the newest one (kept for the headset thread), one the
-/// headset thread may be reading on the card, one to write next.
-pub(crate) const SLOTS: usize = 3;
+/// Textures the copies rotate through: the newest one (kept for the headset thread), the newest
+/// one drawn for the other eye (alternate-eye stereo), one the headset thread may be reading on
+/// the card, one to write next.
+pub(crate) const SLOTS: usize = 4;
 const ALLOCATORS: usize = 4;
 /// How many presents back the mod's state is remembered (more than the largest delay).
 const HISTORY: usize = 64;
@@ -49,6 +50,20 @@ pub(crate) struct Frame {
     pub fov_deg: f32,
     /// The depth the title drew this picture with, when it was copied (`depth.rs`).
     pub depth: Option<Depth>,
+    /// The game's interface for this picture, apart (larp with `LARP_VR_UI`; `larpui.rs`).
+    pub ui: Option<Ui>,
+    /// The eye the game's camera was moved to for this picture (0 none, 1 left, 2 right).
+    pub eye: u8,
+}
+
+/// A copy of the game's interface (premultiplied alpha), in the same slot as its picture.
+#[derive(Clone)]
+pub(crate) struct Ui {
+    pub tex: ID3D12Resource,
+    pub width: u32,
+    pub height: u32,
+    /// A typed format to read it with.
+    pub format: DXGI_FORMAT,
 }
 
 /// What the present side and the headset thread share.
@@ -61,6 +76,9 @@ pub(crate) struct Shared {
     /// Signalled by the headset thread on its queue after each read of a slot (none: no reads).
     pub read_fence: Option<ID3D12Fence>,
     pub latest: Option<Frame>,
+    /// Alternate-eye stereo: the newest picture drawn for the other eye than `latest`'s (its
+    /// slot is kept while it is this).
+    pub other: Option<Frame>,
     /// Per slot: the headset thread's reads of it are done once `read_fence` reaches this.
     pub busy_until: [u64; SLOTS],
     pub next_read: u64,
@@ -72,6 +90,7 @@ pub(crate) static SHARED: Mutex<Shared> = Mutex::new(Shared {
     copy_fence: None,
     read_fence: None,
     latest: None,
+    other: None,
     busy_until: [0; SLOTS],
     next_read: 0,
 });
@@ -82,12 +101,17 @@ pub(crate) static WANT_FRAMES: AtomicBool = AtomicBool::new(false);
 pub(crate) static PRESENTS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static COPIES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// Pictures tagged by the mod's built-frame report instead of `delay_frames`.
+pub(crate) static FRAME_TAGGED: AtomicU64 = AtomicU64::new(0);
+static FRAME_TAGS_SAID: AtomicBool = AtomicBool::new(false);
+pub(crate) static UI_COPIES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Default)]
 struct Sample {
     driven: bool,
     seq: u32,
     fov_deg: f32,
+    eye: u8,
 }
 
 struct Gpu {
@@ -103,6 +127,11 @@ struct Gpu {
     next_slot: usize,
     /// Textures of an earlier size: released once the card is done with the copies into them.
     graveyard: Vec<(u64, Vec<ID3D12Resource>)>,
+    /// The interface's copies (one per slot, like `ring`), and their size and format.
+    ui_ring: Vec<ID3D12Resource>,
+    ui_desc: (u64, u32, DXGI_FORMAT),
+    /// The last interface larp handed over that was copied (its `frame`).
+    ui_frame: u64,
 }
 
 struct Capture {
@@ -115,6 +144,9 @@ struct Capture {
     history: [Sample; HISTORY],
     last_calls: u32,
     last_calls_change: Option<Instant>,
+    /// The mod's built-frame counter (VRG1 +40) last seen, and when it last moved.
+    last_frame: u32,
+    last_frame_change: Option<Instant>,
     logged_first: bool,
     /// The depth copy the last presents went with, and for how many presents it has not changed.
     depth_serial: u64,
@@ -180,6 +212,8 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         history: [Sample::default(); HISTORY],
         last_calls: 0,
         last_calls_change: None,
+        last_frame: 0,
+        last_frame_change: None,
         logged_first: false,
         depth_serial: 0,
         depth_age: 0,
@@ -236,6 +270,9 @@ impl Gpu {
             ring_desc: (0, 0, DXGI_FORMAT(0)),
             next_slot: 0,
             graveyard: Vec::new(),
+            ui_ring: Vec::new(),
+            ui_desc: (0, 0, DXGI_FORMAT(0)),
+            ui_frame: 0,
         })
     }
 
@@ -293,6 +330,80 @@ impl Gpu {
         );
         Ok(())
     }
+
+    /// Textures like larp's interface copies, made again when their size or format changes.
+    unsafe fn ensure_ui_ring(&mut self, source: &D3D12_RESOURCE_DESC) -> windows::core::Result<()> {
+        let want = (source.Width, source.Height, source.Format);
+        if self.ui_ring.len() == SLOTS && self.ui_desc == want {
+            return Ok(());
+        }
+        if !self.ui_ring.is_empty() {
+            self.graveyard
+                .push((self.next_fence, std::mem::take(&mut self.ui_ring)));
+        }
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Alignment: 0,
+            Width: source.Width,
+            Height: source.Height,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: source.Format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+        };
+        let mut ring = Vec::new();
+        for _ in 0..SLOTS {
+            let mut tex: Option<ID3D12Resource> = None;
+            self.device.CreateCommittedResource(
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &desc,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                None,
+                &mut tex,
+            )?;
+            ring.push(tex.ok_or_else(windows::core::Error::empty)?);
+        }
+        self.ui_ring = ring;
+        self.ui_desc = want;
+        log!(
+            "interface: {} textures of {}x{} format {} for larp's interface",
+            SLOTS,
+            source.Width,
+            source.Height,
+            source.Format.0
+        );
+        Ok(())
+    }
+}
+
+/// A typed format to read a texture of `format` with (runtimes and titles make some typeless).
+pub(crate) fn readable(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    Some(match format {
+        DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM => DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        DXGI_FORMAT_B8G8R8A8_TYPELESS | DXGI_FORMAT_B8G8R8A8_UNORM => DXGI_FORMAT_B8G8R8A8_UNORM,
+        DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+        DXGI_FORMAT_R10G10B10A2_TYPELESS | DXGI_FORMAT_R10G10B10A2_UNORM => {
+            DXGI_FORMAT_R10G10B10A2_UNORM
+        }
+        DXGI_FORMAT_R16G16B16A16_TYPELESS | DXGI_FORMAT_R16G16B16A16_FLOAT => {
+            DXGI_FORMAT_R16G16B16A16_FLOAT
+        }
+        DXGI_FORMAT_R16G16B16A16_UNORM => DXGI_FORMAT_R16G16B16A16_UNORM,
+        DXGI_FORMAT_R11G11B10_FLOAT => DXGI_FORMAT_R11G11B10_FLOAT,
+        _ => return None,
+    })
 }
 
 /// Called before every `Present` of any swap chain (`chain`: the one presenting).
@@ -324,13 +435,45 @@ pub(crate) unsafe fn on_present(chain: *mut std::ffi::c_void) {
         driven: fresh && state.flags & shm::GAME_HEAD_DRIVEN != 0,
         seq: state.applied_seq,
         fov_deg: state.fov_deg,
+        eye: 0,
     };
     cap.history[(cap.presents % HISTORY as u64) as usize] = sample;
-    let delay = u64::from(crate::config::delay_frames()).min(HISTORY as u64 - 1);
-    let then = if cap.presents > delay {
-        cap.history[((cap.presents - delay) % HISTORY as u64) as usize]
+    // Best: the mod's viewport hook names the pose (and the field of view) the newest built
+    // frame's camera was made with; that frame is the picture presented now. Else: the pose the
+    // mod applied `delay_frames` presents ago.
+    let frame = shm::game_frame();
+    if let Some(f) = frame {
+        if f.count != cap.last_frame {
+            cap.last_frame = f.count;
+            cap.last_frame_change = Some(now);
+        }
+    }
+    let by_frame = frame.filter(|_| {
+        cap.last_frame_change
+            .is_some_and(|t| now.duration_since(t).as_millis() < GAME_STALE_MS)
+    });
+    let then = if let Some(f) = by_frame {
+        if !FRAME_TAGS_SAID.swap(true, Ordering::Relaxed) {
+            log!("copies: each picture now takes the pose and field of view of the frame the game built it from (the mod's viewport hook); delay_frames is not used while that lasts");
+        }
+        FRAME_TAGGED.fetch_add(1, Ordering::Relaxed);
+        Sample {
+            driven: sample.driven,
+            seq: f.seq,
+            fov_deg: if f.fov_deg.is_finite() && (20.0..170.0).contains(&f.fov_deg) {
+                f.fov_deg
+            } else {
+                sample.fov_deg
+            },
+            eye: f.eye,
+        }
     } else {
-        sample
+        let delay = u64::from(crate::config::delay_frames()).min(HISTORY as u64 - 1);
+        if cap.presents > delay {
+            cap.history[((cap.presents - delay) % HISTORY as u64) as usize]
+        } else {
+            sample
+        }
     };
 
     dump::poll(cap.presents);
@@ -374,6 +517,7 @@ unsafe fn copy_frame(
         let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         shared.copy_fence = Some(gpu.fence.clone());
         shared.latest = None;
+        shared.other = None;
         shared.busy_until = [0; SLOTS];
         drop(shared);
         cap.gpu = Some(gpu);
@@ -413,10 +557,11 @@ unsafe fn copy_frame(
             None => u64::MAX,
         };
         let newest = shared.latest.as_ref().map(|f| f.slot);
+        let other = shared.other.as_ref().map(|f| f.slot);
         let mut pick = None;
         for i in 0..SLOTS {
             let s = (gpu.next_slot + i) % SLOTS;
-            if Some(s) != newest && shared.busy_until[s] <= read_done {
+            if Some(s) != newest && Some(s) != other && shared.busy_until[s] <= read_done {
                 pick = Some(s);
                 break;
             }
@@ -432,7 +577,7 @@ unsafe fn copy_frame(
     let allocator = &gpu.allocators[a];
     allocator.Reset()?;
     gpu.list.Reset(allocator, None)?;
-    let tex = &gpu.ring[slot];
+    let tex = &gpu.ring[slot].clone();
     gpu.list.ResourceBarrier(&[
         transition(
             &back,
@@ -446,6 +591,7 @@ unsafe fn copy_frame(
         ),
     ]);
     gpu.list.CopyResource(tex, &back);
+    let ui = copy_ui(gpu, slot);
     // A dump asked for (`dump.rs`): this picture and its depth are also read back, to files.
     let dumping = if dump::armed() {
         dump::record(
@@ -455,6 +601,7 @@ unsafe fn copy_frame(
             &desc,
             depth.as_ref(),
             then.fov_deg,
+            then.eye,
         )
     } else {
         None
@@ -494,10 +641,22 @@ unsafe fn copy_frame(
         pose_seq: then.seq,
         fov_deg: then.fov_deg,
         depth,
+        ui,
+        eye: then.eye,
     };
     // Published even if the headset thread holds the lock for a moment: the copy is already on
     // the queue, and that thread holds the lock for a few assignments only.
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    // The picture it replaces stays as the other eye's when it was drawn for the other eye; a
+    // picture between the eyes ends the alternation.
+    let old = shared.latest.take();
+    if frame.eye == 0 {
+        shared.other = None;
+    } else if let Some(o) = old.filter(|o| o.eye != 0 && o.eye != frame.eye) {
+        shared.other = Some(o);
+    } else if shared.other.as_ref().is_some_and(|o| o.eye == frame.eye) {
+        shared.other = None;
+    }
     shared.latest = Some(frame);
     drop(shared);
     COPIES.fetch_add(1, Ordering::Relaxed);
@@ -511,4 +670,80 @@ unsafe fn copy_frame(
         );
     }
     Ok(())
+}
+
+/// The interface larp handed over for this present (`larpui.rs`), copied into the UI slot that
+/// goes with picture slot `slot`, in the open list (on the swap chain's queue, so after larp's
+/// own copy). None when there is none new, or it cannot be read.
+unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
+    if !crate::config::get().ui_panel {
+        return None;
+    }
+    let handed = crate::larpui::latest()?;
+    if handed.frame == gpu.ui_frame {
+        return None;
+    }
+    let raw = handed.texture as usize as *mut std::ffi::c_void;
+    // A texture of larp's (this device), alive while larp keeps it for a few presents; ours
+    // holds a reference from here.
+    let source: ID3D12Resource = ID3D12Resource::from_raw_borrowed(&raw)?.clone();
+    let desc = source.GetDesc();
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || desc.SampleDesc.Count != 1
+        || desc.DepthOrArraySize != 1
+        || desc.MipLevels != 1
+    {
+        return None;
+    }
+    let Some(format) = readable(desc.Format) else {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            log!(
+                "interface: larp's copy has format {}, which is not read here: no panel",
+                desc.Format.0
+            );
+        }
+        return None;
+    };
+    if let Err(e) = gpu.ensure_ui_ring(&desc) {
+        log!("interface: no textures for it: {e}");
+        return None;
+    }
+    gpu.ui_frame = handed.frame;
+    let tex = gpu.ui_ring[slot].clone();
+    // larp keeps its copies in the common state between uses.
+    gpu.list.ResourceBarrier(&[
+        transition(
+            &source,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        ),
+        transition(
+            &tex,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        ),
+    ]);
+    gpu.list.CopyResource(&tex, &source);
+    gpu.list.ResourceBarrier(&[
+        transition(
+            &source,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COMMON,
+        ),
+        transition(
+            &tex,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        ),
+    ]);
+    // Kept until the card is done with this list (the graveyard holds it that long).
+    gpu.graveyard.push((gpu.next_fence + 1, vec![source]));
+    UI_COPIES.fetch_add(1, Ordering::Relaxed);
+    Some(Ui {
+        tex,
+        width: desc.Width as u32,
+        height: desc.Height,
+        format,
+    })
 }

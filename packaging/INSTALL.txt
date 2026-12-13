@@ -1,0 +1,36 @@
+GTA VI VR - install / instalar
+==============================
+
+EXPERIMENTAL. / EXPERIMENTAL.
+
+You need / Necesitas:
+- GTA VI build 1.0.2.1, legally dumped by you, already working on larp.
+  GTA VI version 1.0.2.1, volcado legalmente por ti, que ya funcione en larp.
+- Meta Quest 3 + Virtual Desktop (VDXR set as the OpenXR runtime). Other OpenXR headsets: untested.
+  Meta Quest 3 + Virtual Desktop (VDXR como runtime OpenXR). Otras gafas OpenXR: sin probar.
+
+1. Copy every file in the "mods" folder of this zip into <larp folder>\bin\mods\
+   (create bin\mods if it does not exist). Nothing else is needed.
+   Copia todos los archivos de la carpeta "mods" de este zip en <carpeta de larp>\bin\mods\
+   (crea bin\mods si no existe). No hace falta nada mas.
+   - viper_vr_host.dll / .toml   picture in the headset, controllers, loads the mod
+   - viper_vr.dll / .toml        the VR mod
+   - viper_vr_hud.dll / .toml    HUD for the headset (optional / opcional)
+
+2. In larp (F10): frame generation OFF, HDR OFF.
+   En larp (F10): generacion de fotogramas APAGADA, HDR APAGADO.
+
+3. Connect the headset with Virtual Desktop BEFORE starting the game. Then start the game with
+   larp as usual.
+   Conecta las gafas con Virtual Desktop ANTES de arrancar el juego. Luego arranca el juego con
+   larp como siempre.
+
+4. In game, NumLock ON / En el juego, BloqNum ENCENDIDO:
+   Numpad0 = VR on/off, Numpad5 = recenter / recentrar,
+   Ctrl+Alt+M (or hold both thumbsticks in / o mantener los dos sticks pulsados) = VR menu.
+
+Uninstall / Desinstalar: delete those files from bin\mods\ / borra esos archivos de bin\mods\.
+Logs for bug reports / Registros para informar de fallos:
+  <larp>\bin\mods\viper_vr_host.log and viper_vr.log (in bin\mods\ or <game>\mods\).
+Source, help and bug reports: https://github.com/vilaherba-design/gta6-vr
+License: GPL-3.0-or-later (LICENSE). Not affiliated with Rockstar Games or Take-Two Interactive.

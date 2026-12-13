@@ -30,6 +30,23 @@ pub(crate) const HAND_ORIENTATION: u32 = 1;
 pub(crate) const HAND_POSITION: u32 = 1 << 1;
 /// The controller is seen right now (else the runtime is guessing where it is).
 pub(crate) const HAND_TRACKED: u32 = 1 << 2;
+/// VRH1 flag (0.4.3): the right controller's stick is at offsets 112 (x) and 116 (y), f32.
+pub(crate) const HANDS_STICK: u32 = 1 << 16;
+/// VRH1 flag (dedos/menu): each hand's u32 at hand+36 holds its buttons (`BTN_*`, `TOUCH_*`).
+pub(crate) const HANDS_BUTTONS: u32 = 1 << 17;
+/// VRH1 flag (dedos/menu): the left controller's stick is at offsets 120 (x) and 124 (y), f32.
+pub(crate) const HANDS_LEFT_STICK: u32 = 1 << 18;
+/// A hand's buttons (hand+36): pressed A or X, B or Y, the stick, the menu (left only); touched
+/// A or X, B or Y, the stick, the trigger, the thumb rest.
+pub(crate) const BTN_FACE1: u32 = 1;
+pub(crate) const BTN_FACE2: u32 = 1 << 1;
+pub(crate) const BTN_STICK: u32 = 1 << 2;
+pub(crate) const BTN_MENU: u32 = 1 << 3;
+pub(crate) const TOUCH_FACE1: u32 = 1 << 8;
+pub(crate) const TOUCH_FACE2: u32 = 1 << 9;
+pub(crate) const TOUCH_STICK: u32 = 1 << 10;
+pub(crate) const TOUCH_TRIGGER: u32 = 1 << 11;
+pub(crate) const TOUCH_REST: u32 = 1 << 12;
 
 pub(crate) const FLAG_ORIENTATION: u32 = 1;
 pub(crate) const FLAG_POSITION: u32 = 1 << 1;
@@ -39,9 +56,37 @@ pub(crate) const FLAG_FOV: u32 = 1 << 3;
 pub(crate) const GAME_HEAD_DRIVEN: u32 = 1;
 /// The mod asks for the aim (the pad's left trigger): on foot, the stick to a side or back.
 pub(crate) const GAME_STRAFE: u32 = 1 << 1;
+/// The mod turns the view in steps (snap turn): the game gets `turn_rx` as the right stick's
+/// sideways push instead of the stick's own.
+pub(crate) const GAME_SNAP: u32 = 1 << 2;
+/// (Bits 3 and 4: the holsters, holster.rs.) Mod 0.9.87: VR is on, the player is on foot (not in
+/// a vehicle) and the mod's menu is closed: the controllers' left stick walks where the left hand
+/// points (`move_dir = hand`).
+pub(crate) const GAME_ON_FOOT: u32 = 1 << 5;
+/// VRG1 flag (mod 0.9.107, roomstep.rs): the player walked in the room; the game's left stick is
+/// to be the push at offsets 44 (x, right) and 48 (y, ahead), i32, while the controllers' own
+/// left stick is at rest.
+pub(crate) const GAME_ROOM_STEP: u32 = 1 << 7;
+/// VRG1 flag (mod 0.9.127, car.rs): VR is on, the player sits in a vehicle and the mod's menu is
+/// closed: the controllers drive with the left stick, the right hand aims and shoots (pad.rs).
+pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
 
 static POSE: AtomicUsize = AtomicUsize::new(0);
 static GAME: AtomicUsize = AtomicUsize::new(0);
+
+/// VRG1 offset 60 (mod 0.9.59): the mod's settings menu counts it up on every hook call while it
+/// is open; read without the sequence lock (one u32).
+const GAME_MENU_BEAT: usize = 60;
+
+/// The mod's menu heartbeat (0 while the block is not there).
+pub(crate) fn game_menu_beat() -> u32 {
+    let g = GAME.load(Ordering::Acquire);
+    if g == 0 {
+        return 0;
+    }
+    // SAFETY: our own mapping of GAME_SIZE (64) bytes.
+    unsafe { std::ptr::read_volatile((g + GAME_MENU_BEAT) as *const u32) }
+}
 static HANDS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe fn map(name: windows::core::PCWSTR, size: usize) -> usize {
@@ -178,11 +223,22 @@ pub(crate) struct Hand {
     /// The index trigger and the grip, 0 to 1.
     pub trigger: f32,
     pub grip: f32,
+    /// `BTN_*` and `TOUCH_*` bits.
+    pub buttons: u32,
 }
 
 /// Publishes both hands (left, right) for the mod (one writer: the XR thread). `head_seq`: the
 /// sequence number of the head pose published in the same headset frame.
-pub(crate) fn publish_hands(hands: &[Hand; 2], time_us: u64, head_seq: u32, frame: u32) {
+/// `right_stick`: the right controller's stick (x to the right, y forward), when it is read.
+pub(crate) fn publish_hands(
+    hands: &[Hand; 2],
+    right_stick: Option<[f32; 2]>,
+    left_stick: Option<[f32; 2]>,
+    buttons: bool,
+    time_us: u64,
+    head_seq: u32,
+    frame: u32,
+) {
     let p = HANDS.load(Ordering::Acquire);
     if p == 0 {
         return;
@@ -195,11 +251,28 @@ pub(crate) fn publish_hands(hands: &[Hand; 2], time_us: u64, head_seq: u32, fram
         }
         wr32(p, 8, seq);
         fence(Ordering::SeqCst);
+        let stick = if right_stick.is_some() {
+            HANDS_STICK
+        } else {
+            0
+        };
+        let left = if left_stick.is_some() {
+            HANDS_LEFT_STICK
+        } else {
+            0
+        };
+        let pressed = if buttons { HANDS_BUTTONS } else { 0 };
         wr32(
             p,
             12,
-            (hands[0].flags & 0xFF) | ((hands[1].flags & 0xFF) << 8),
+            (hands[0].flags & 0xFF) | ((hands[1].flags & 0xFF) << 8) | stick | left | pressed,
         );
+        let [sx, sy] = right_stick.unwrap_or([0.0; 2]);
+        wr32(p, 112, sx.to_bits());
+        wr32(p, 116, sy.to_bits());
+        let [lx, ly] = left_stick.unwrap_or([0.0; 2]);
+        wr32(p, 120, lx.to_bits());
+        wr32(p, 124, ly.to_bits());
         std::ptr::write_volatile((p + 16) as *mut u64, time_us);
         wr32(p, 24, head_seq);
         wr32(p, 28, frame);
@@ -213,7 +286,7 @@ pub(crate) fn publish_hands(hands: &[Hand; 2], time_us: u64, head_seq: u32, fram
             }
             wr32(p, at + 28, h.trigger.to_bits());
             wr32(p, at + 32, h.grip.to_bits());
-            wr32(p, at + 36, 0);
+            wr32(p, at + 36, if buttons { h.buttons } else { 0 });
         }
         fence(Ordering::SeqCst);
         wr32(p, 8, seq.wrapping_add(1));
@@ -246,6 +319,55 @@ pub(crate) struct GameState {
     /// Counts the hook calls that turned the camera.
     pub calls: u32,
     pub fov_deg: f32,
+    /// With `GAME_SNAP`: the right stick's sideways push the game is to see.
+    pub turn_rx: i16,
+    /// With `GAME_ROOM_STEP`: the left stick the game is to see (x right, y ahead).
+    pub step: [i16; 2],
+}
+
+/// What the mod's viewport hook says about the newest frame the game built its camera for
+/// (VRG1 offsets 32, 36, 40; written on the render thread outside the offset-8 seqlock,
+/// `frame_count` last): the pose that frame was built with and its real vertical field of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GameFrame {
+    /// Counts the frames built (0: the mod does not write these fields).
+    pub count: u32,
+    /// The VRP1 sequence number of the pose that frame's camera was built with.
+    pub seq: u32,
+    /// The frame's vertical field of view in degrees (0 or out of range: not known).
+    pub fov_deg: f32,
+    /// The eye the mod moved that frame's camera to (VRG1 offset 52; alternate-eye stereo):
+    /// 0 none (between the eyes), 1 left, 2 right.
+    pub eye: u8,
+}
+
+/// The newest built frame the mod reported, if any (a consistent read: the count did not move).
+pub(crate) fn game_frame() -> Option<GameFrame> {
+    let g = GAME.load(Ordering::Acquire);
+    if g == 0 {
+        return None;
+    }
+    // SAFETY: our own mapping of GAME_SIZE bytes.
+    unsafe {
+        for _ in 0..4 {
+            let c1 = rd32(g, 40);
+            fence(Ordering::SeqCst);
+            let seq = rd32(g, 32);
+            let fov = f32::from_bits(rd32(g, 36));
+            let eye = rd32(g, 52);
+            fence(Ordering::SeqCst);
+            if rd32(g, 40) == c1 {
+                let eye = if eye <= 2 { eye as u8 } else { 0 };
+                return (c1 != 0).then_some(GameFrame {
+                    count: c1,
+                    seq,
+                    fov_deg: fov,
+                    eye,
+                });
+            }
+        }
+    }
+    None
 }
 
 /// The mod's block, if it has written a consistent state.
@@ -268,6 +390,11 @@ pub(crate) fn game_state() -> Option<GameState> {
                 applied_seq: rd32(g, 16),
                 calls: rd32(g, 20),
                 fov_deg: f32::from_bits(rd32(g, 24)),
+                turn_rx: (rd32(g, 28) as i32).clamp(-32767, 32767) as i16,
+                step: [
+                    (rd32(g, 44) as i32).clamp(-32767, 32767) as i16,
+                    (rd32(g, 48) as i32).clamp(-32767, 32767) as i16,
+                ],
             };
             fence(Ordering::SeqCst);
             if rd32(g, 8) == s1 {

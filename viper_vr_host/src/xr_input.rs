@@ -30,6 +30,20 @@ pub(super) struct Input {
     menu: xr::Action,
     haptic: xr::Action,
     pose: xr::Action,
+    /// Touches (capacitive), for the fingers and the menu: none when the runtime refused them.
+    touches: Option<Touches>,
+}
+
+/// The touch sensors' actions (per hand where both hands have one).
+#[derive(Clone, Copy)]
+struct Touches {
+    trigger: xr::Action,
+    stick: xr::Action,
+    rest: xr::Action,
+    a: xr::Action,
+    b: xr::Action,
+    x: xr::Action,
+    y: xr::Action,
 }
 
 /// What is remembered of the rumble sent to each hand.
@@ -144,7 +158,32 @@ impl Input {
                 xr::ActionType::POSE_INPUT,
                 true,
             )?,
+            touches: Some(Touches {
+                trigger: action(
+                    "touch_trigger",
+                    "Toca el gatillo",
+                    xr::ActionType::BOOLEAN_INPUT,
+                    true,
+                )?,
+                stick: action(
+                    "touch_stick",
+                    "Toca la palanca",
+                    xr::ActionType::BOOLEAN_INPUT,
+                    true,
+                )?,
+                rest: action(
+                    "touch_rest",
+                    "Toca el reposapulgar",
+                    xr::ActionType::BOOLEAN_INPUT,
+                    true,
+                )?,
+                a: action("touch_a", "Toca A", xr::ActionType::BOOLEAN_INPUT, false)?,
+                b: action("touch_b", "Toca B", xr::ActionType::BOOLEAN_INPUT, false)?,
+                x: action("touch_x", "Toca X", xr::ActionType::BOOLEAN_INPUT, false)?,
+                y: action("touch_y", "Toca Y", xr::ActionType::BOOLEAN_INPUT, false)?,
+            }),
         };
+        let mut input = input;
         let mut bindings = Vec::new();
         for (action, binding) in [
             (input.stick, c"/user/hand/left/input/thumbstick"),
@@ -173,17 +212,52 @@ impl Input {
                 binding: path(api, binding)?,
             });
         }
-        let suggested = xr::InteractionProfileSuggestedBinding {
-            ty: xr::StructureType::INTERACTION_PROFILE_SUGGESTED_BINDING,
-            next: std::ptr::null(),
-            interaction_profile: path(api, PROFILE)?,
-            count_suggested_bindings: bindings.len() as u32,
-            suggested_bindings: bindings.as_ptr(),
+        // The touches go in the same list; a runtime that refuses them gets the list without them
+        // (the controllers then work as before, and the fingers follow the trigger and grip only).
+        let plain = bindings.len();
+        if let Some(t) = input.touches {
+            for (action, binding) in [
+                (t.trigger, c"/user/hand/left/input/trigger/touch"),
+                (t.trigger, c"/user/hand/right/input/trigger/touch"),
+                (t.stick, c"/user/hand/left/input/thumbstick/touch"),
+                (t.stick, c"/user/hand/right/input/thumbstick/touch"),
+                (t.rest, c"/user/hand/left/input/thumbrest/touch"),
+                (t.rest, c"/user/hand/right/input/thumbrest/touch"),
+                (t.a, c"/user/hand/right/input/a/touch"),
+                (t.b, c"/user/hand/right/input/b/touch"),
+                (t.x, c"/user/hand/left/input/x/touch"),
+                (t.y, c"/user/hand/left/input/y/touch"),
+            ] {
+                bindings.push(xr::ActionSuggestedBinding {
+                    action,
+                    binding: path(api, binding)?,
+                });
+            }
+        }
+        let profile = path(api, PROFILE)?;
+        let suggest = |list: &[xr::ActionSuggestedBinding]| {
+            let suggested = xr::InteractionProfileSuggestedBinding {
+                ty: xr::StructureType::INTERACTION_PROFILE_SUGGESTED_BINDING,
+                next: std::ptr::null(),
+                interaction_profile: profile,
+                count_suggested_bindings: list.len() as u32,
+                suggested_bindings: list.as_ptr(),
+            };
+            check(
+                "xrSuggestInteractionProfileBindings(oculus/touch_controller)",
+                (api.suggest_interaction_profile_bindings)(api.instance, &suggested),
+            )
         };
-        check(
-            "xrSuggestInteractionProfileBindings(oculus/touch_controller)",
-            (api.suggest_interaction_profile_bindings)(api.instance, &suggested),
-        )?;
+        if let Err(e) = suggest(&bindings) {
+            if input.touches.is_none() {
+                return Err(e);
+            }
+            log!("headset: the runtime refused the controllers' touches ({e}); without them the fingers follow only the trigger and the grip");
+            input.touches = None;
+            suggest(&bindings[..plain])?;
+        } else if input.touches.is_some() {
+            log!("headset: the controllers' touches are bound (fingers and menu)");
+        }
         Ok(input)
     }
 
@@ -283,6 +357,7 @@ impl Input {
                 pos: if placed { pose.p } else { [0.0; 3] },
                 trigger: 0.0,
                 grip: 0.0,
+                buttons: 0,
             };
         }
         out
@@ -375,6 +450,30 @@ impl Input {
             boolean(self.stick_click, left)?,
             boolean(self.stick_click, right)?,
         );
+        // The buttons' bits per hand (shm.rs `BTN_*`): pressed, then touched.
+        use crate::shm::{
+            BTN_FACE1, BTN_FACE2, BTN_MENU, BTN_STICK, TOUCH_FACE1, TOUCH_FACE2, TOUCH_REST,
+            TOUCH_STICK, TOUCH_TRIGGER,
+        };
+        let bit = |on: bool, b: u32| if on { b } else { 0 };
+        let mut buttons = [
+            bit(x, BTN_FACE1)
+                | bit(y, BTN_FACE2)
+                | bit(left_click, BTN_STICK)
+                | bit(menu, BTN_MENU),
+            bit(a, BTN_FACE1) | bit(b, BTN_FACE2) | bit(right_click, BTN_STICK),
+        ];
+        if let Some(t) = self.touches {
+            for (i, hand) in [left, right].into_iter().enumerate() {
+                buttons[i] |= bit(boolean(t.trigger, hand)?, TOUCH_TRIGGER)
+                    | bit(boolean(t.stick, hand)?, TOUCH_STICK)
+                    | bit(boolean(t.rest, hand)?, TOUCH_REST);
+            }
+            buttons[0] |=
+                bit(boolean(t.x, none)?, TOUCH_FACE1) | bit(boolean(t.y, none)?, TOUCH_FACE2);
+            buttons[1] |=
+                bit(boolean(t.a, none)?, TOUCH_FACE1) | bit(boolean(t.b, none)?, TOUCH_FACE2);
+        }
         let mut float = |action: xr::Action, hand: xr::Path| -> Result<f32, String> {
             let mut s = xr::ActionStateFloat {
                 ty: xr::StructureType::ACTION_STATE_FLOAT,
@@ -433,6 +532,7 @@ impl Input {
             menu,
             left_click,
             right_click,
+            buttons,
         }))
     }
 

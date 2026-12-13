@@ -45,11 +45,12 @@ se dibujó, y pasa a pantalla plana cuando el mod no está girando la cámara co
 | 0      | u32      | magic        | `0x31475256` ("VRG1"), lo pone el host |
 | 4      | u32      | version      | 1 |
 | 8      | u32      | seq          | seqlock |
-| 12     | u32      | flags        | bit0: la cámara del mod está en pantalla y esta llamada la giró con una pose de las gafas; bit 1 (valor 2) GAME_STRAFE: a pie, con un arma en la mano y el stick de lado o hacia atrás; el host mantiene el gatillo izquierdo (apuntar) mientras esté puesto y las llamadas del mod sigan llegando (caduca a los 300 ms). |
+| 12     | u32      | flags        | bit0: la cámara del mod está en pantalla y esta llamada la giró con una pose de las gafas; bit 1 (valor 2) GAME_STRAFE: a pie, con un arma en la mano y el stick de lado o hacia atrás; el host mantiene el gatillo izquierdo (apuntar) mientras esté puesto y las llamadas del mod sigan llegando (caduca a los 300 ms). bit 2 (valor 4) GAME_SNAP (mod 0.9.26, host 0.4.3): giro por pasos; mientras esté puesto (y las llamadas sigan llegando, 300 ms) el host no da al juego el empuje lateral de la palanca derecha de los mandos y le da `turn_rx` en su lugar. Bits 3 y 4 (valores 8 y 16) GAME_HOLSTER_L / GAME_HOLSTER_R (mod 0.9.61, host 0.5.1): la mano izquierda / derecha está en una funda del cuerpo (holster.rs); el host no da al juego ese agarre como LB/RB (retrasa 80 ms cada pulsación del agarre de los mandos para saberlo) y hace vibrar el mando al entrar. Bit 5 (valor 32) GAME_ON_FOOT (mod 0.9.87, host 0.5.4): VR encendido, el jugador va a pie (no en vehículo) y el menú VR está cerrado; con `move_dir = hand` en el host (y las llamadas del mod llegando, 300 ms) el host gira la palanca izquierda de los mandos Quest (no la de un mando de Xbox) por d = yaw de la mano izquierda - yaw de la cabeza (sobre +Y, positivo a la izquierda), para que empujar hacia delante lleve hacia donde apunta la mano izquierda. El mod lo quita en cualquier otro caso y al apagar VR. El menú VR no usa un bit: usa el contador del offset 60. |
 | 16     | u32      | applied_seq  | el `seq` de VRP1 de la pose aplicada (0: ninguna) |
 | 20     | u32      | calls        | cuenta las llamadas que giraron la cámara |
 | 24     | f32      | fov_deg      | FOV vertical puesto a la cámara, en grados |
-| 28     | 36 bytes | reservado    | a cero |
+| 28     | i32      | turn_rx      | con GAME_SNAP: empuje lateral de la palanca derecha que debe ver el juego (-32767 izquierda a 32767 derecha) |
+| 32     | 32 bytes | reservado    | a cero |
 
 Si `calls` no cambia en 500 ms, el host considera que el mod no está girando la cámara.
 
@@ -68,13 +69,14 @@ llamada del hook para llevar las manos del personaje a los mandos.
 | 0      | u32      | magic        | `0x31485256` ("VRH1") |
 | 4      | u32      | version      | 1 |
 | 8      | u32      | seq          | seqlock |
-| 12     | u32      | flags        | mano izquierda en los bits 0-7, derecha en los bits 8-15: bit0 orientacion valida, bit1 posicion valida, bit2 el mando se esta viendo ahora (si no, las gafas lo estiman) |
+| 12     | u32      | flags        | mano izquierda en los bits 0-7, derecha en los bits 8-15: bit0 orientacion valida, bit1 posicion valida, bit2 el mando se esta viendo ahora (si no, las gafas lo estiman). Bit 16 (host 0.4.3): la palanca derecha esta en 112 |
 | 16     | u64      | time_us      | microsegundos desde que empezo la sesion de las gafas |
 | 24     | u32      | head_seq     | el `seq` de VRP1 publicado en el mismo fotograma |
 | 28     | u32      | frame        | contador de fotogramas de las gafas |
 | 32     | 40 bytes | izquierda    | ver abajo |
 | 72     | 40 bytes | derecha      | ver abajo |
-| 112    | 16 bytes | reservado    | a cero |
+| 112    | f32 x2   | palanca derecha | x (derecha +), y (delante +), de -1 a 1, sin zona muerta; valida con el bit 16 de flags (host 0.4.3). La lee el mod para el giro por pasos |
+| 120    | 8 bytes  | reservado    | a cero |
 
 Cada mano (40 bytes): `orient` f32 x4 (cuaternion OpenXR x, y, z, w), `pos` f32 x3 (metros, el
 mismo espacio LOCAL que la cabeza de VRP1 y para el mismo instante), `trigger` f32 (gatillo, 0 a

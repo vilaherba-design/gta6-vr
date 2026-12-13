@@ -11,7 +11,7 @@ Thanks for helping! Issues and pull requests are welcome in **English or Spanish
 ## Ground rules
 
 - **Never commit game files**: no executables, dumps, `.rpf`/archives, keys, extracted assets,
-  screenshots of copyrighted menus beyond what a bug report needs, or binaries from Darner/VIper.
+  screenshots of copyrighted menus beyond what a bug report needs, or emulator binaries.
   No built DLLs either: releases are built from source.
 - **No personal data**: no absolute paths from your machine (`C:\Users\<you>\...`), usernames,
   tokens or logs with them. Trim logs before attaching them.
@@ -28,11 +28,12 @@ See the README. Before opening a PR:
 
 ```bat
 cd viper_vr      && cargo build --release && cargo clippy --release
+cd viper_vr_hud  && cargo build --release && cargo clippy --release
 cd viper_vr_host && cargo build --release && cargo test && cargo clippy --release
 ```
 
 Then test in game if you can, with frame generation off, and say in the PR what you tested:
-game build, Darner version, VIper version, GPU, headset and runtime.
+game build, larp version, GPU, headset and runtime.
 
 ## Code style
 

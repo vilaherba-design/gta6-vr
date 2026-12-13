@@ -1,0 +1,74 @@
+# Ajustes de viper_vr (el mod VR). Va en <larp>\bin\mods\, junto a viper_vr.dll. Si lo guardas con el juego abierto, el mod
+# recarga solo con los valores nuevos (la VR vuelve a empezar apagada: pulsa Num0).
+[mod]
+# Prueba (Claude, 0.9.94): el cuerpo no se agacha ni se inclina con las gafas (body.rs). true = como antes.
+body_lean = true
+# Prueba (Claude): el cuerpo se escribe tambien en las capas secundarias (body.rs). false = como antes.
+body_layers = true
+# Plano de corte cercano en metros.
+near_clip = 0.05
+# Si la cabeza no se puede leer (o follow_head = true), la camara va en este sitio fijo.
+foot_forward = 0.18
+veh_forward = 0.08
+# Ocultar el cuerpo del personaje mientras la VR esta activa (true o false).
+hide_body = false
+# Girar la camara en cada llamada del juego (true) o solo con el temporizador,
+# como la 0.1 (false). Sirve para comparar.
+every_call = true
+# Escribir una linea "vr diag" en mods\viper_vr.log cada 30 segundos con la VR encendida,
+# y otra al apagarla (true o false).
+diag = true
+
+# La camara va pegada a la cabeza del personaje (true) o en el sitio fijo de arriba (false).
+follow_head = true
+# Donde quedan los ojos respecto al hueso de la cabeza, en metros: adelante y arriba.
+eye_forward = 0.10
+eye_up = 0.07
+# Suavizado al seguir la cabeza, en segundos (0 = sin suavizar). Quita el bamboleo de los pasos.
+head_smooth = 0.05
+
+# Como sigue la camara a la cabeza a pie: "raro", "coord" o "attach".
+head_move = "raro"
+# Con "raro": adelanto al correr en metros (0 a 0.5).
+run_forward = 0.15
+# Solo con "coord": adelanto segun la velocidad, en fotogramas (0 a 6).
+lead_frames = 2.0
+
+# Quieto, el cuerpo gira hacia donde miras si miras mas de turn_angle grados a un lado
+# (con el stick o girando la cabeza), a turn_speed grados por segundo. No gira al apuntar.
+turn_body = true
+turn_angle = 45
+turn_speed = 200
+
+# Paso lateral sin arma (desde la 0.8.5): a pie, con la VR encendida y las manos vacias, el
+# stick a un lado o hacia atras hace que el personaje ande de lado o de espaldas sin girarse,
+# con el cuerpo mirando a donde miras. "property+body" = 1,60 m/s;
+# "property+context+stance+body" = 1,35 m/s (como al apuntar); "off" = como antes (se gira).
+sidestep = "property+body"
+
+# Barrido de fuerza (Ctrl+Numpad6): k70+0x1b colgo la GPU, k12 cerro el juego.
+force_skip = "k70+0x1b, k12"
+force_from = "k28+0x61a aim"
+force_aim = "yes"
+
+# Vigilancia de campos (Shift+Numpad/): campos que se vigilan, uno por pulsacion.
+watch_fields = "k70+0x19, k70+0x2d, k70+0x124, k70+0x12e, k70+0x188, k70+0x192, k70+0x1a4, k70+0x730, k70+0xa78, k32+0x15, k32+0x41, k33+0x238, k33+0x2d4, k19+0x2088, k37+0xe6a"
+
+# Giro por pasos (desde la 0.9.26, necesita el host 0.4.3): a pie y con las gafas, un toque de la
+# palanca derecha a un lado gira la vista de golpe estos grados, sin el giro suave que marea.
+# 0 = giro suave del juego, como antes. Valores tipicos: 30 o 45.
+snap_turn = 0
+
+# Punto que marca donde dispara la pistola (Ctrl+Num0 lo enciende y apaga con el juego abierto).
+# "off" = sin punto.
+aim_dot = "off"
+
+# Imagen nitida en las gafas (desde la 0.9.55): con la VR encendida se quitan el desenfoque de
+# movimiento, la profundidad de campo, el vineteado, la aberracion cromatica, el grano y la
+# distorsion de lente del juego. Si una mision pone su propio filtro, se respeta mientras dure.
+# false = la imagen del juego como siempre.
+sharp = true
+
+# Fundas: sin cambio instantaneo, solo el camino normal del juego (prueba fundas6).
+holster_instant = false
+instant_draw = false

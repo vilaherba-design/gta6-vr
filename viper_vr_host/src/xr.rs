@@ -34,10 +34,12 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThre
 
 use crate::capture::{self, Frame, SHARED, SLOTS};
 use crate::config::{self, Config, Mode};
+use crate::cut;
+use crate::cuts;
 use crate::math::{self, Pose};
 use crate::padmap::{Mapper, Touch};
-use crate::render::{Renderer, Stereo};
-use crate::{depth, log, manifest, pad, shm, DISABLED};
+use crate::render::{Renderer, Stereo, UiLook};
+use crate::{depth, larpui, log, manifest, pad, shm, DISABLED};
 
 /// Head poses remembered by their sequence number (about 5 s at 90 a second).
 const HISTORY: usize = 512;
@@ -47,6 +49,8 @@ const GAME_FOV_MAX: f32 = 120.0;
 /// Pictures in a row that must agree before the view changes between VR and the flat screen.
 const MODE_STREAK: u32 = 3;
 const STATS_EVERY: Duration = Duration::from_secs(10);
+/// The panel is shown while its last interface is this recent (the game draws one with every picture).
+const UI_FRESH: Duration = Duration::from_millis(300);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -421,6 +425,9 @@ const VK_UP: i32 = 0x26;
 const VK_RIGHT: i32 = 0x27;
 const VK_DOWN: i32 = 0x28;
 const VK_INSERT: i32 = 0x2D;
+const VK_MULTIPLY: i32 = 0x6A;
+const VK_ADD: i32 = 0x6B;
+const VK_SUBTRACT: i32 = 0x6D;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -433,9 +440,12 @@ enum Action {
     StereoToggle,
     StereoMore,
     StereoLess,
+    PanelToggle,
+    PanelBigger,
+    PanelSmaller,
 }
 
-const KEYS: [(i32, Action, bool); 9] = [
+const KEYS: [(i32, Action, bool); 12] = [
     (VK_PRIOR, Action::DelayUp, false),
     (VK_NEXT, Action::DelayDown, false),
     (VK_LEFT, Action::Smaller, true),
@@ -445,6 +455,9 @@ const KEYS: [(i32, Action, bool); 9] = [
     (VK_INSERT, Action::StereoToggle, false),
     (VK_UP, Action::StereoMore, true),
     (VK_DOWN, Action::StereoLess, true),
+    (VK_MULTIPLY, Action::PanelToggle, false),
+    (VK_ADD, Action::PanelBigger, true),
+    (VK_SUBTRACT, Action::PanelSmaller, true),
 ];
 
 struct Keys {
@@ -534,6 +547,8 @@ struct Shown {
 
 #[derive(Default)]
 struct Stats {
+    /// `capture::FRAME_TAGGED` at the last report.
+    frame_tagged: u64,
     frames: u32,
     rendered: u32,
     pictures: u32,
@@ -547,10 +562,18 @@ struct Stats {
     hands: [u32; 2],
     /// Pictures drawn for each eye apart, and the depth counters at the last report.
     stereo_pictures: u32,
+    /// Of those, pictures the mod drew for one eye (alternate-eye stereo), and how many of them
+    /// had the other eye's own last picture for its gaps.
+    alternate_pictures: u32,
+    alternate_with_own: u32,
     flat_for_no_depth: u32,
     depth_copies: u64,
     depth_submitted: u64,
     evaluates: u64,
+    /// Interfaces drawn into the panel, and headset frames that showed it.
+    ui_pictures: u32,
+    ui_frames: u32,
+    ui_copies: u64,
 }
 
 struct Session<'a> {
@@ -564,12 +587,25 @@ struct Session<'a> {
     formats: Vec<i64>,
     max_size: (u32, u32),
     state: xr::SessionState,
+    /// A reference space changed (the runtime recentred): the head's position is not given to
+    /// the mod until then (0.5.5).
+    no_position_until: Option<Instant>,
+    /// For the log: the head's position is being withheld (session not focused).
+    position_held: bool,
+    /// Short cuts of the picture: what is needed to log them and to ride them out (0.5.11).
+    cuts: cuts::Cuts,
     running: bool,
     chain: Option<Chain>,
     /// The swapchains of the stereo picture (left, right), and what they were made for (the
     /// game picture's size and the settings' widest eye picture).
     eyes: Option<[Chain; 2]>,
     eye_key: (u32, u32, u32),
+    /// The swapchain of the interface panel, and when an interface was last drawn into it.
+    ui_chain: Option<Chain>,
+    ui_drawn_at: Option<Instant>,
+    /// Where the panel floats (follows the head lazily), and when it was last placed.
+    ui_follow: math::LazyFollow,
+    ui_placed_at: Option<Instant>,
     /// The distance between the eyes, metres, as the runtime last said.
     ipd: f32,
     shown: Option<Shown>,
@@ -590,6 +626,8 @@ struct Session<'a> {
     /// The controllers: read in this session, their pad so far, seen once, rumble sent.
     controllers: bool,
     mapper: Mapper,
+    /// The left hand's last good heading (`move_dir = hand`).
+    hand_yaw: Option<f32>,
     controllers_seen: bool,
     buzz: [input::Buzz; 2],
     /// The spaces that follow the two controllers (left, right), and whether the hands were
@@ -754,10 +792,17 @@ impl<'a> Session<'a> {
             formats: Vec::new(),
             max_size,
             state: xr::SessionState::UNKNOWN,
+            no_position_until: None,
+            position_held: false,
+            cuts: cuts::Cuts::default(),
             running: false,
             chain: None,
             eyes: None,
             eye_key: (0, 0, 0),
+            ui_chain: None,
+            ui_drawn_at: None,
+            ui_follow: math::LazyFollow::default(),
+            ui_placed_at: None,
             ipd: 0.0,
             shown: None,
             last_serial: 0,
@@ -773,6 +818,7 @@ impl<'a> Session<'a> {
             keys: Keys::new(),
             controllers: false,
             mapper: Mapper::default(),
+            hand_yaw: None,
             controllers_seen: false,
             buzz: input::Buzz::new(),
             hand_spaces: None,
@@ -873,6 +919,18 @@ impl<'a> Session<'a> {
                 }
                 continue;
             }
+            if event.ty == xr::StructureType::EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING {
+                let changed = &*(&event as *const xr::EventDataBuffer)
+                    .cast::<xr::EventDataReferenceSpaceChangePending>();
+                if changed.session.into_raw() == self.handle.into_raw() {
+                    self.no_position_until = Some(Instant::now() + Duration::from_secs(1));
+                    log!(
+                        "headset: espacio de referencia cambiado (recentrado): {:?}; the head's position is not given to the mod for 1 s",
+                        changed.reference_space_type
+                    );
+                }
+                continue;
+            }
             if event.ty != xr::StructureType::EVENT_DATA_SESSION_STATE_CHANGED {
                 continue;
             }
@@ -881,8 +939,28 @@ impl<'a> Session<'a> {
             if changed.session.into_raw() != self.handle.into_raw() {
                 continue;
             }
+            let was = self.state;
             self.state = changed.state;
             log!("headset: session state {:?}", self.state);
+            // A focus taken away for a moment (the runtime's own overlay) is a cut the player
+            // may see: logged with the clock, and the head's place is still given for a while.
+            let now = Instant::now();
+            if was == xr::SessionState::FOCUSED && self.state != xr::SessionState::FOCUSED {
+                self.cuts.unfocused_at = Some(now);
+                cut!(
+                    self.cuts,
+                    "el visor quita el foco a la sesion (estado {:?})",
+                    self.state
+                );
+            } else if self.state == xr::SessionState::FOCUSED {
+                if let Some(t) = self.cuts.unfocused_at.take() {
+                    cut!(
+                        self.cuts,
+                        "el visor devuelve el foco tras {} ms",
+                        now.duration_since(t).as_millis()
+                    );
+                }
+            }
             match self.state {
                 xr::SessionState::READY => {
                     let info = xr::SessionBeginInfo {
@@ -1060,9 +1138,34 @@ impl<'a> Session<'a> {
             flags |= shm::FLAG_FOV;
         }
         let pose = head.unwrap_or(Pose::IDENTITY);
+        // Out of focus (headset off, the runtime's menu) or just after a recentre, the head's
+        // position means nothing for the player: the orientation still goes, the position not
+        // (0.5.5).
+        let focused = self.state == xr::SessionState::FOCUSED;
+        let recentring = self.no_position_until.is_some_and(|t| Instant::now() < t);
+        // (0.5.11) A focus lost for a moment only (under cuts::FOCUS_GRACE) keeps the place.
+        let hold = self.cuts.focus_withheld(focused, Instant::now()) || recentring;
+        if hold != self.position_held {
+            self.position_held = hold;
+            log!(
+                "headset: the head's position {} the mod ({})",
+                if hold {
+                    "is no longer given to"
+                } else {
+                    "is given again to"
+                },
+                if !focused {
+                    "session not focused"
+                } else if recentring {
+                    "recentre"
+                } else {
+                    "focused"
+                }
+            );
+        }
         if head.is_some() {
             flags |= shm::FLAG_ORIENTATION;
-            if placed {
+            if placed && !hold {
                 flags |= shm::FLAG_POSITION;
             }
         }
@@ -1145,6 +1248,26 @@ impl<'a> Session<'a> {
                         c.stereo
                     );
                 }
+                Action::PanelToggle => {
+                    let c = config::update(|c| c.ui_panel = !c.ui_panel);
+                    log!(
+                        "hotkey: ui_panel = {} (to keep it, write it in viper_vr_host.toml)",
+                        c.ui_panel
+                    );
+                }
+                Action::PanelBigger | Action::PanelSmaller => {
+                    let c = config::update(|c| {
+                        c.ui_width *= if action == Action::PanelBigger {
+                            1.03
+                        } else {
+                            1.0 / 1.03
+                        }
+                    });
+                    log!(
+                        "hotkey: ui_width = {:.2} m (to keep it, write it in viper_vr_host.toml)",
+                        c.ui_width
+                    );
+                }
                 Action::StereoMore | Action::StereoLess => {
                     let c = config::update(|c| {
                         c.stereo_strength += if action == Action::StereoMore {
@@ -1185,7 +1308,12 @@ impl<'a> Session<'a> {
         } else {
             [0.0; 2]
         };
-        input.vibrate(api, self.handle, strength, &mut self.buzz);
+        input.vibrate(
+            api,
+            self.handle,
+            crate::holster::with_buzz(strength),
+            &mut self.buzz,
+        );
         Ok(touch)
     }
 
@@ -1200,8 +1328,10 @@ impl<'a> Session<'a> {
             None => [shm::Hand::default(); 2],
         };
         if let Some(t) = touch {
-            (hands[0].trigger, hands[0].grip) = (t.left_trigger, t.left_grip);
-            (hands[1].trigger, hands[1].grip) = (t.right_trigger, t.right_grip);
+            (hands[0].trigger, hands[0].grip, hands[0].buttons) =
+                (t.left_trigger, t.left_grip, t.buttons[0]);
+            (hands[1].trigger, hands[1].grip, hands[1].buttons) =
+                (t.right_trigger, t.right_grip, t.buttons[1]);
         }
         let any = hands.iter().any(|h| h.flags != 0);
         if any && !self.hands_seen {
@@ -1214,8 +1344,17 @@ impl<'a> Session<'a> {
             );
         }
         if any || self.hands_published {
+            let stick = touch
+                .map(|t| t.right_stick)
+                .filter(|s| s.iter().all(|v| v.is_finite()));
+            let left_stick = touch
+                .map(|t| t.left_stick)
+                .filter(|s| s.iter().all(|v| v.is_finite()));
             shm::publish_hands(
                 &hands,
+                stick,
+                left_stick,
+                touch.is_some(),
                 self.started.elapsed().as_micros() as u64,
                 self.last_head_seq,
                 self.frame_no,
@@ -1224,6 +1363,29 @@ impl<'a> Session<'a> {
         }
         self.stats.hands[0] += u32::from(hands[0].flags & shm::HAND_POSITION != 0);
         self.stats.hands[1] += u32::from(hands[1].flags & shm::HAND_POSITION != 0);
+        self.hand_turn(touch.is_some().then_some(hands[0]));
+    }
+
+    /// The left hand's heading from the head's, for the pad (`move_dir = hand`). A hand that
+    /// points nearly straight up or down keeps its last good heading.
+    fn hand_turn(&mut self, left: Option<shm::Hand>) {
+        let head = self.head.and_then(|h| math::flat_yaw(h.q));
+        let hand = left
+            .filter(|h| h.flags & shm::HAND_ORIENTATION != 0 && math::is_unit(h.orient))
+            .and_then(|h| match math::flat_yaw(h.orient) {
+                Some(y) => {
+                    self.hand_yaw = Some(y);
+                    Some(y)
+                }
+                None => self.hand_yaw,
+            });
+        if left.is_none() {
+            self.hand_yaw = None;
+        }
+        pad::set_hand_turn(match (hand, head) {
+            (Some(a), Some(b)) => Some(crate::padmap::hand_turn(a, b)),
+            _ => None,
+        });
     }
 
     unsafe fn drop_chain(&mut self) {
@@ -1234,6 +1396,47 @@ impl<'a> Session<'a> {
         if self.shown.is_some_and(|s| !s.stereo) {
             self.shown = None;
         }
+    }
+
+    unsafe fn drop_ui(&mut self) {
+        self.renderer.clear_ui_targets();
+        if let Some(chain) = self.ui_chain.take() {
+            (self.rt.api.destroy_swapchain)(chain.handle);
+        }
+        self.ui_drawn_at = None;
+    }
+
+    /// The panel's swapchain for interfaces of `width` x `height`, `pixels` wide.
+    unsafe fn ensure_ui(&mut self, width: u32, height: u32, pixels: u32) -> Result<(), String> {
+        let h = ((u64::from(height.max(1)) * u64::from(pixels)) / u64::from(width.max(1))).max(1)
+            as u32;
+        let (w, h) = math::fit(pixels, h, self.max_size.0, self.max_size.1);
+        if self
+            .ui_chain
+            .as_ref()
+            .is_some_and(|c| c.source == (width, height) && c.width == w)
+        {
+            return Ok(());
+        }
+        self.drop_ui();
+        let Some(format) = math::choose_format(&self.formats) else {
+            return Err(format!(
+                "the runtime offers no 8-bit colour format for the panel (it offers {:?})",
+                self.formats
+            ));
+        };
+        let (handle, raw) = self.make_swapchain(format, w, h)?;
+        self.ui_chain = Some(Chain {
+            handle,
+            width: w,
+            height: h,
+            source: (width, height),
+            released: false,
+        });
+        self.renderer
+            .set_ui_targets(&raw, DXGI_FORMAT(format as i32), w, h)?;
+        log!("headset: interface panel: swapchain of {w}x{h}, format {format}, {} images, for the game's interface of {width}x{height}", raw.len());
+        Ok(())
     }
 
     unsafe fn drop_eyes(&mut self) {
@@ -1379,6 +1582,10 @@ impl<'a> Session<'a> {
             inverted: true,
             show_depth: cfg.stereo_show_depth,
             bars: cfg.stereo_bars,
+            fill: cfg.stereo_fill,
+            fill_margin_px: cfg.stereo_fill_margin,
+            fill_blur_px: cfg.stereo_fill_blur,
+            alternate: cfg.stereo_alternate,
         }
     }
 
@@ -1458,10 +1665,18 @@ impl<'a> Session<'a> {
     /// Draws the newest game picture into the headset swapchain (or, in stereo, a picture for
     /// each eye into the two eye swapchains), when there is a new one.
     unsafe fn take_picture(&mut self, cfg: &Config) -> Result<(), String> {
-        let (width, height, has_depth) = {
+        let (width, height, has_depth, ui_size, serial, fov_deg, head_driven) = {
             let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
             match &shared.latest {
-                Some(f) if f.serial != self.last_serial => (f.width, f.height, f.depth.is_some()),
+                Some(f) if f.serial != self.last_serial => (
+                    f.width,
+                    f.height,
+                    f.depth.is_some(),
+                    f.ui.as_ref().map(|u| (u.width, u.height)),
+                    f.serial,
+                    f.fov_deg,
+                    f.head_driven,
+                ),
                 _ => return Ok(()),
             }
         };
@@ -1470,30 +1685,127 @@ impl<'a> Session<'a> {
             Mode::Vr => true,
             Mode::Auto => self.vr,
         };
+        let now = Instant::now();
+        if let Some(t) = self.cuts.last_picture.replace(now) {
+            let gap = now.duration_since(t);
+            if gap > cuts::PICTURE_GAP && around {
+                cut!(
+                    self.cuts,
+                    "el juego tardo {} ms en dar otra imagen",
+                    gap.as_millis()
+                );
+            }
+        }
+        // (0.5.11) A picture the game drew with ANOTHER camera while the mod drives the view:
+        // some game script switched script cameras off, and until the mod takes the screen back
+        // (its next timer run) the game draws its own third-person camera. Such a picture has
+        // that camera's field of view, far from the VR camera's: it is left out, and the last
+        // VR picture stays (the headset keeps turning it with the head), for a while at most.
+        if around && head_driven && fov_deg > 0.0 {
+            let last = self.cuts.last_fov;
+            let foreign = last > 0.0 && (fov_deg - last).abs() > cuts::FOV_JUMP_DEG;
+            match (foreign, self.cuts.foreign_since) {
+                (true, None) => {
+                    self.cuts.foreign_since = Some(now);
+                    self.cuts.foreign_n = 1;
+                    self.cuts.foreign_fov = fov_deg;
+                    self.last_serial = serial;
+                    return Ok(());
+                }
+                (true, Some(t)) if now.duration_since(t) < cuts::FOREIGN_HOLD => {
+                    self.cuts.foreign_n += 1;
+                    self.last_serial = serial;
+                    return Ok(());
+                }
+                (true, Some(t)) => {
+                    // Lasting: a real change of the camera's field of view; shown from now on.
+                    self.cuts.foreign_since = None;
+                    cut!(
+                        self.cuts,
+                        "imagenes con otro campo de vision ({:.0} en vez de {:.0}) durante {} ms: se toman como un cambio real y se muestran",
+                        fov_deg,
+                        last,
+                        now.duration_since(t).as_millis()
+                    );
+                }
+                (false, Some(t)) => {
+                    self.cuts.foreign_since = None;
+                    self.cuts.foreign_hidden += self.cuts.foreign_n;
+                    cut!(
+                        self.cuts,
+                        "{} imagenes de OTRA camara del juego (campo de vision {:.0}, el de la VR {:.0}) NO se mostraron ({} ms; tercera persona tapada)",
+                        self.cuts.foreign_n,
+                        self.cuts.foreign_fov,
+                        last,
+                        now.duration_since(t).as_millis()
+                    );
+                }
+                (false, None) => {}
+            }
+            self.cuts.last_fov = fov_deg;
+        } else if !(around && head_driven) {
+            // The mod is not driving the view: the next VR picture sets the field of view again.
+            self.cuts.last_fov = 0.0;
+            self.cuts.foreign_since = None;
+        }
         // A picture for each eye while the picture is shown around the head, its depth is there
         // and the runtime says how far apart the eyes are.
         let wants_stereo = cfg.stereo && around && (0.04..0.09).contains(&self.ipd);
         let stereo = wants_stereo && has_depth;
         if wants_stereo && !has_depth {
+            // (0.5.11) One or two pictures without their depth: the last stereo picture stays
+            // rather than the view going flat for a picture.
+            self.cuts.no_depth_run += 1;
+            if self.cuts.no_depth_run <= cuts::FLAT_SKIP
+                && self.shown.is_some_and(|s| s.stereo)
+                && self.eyes.is_some()
+            {
+                self.cuts.no_depth_skipped += 1;
+                self.last_serial = serial;
+                return Ok(());
+            }
             self.stats.flat_for_no_depth += 1;
+        } else if has_depth {
+            self.cuts.no_depth_run = 0;
         }
         if stereo {
             self.ensure_eyes(width, height, cfg.stereo_width)?;
         } else {
             self.ensure_chain(width, height)?;
         }
+        // The interface on its panel: only while the picture is around the head.
+        let ui_wanted = match ui_size {
+            Some((w, h)) if cfg.ui_panel && around => match self.ensure_ui(w, h, cfg.ui_pixels) {
+                Ok(()) => true,
+                Err(e) => {
+                    log!("headset: no interface panel: {e}");
+                    config::update(|c| c.ui_panel = false);
+                    false
+                }
+            },
+            _ => false,
+        };
         if !self.renderer.ready() {
             self.stats.not_ready += 1;
             return Ok(());
         }
         let api = &self.rt.api;
-        let handles: Vec<xr::Swapchain> = match (stereo, self.eyes.as_ref(), self.chain.as_ref()) {
-            (true, Some(eyes), _) => vec![eyes[0].handle, eyes[1].handle],
-            (false, _, Some(chain)) => vec![chain.handle],
-            _ => return Ok(()),
-        };
+        let mut handles: Vec<xr::Swapchain> =
+            match (stereo, self.eyes.as_ref(), self.chain.as_ref()) {
+                (true, Some(eyes), _) => vec![eyes[0].handle, eyes[1].handle],
+                (false, _, Some(chain)) => vec![chain.handle],
+                _ => return Ok(()),
+            };
+        let ui_handle = self
+            .ui_chain
+            .as_ref()
+            .filter(|_| ui_wanted)
+            .map(|c| c.handle);
+        if let Some(h) = ui_handle {
+            handles.push(h);
+        }
 
-        let mut indices = [0usize; 2];
+        let mut indices = [0usize; 3];
         for (i, handle) in handles.iter().enumerate() {
             let mut index = 0u32;
             check(
@@ -1519,6 +1831,7 @@ impl<'a> Session<'a> {
 
         // Taken only now: from here to the draw nothing can fail, and the draw signals the read
         // fence in every case, so the present side never waits for a read that is not coming.
+        let mut other: Option<Frame> = None;
         let taken: Option<(Frame, ID3D12Fence, u64)> = {
             let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
             match (
@@ -1530,19 +1843,48 @@ impl<'a> Session<'a> {
                     shared.next_read += 1;
                     let value = shared.next_read;
                     shared.busy_until[frame.slot] = value;
+                    // Alternate-eye stereo: the other eye's own last picture is read too.
+                    if stereo && cfg.stereo_alternate && frame.eye != 0 {
+                        if let Some(o) = shared.other.clone().filter(|o| o.slot != frame.slot) {
+                            shared.busy_until[o.slot] = value;
+                            other = Some(o);
+                        }
+                    }
                     Some((frame, fence, value))
                 }
                 _ => None,
             }
         };
+        let look = UiLook {
+            alpha: cfg.ui_alpha,
+            brightness: cfg.ui_brightness,
+        };
+        let ui_index = ui_handle.map(|_| (indices[handles.len() - 1], look));
+        // (The frame taken may be newer than the one looked at above, and without an interface.)
+        let ui_drawn = ui_index.is_some() && taken.as_ref().is_some_and(|(f, _, _)| f.ui.is_some());
         let drawn = match &taken {
             // (A frame that came without its depth in between is drawn the same for both eyes.)
             Some((frame, fence, value)) if stereo => {
                 let how = self.stereo_of(cfg, frame);
-                self.renderer
-                    .draw_stereo(indices, frame, &how, fence, *value)
+                if how.alternate && frame.eye != 0 {
+                    self.stats.alternate_pictures += 1;
+                    if other.is_some() {
+                        self.stats.alternate_with_own += 1;
+                    }
+                }
+                self.renderer.draw_stereo(
+                    [indices[0], indices[1]],
+                    frame,
+                    other.as_ref(),
+                    &how,
+                    ui_index,
+                    fence,
+                    *value,
+                )
             }
-            Some((frame, fence, value)) => self.renderer.draw(indices[0], frame, fence, *value),
+            Some((frame, fence, value)) => self
+                .renderer
+                .draw(indices[0], frame, ui_index, fence, *value),
             None => Ok(()),
         };
         for handle in &handles {
@@ -1552,6 +1894,14 @@ impl<'a> Session<'a> {
             )?;
         }
         drawn?;
+        if let Some(chain) = self.ui_chain.as_mut().filter(|_| ui_handle.is_some()) {
+            // An image released without an interface in it is not shown.
+            chain.released = ui_drawn;
+            if ui_drawn {
+                self.ui_drawn_at = Some(Instant::now());
+                self.stats.ui_pictures += 1;
+            }
+        }
         let Some((frame, _, _)) = taken else {
             // The picture went away in between (a new swap chain): the image was released as it
             // was; nothing new to show.
@@ -1571,6 +1921,16 @@ impl<'a> Session<'a> {
         let pose = self.pose_of(frame.pose_seq);
         if frame.head_driven && pose.is_none() {
             self.stats.no_label += 1;
+        }
+        if let (Some(p), Some(h), true) = (pose, self.head, around) {
+            let (deg, m) = (cuts::angle_deg(p.q, h.q), cuts::distance(p.p, h.p));
+            if deg > cuts::POSE_FAR_DEG || m > cuts::POSE_FAR_M {
+                cut!(
+                    self.cuts,
+                    "imagen con la pose lejos de la cabeza ({deg:.0} grados, {m:.2} m; frame {})",
+                    frame.pose_seq
+                );
+            }
         }
         self.shown = Some(Shown {
             pose,
@@ -1622,11 +1982,52 @@ impl<'a> Session<'a> {
         let time = state.predicted_display_time;
         let render = bool::from(state.should_render);
         self.stats.frames += 1;
+        let now = Instant::now();
+        if let Some(t) = self.cuts.last_wait.replace(now) {
+            let gap = now.duration_since(t);
+            if gap > cuts::WAIT_GAP {
+                cut!(
+                    self.cuts,
+                    "el bucle del visor estuvo parado {} ms",
+                    gap.as_millis()
+                );
+            }
+        }
+        if let Some((n, d)) = self.cuts.no_render.step(!render, now) {
+            cut!(
+                self.cuts,
+                "el visor no pidio imagen durante {n} fotogramas ({} ms)",
+                d.as_millis()
+            );
+        }
 
         // The head, for the game (a little ahead when asked) and for the flat screen.
         let ahead =
             xr::Time::from_nanos(time.as_nanos() + (f64::from(cfg.predict_ms) * 1e6) as i64);
-        let (head, placed) = self.locate_head(ahead)?;
+        let (mut head, mut placed) = self.locate_head(ahead)?;
+        // (0.5.11) The headset's place lost for a moment: the last one is kept for a while,
+        // so neither the picture nor the mod's camera jump to the space's origin.
+        if let Some(h) = head.as_mut() {
+            let given = placed;
+            let (p, held) = self.cuts.place(given.then_some(h.p), now);
+            if let Some(p) = p {
+                h.p = p;
+                placed = true;
+            }
+            if let Some((n, d)) = self.cuts.no_place.step(!given, now) {
+                cut!(
+                    self.cuts,
+                    "el visor no dio su posicion durante {n} fotogramas ({} ms){}",
+                    d.as_millis(),
+                    if d < cuts::PLACE_HOLD {
+                        "; se mantuvo la ultima"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let _ = held;
+        }
         let eyes = self.locate_eyes(time);
         if let Some((ipd, _)) = eyes {
             self.ipd = ipd;
@@ -1652,6 +2053,7 @@ impl<'a> Session<'a> {
         let views;
         let projection;
         let quad;
+        let panel;
         // What the last picture was drawn into: the two eye swapchains, or the one for both.
         let eyes_ready = self
             .eyes
@@ -1691,7 +2093,7 @@ impl<'a> Session<'a> {
             }
         };
         match (render, self.shown, eyes_ready, chain_ready) {
-            (true, Some(shown), Some(eyes), _) if shown.stereo => {
+            (_, Some(shown), Some(eyes), _) if shown.stereo => {
                 self.stats.rendered += 1;
                 self.stats.vr_frames += 1;
                 self.anchor = None;
@@ -1729,7 +2131,7 @@ impl<'a> Session<'a> {
                 };
                 layers.push((&projection as *const xr::CompositionLayerProjection).cast());
             }
-            (true, Some(shown), _, Some(chain)) if !shown.stereo => {
+            (_, Some(shown), _, Some(chain)) if !shown.stereo => {
                 self.stats.rendered += 1;
                 let sub_image = sub_image(chain);
                 let vr = match cfg.mode {
@@ -1789,6 +2191,69 @@ impl<'a> Session<'a> {
                 }
             }
             _ => {}
+        }
+        // The game's interface on its panel, over the picture around the head.
+        let around_shown = layers
+            .first()
+            .is_some_and(|l| (**l).ty == xr::StructureType::COMPOSITION_LAYER_PROJECTION);
+        let ui_fresh = self.ui_drawn_at.is_some_and(|t| t.elapsed() < UI_FRESH);
+        match self
+            .ui_chain
+            .as_ref()
+            .filter(|c| c.released && around_shown && ui_fresh && cfg.ui_panel)
+        {
+            Some(chain) => {
+                let now = Instant::now();
+                let dt = self
+                    .ui_placed_at
+                    .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+                self.ui_placed_at = Some(now);
+                let head = self.head.unwrap_or(Pose::IDENTITY);
+                let dir =
+                    self.ui_follow
+                        .step(math::look_of(head.q), cfg.ui_follow_deg.to_radians(), dt);
+                let pose = math::panel_pose(head.p, dir, cfg.ui_distance, cfg.ui_height);
+                let aspect = chain.height as f32 / chain.width.max(1) as f32;
+                panel = xr::CompositionLayerQuad {
+                    ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                    next: std::ptr::null(),
+                    // Premultiplied alpha (no UNPREMULTIPLIED flag): the interface over the picture.
+                    layer_flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                    space: self.local,
+                    eye_visibility: xr::EyeVisibility::BOTH,
+                    sub_image: sub_image(chain),
+                    pose: to_xr(pose),
+                    size: xr::Extent2Df {
+                        width: cfg.ui_width,
+                        height: cfg.ui_width * aspect,
+                    },
+                };
+                layers.push((&panel as *const xr::CompositionLayerQuad).cast());
+                self.stats.ui_frames += 1;
+                // larp leaves the interface out of the picture while this is said.
+                larpui::mark_shown();
+            }
+            None => {
+                // Next time it shows, it starts in front.
+                if self
+                    .ui_placed_at
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+                {
+                    self.ui_follow = math::LazyFollow::default();
+                    self.ui_placed_at = None;
+                }
+            }
+        }
+        if let Some((n, d)) = self
+            .cuts
+            .empty
+            .step(self.shown.is_some() && layers.is_empty(), now)
+        {
+            cut!(
+                self.cuts,
+                "{n} fotogramas del visor sin imagen del juego ({} ms)",
+                d.as_millis()
+            );
         }
         let end = xr::FrameEndInfo {
             ty: xr::StructureType::FRAME_END_INFO,
@@ -1859,6 +2324,46 @@ impl<'a> Session<'a> {
                 (depth_copies - s.depth_copies) as f32 / secs,
                 (depth_submitted - s.depth_submitted) as f32 / secs
             );
+            {
+                let tagged = capture::FRAME_TAGGED.load(Ordering::Relaxed);
+                let n = tagged - s.frame_tagged;
+                let all = (copies - s.copies).max(1);
+                let f = shm::game_frame();
+                log!(
+                    "stats: pose tags: {:.1}/s by the frame the game built (mod's viewport hook), the rest of {:.1} copied/s by delay_frames; last frame {} pose {} fov {:.1}",
+                    n as f32 / secs,
+                    all as f32 / secs,
+                    f.map_or(0, |f| f.count),
+                    f.map_or(0, |f| f.seq),
+                    f.map_or(0.0, |f| f.fov_deg)
+                );
+                if cfg.stereo_alternate || s.alternate_pictures > 0 {
+                    log!(
+                        "stats: alternate eyes {}: {:.1} pictures/s drawn for one eye, {:.1}/s with the other eye's own last picture for its gaps; last frame's eye {}",
+                        if cfg.stereo_alternate { "on" } else { "off" },
+                        s.alternate_pictures as f32 / secs,
+                        s.alternate_with_own as f32 / secs,
+                        f.map_or(0, |f| f.eye)
+                    );
+                }
+            }
+            if let Some((composites, left_out)) = larpui::counters() {
+                log!(
+                    "stats: interface panel {}: {:.1} drawn/s, shown in {:.0} headset frames/s, {:.1} copied/s; larp: {} composites, {} left out of the picture",
+                    if cfg.ui_panel { "on" } else { "off" },
+                    s.ui_pictures as f32 / secs,
+                    s.ui_frames as f32 / secs,
+                    (capture::UI_COPIES.load(Ordering::Relaxed) - s.ui_copies) as f32 / secs,
+                    composites,
+                    left_out
+                );
+            }
+            log!(
+                "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
+                self.cuts.total,
+                self.cuts.foreign_hidden,
+                self.cuts.no_depth_skipped
+            );
         }
         self.stats = Stats {
             presents,
@@ -1867,6 +2372,8 @@ impl<'a> Session<'a> {
             evaluates,
             depth_copies,
             depth_submitted,
+            ui_copies: capture::UI_COPIES.load(Ordering::Relaxed),
+            frame_tagged: capture::FRAME_TAGGED.load(Ordering::Relaxed),
             ..Stats::default()
         };
         self.stats_at = now;
@@ -1905,6 +2412,7 @@ impl Drop for Session<'_> {
         unsafe {
             self.drop_chain();
             self.drop_eyes();
+            self.drop_ui();
             let api = &self.rt.api;
             for space in self
                 .hand_spaces

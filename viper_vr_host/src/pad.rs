@@ -10,6 +10,14 @@
 //! The hook also holds the left trigger (the aim) while the mod asks for it in the shared game
 //! block (`GAME_STRAFE`): aiming is the game's only way of walking back and sideways with the
 //! body facing the view. That needs a pad in slot 0, the controllers' or a real one.
+//!
+//! And while the mod turns the view in steps (`GAME_SNAP`, snap turn) the right stick's sideways
+//! push is the one the mod asks for (`turn_rx`), not the stick's own: the mod reads the stick in
+//! the hands block and pushes it itself, the whole step at once.
+//!
+//! On foot (`GAME_ON_FOOT`, mod 0.9.87) with `move_dir = hand`, the controllers' left stick is
+//! turned by the left hand's heading from the head's: the game takes the stick from the camera,
+//! which the head turns, so pushing ahead walks where the left hand points.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -64,6 +72,10 @@ static ORIG_SET: AtomicUsize = AtomicUsize::new(0);
 static RUMBLE: AtomicU32 = AtomicU32::new(0);
 
 struct Shared {
+    /// B on foot is bullet time now (logged when it starts).
+    focused: bool,
+    /// In a vehicle the controllers drive with the left stick (logged when it changes).
+    driving: bool,
     /// The controllers are in use (the headset session runs and they have been seen).
     active: bool,
     pad: Pad,
@@ -79,24 +91,120 @@ struct Shared {
     own_packets: bool,
     /// For the log: the trigger was held for the mod.
     strafed: bool,
+    /// For the log: the right stick was given to the mod's snap turn.
+    snapped: bool,
+    /// The mod's settings menu: its heartbeat as last seen, when it last moved, and (for the
+    /// log) whether the pad is being kept at rest for it.
+    menu_beat: u32,
+    menu_at: Option<Instant>,
+    menu_rest: bool,
+    /// The left hand's heading from the head's (radians, positive to the left), from the
+    /// headset thread's newest frame where both poses were good, and when it came.
+    hand_turn: Option<(f32, Instant)>,
+    /// For the log: the room step's push was given (mod 0.9.107).
+    stepped: bool,
+    /// For the log: the stick walks where the left hand points, and when that was last logged.
+    hand_walk: bool,
+    hand_walk_logged: Option<Instant>,
 }
 
 impl Shared {
-    /// Whether the mod asks, now, for the aim that keeps the body facing the view.
-    fn strafe_now(&mut self) -> bool {
+    /// The mod's settings menu is open (its heartbeat moved less than 300 ms ago).
+    fn menu_open(&mut self) -> bool {
+        let beat = crate::shm::game_menu_beat();
+        let now = Instant::now();
+        if beat != self.menu_beat {
+            self.menu_beat = beat;
+            self.menu_at = Some(now);
+        }
+        self.menu_at
+            .is_some_and(|t| now.duration_since(t) < STRAFE_STALE)
+    }
+
+    /// What the mod asks for now, while its hook calls go on: the aim that keeps the body facing
+    /// the view, and the right stick's sideways push for its snap turn.
+    /// And (mod 0.9.87) whether the player is on foot with VR on and the mod's menu closed.
+    fn mod_now(&mut self) -> (bool, Option<i16>, bool) {
+        self.mod_now_step().0
+    }
+
+    /// [`Shared::mod_now`] and (mod 0.9.107) the room step's push for the left stick.
+    fn mod_now_step(&mut self) -> ((bool, Option<i16>, bool), Option<[i16; 2]>) {
         let Some(g) = crate::shm::game_state() else {
-            return false;
+            return ((false, None, false), None);
         };
         let now = Instant::now();
         if g.calls != self.game_calls {
             self.game_calls = g.calls;
             self.game_at = Some(now);
         }
-        g.flags & crate::shm::GAME_STRAFE != 0
-            && self
-                .game_at
-                .is_some_and(|t| now.duration_since(t) < STRAFE_STALE)
+        if !self
+            .game_at
+            .is_some_and(|t| now.duration_since(t) < STRAFE_STALE)
+        {
+            return ((false, None, false), None);
+        }
+        (
+            (
+                g.flags & crate::shm::GAME_STRAFE != 0,
+                (g.flags & crate::shm::GAME_SNAP != 0).then_some(g.turn_rx),
+                g.flags & crate::shm::GAME_ON_FOOT != 0,
+            ),
+            (g.flags & crate::shm::GAME_ROOM_STEP != 0).then_some(g.step),
+        )
     }
+
+    /// The mod says (fresh) that VR is on and the player sits in a vehicle: its flag
+    /// `GAME_IN_VEHICLE`, or (a mod without that flag) the camera turned with the headset while
+    /// the player is not on foot. The menu is checked by the caller.
+    fn seated(&self) -> bool {
+        let fresh = self
+            .game_at
+            .is_some_and(|t| Instant::now().duration_since(t) < STRAFE_STALE);
+        fresh
+            && crate::shm::game_state().is_some_and(|g| {
+                g.flags & crate::shm::GAME_IN_VEHICLE != 0
+                    || (g.flags & crate::shm::GAME_HEAD_DRIVEN != 0
+                        && g.flags & crate::shm::GAME_ON_FOOT == 0)
+            })
+    }
+
+    /// The turn for the controllers' left stick now: `move_dir = hand`, on foot (the mod's flag,
+    /// fresh) and both poses good in a recent headset frame. Logs a change (once a second at
+    /// most).
+    fn walk_turn(&mut self, on_foot: bool, menu: bool) -> Option<f32> {
+        let now = Instant::now();
+        let turn = self
+            .hand_turn
+            .filter(|(_, at)| now.duration_since(*at) < STRAFE_STALE)
+            .map(|(d, _)| d)
+            .filter(|_| {
+                self.active
+                    && on_foot
+                    && !menu
+                    && crate::config::get().move_dir == crate::config::MoveDir::Hand
+            });
+        if turn.is_some() != self.hand_walk
+            && !self
+                .hand_walk_logged
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(1))
+        {
+            self.hand_walk = turn.is_some();
+            self.hand_walk_logged = Some(now);
+            log!(
+                "paso: dirección del mando {} (d = {:.0} grados)",
+                if self.hand_walk { "activa" } else { "inactiva" },
+                self.hand_turn.map_or(0.0, |(d, _)| d.to_degrees())
+            );
+        }
+        turn
+    }
+}
+
+/// The left hand's heading from the head's this headset frame (`None`: a pose is not good).
+pub(crate) fn set_hand_turn(d: Option<f32>) {
+    let mut s = shared();
+    s.hand_turn = d.filter(|d| d.is_finite()).map(|d| (d, Instant::now()));
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -109,6 +217,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
         ly: 0,
         rx: 0,
         ry: 0,
+        focus: false,
     },
     last: None,
     packet: 0,
@@ -117,6 +226,16 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     game_at: None,
     own_packets: false,
     strafed: false,
+    snapped: false,
+    menu_beat: 0,
+    menu_at: None,
+    menu_rest: false,
+    hand_turn: None,
+    stepped: false,
+    hand_walk: false,
+    hand_walk_logged: None,
+    focused: false,
+    driving: false,
 });
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
@@ -173,6 +292,7 @@ fn to_pad(g: &Gamepad) -> Pad {
         ly: g.ly,
         rx: g.rx,
         ry: g.ry,
+        focus: false,
     }
 }
 
@@ -201,11 +321,12 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
     let mut out = r;
     guarded("the pad hook", || {
         let mut s = shared();
-        let strafe = s.strafe_now();
+        let ((strafe, turn_rx, on_foot), step) = s.mod_now_step();
         let real_pad = r == ERROR_SUCCESS;
         if !s.active {
-            // No controllers: a real pad stays as it is, but for the aim the mod asks for.
-            if !(real_pad && (strafe || s.own_packets)) {
+            // No controllers: a real pad stays as it is, but for the aim the mod asks for. The
+            // room step's push (a test with the simulated head and no pad) is given as a pad.
+            if !((real_pad || step.is_some()) && (strafe || s.own_packets || step.is_some())) {
                 s.last = None;
                 return;
             }
@@ -231,9 +352,100 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         } else {
             Pad::default()
         };
-        let mut merged = if s.active { real.merged(s.pad) } else { real };
-        if strafe {
+        // On foot with `move_dir = hand`: the controllers' left stick (only theirs; a real pad
+        // is left alone) walks where the left hand points, not where the head looks.
+        let mut quest = s.pad;
+        let menu_now = s.menu_open();
+        if let Some(d) = s.walk_turn(on_foot, menu_now) {
+            (quest.lx, quest.ly) = crate::padmap::turn_stick(quest.lx, quest.ly, d);
+        }
+        let mut merged = if s.active { real.merged(quest) } else { real };
+        // A grip pressed with the hand in one of the mod's holsters is not LB/RB for the game
+        // (holster.rs); a real pad's own LB/RB are left alone.
+        if s.active {
+            let mut keep = crate::holster::keep_from_game(s.pad.buttons);
+            // `right_grip = false`: the right grip is RB (take cover) for no one but the mod.
+            if !crate::config::get().right_grip {
+                keep |= crate::padmap::RIGHT_SHOULDER;
+            }
+            // `left_grip = false`: the left grip is LB (weapon) for no one but the mod.
+            if !crate::config::get().left_grip {
+                keep |= crate::padmap::LEFT_SHOULDER;
+            }
+            merged.buttons &= !(keep & !real.buttons);
+            // `b_bullet_time` (default): on foot (the mod's flag, fresh) the controllers' B
+            // alone is the game's Focus / Special, L3+R3 (bullet time), not B (crouch: in VR
+            // the body crouches). In a car, in the mod's menu, with the shift or with a real
+            // pad's B, B stays B.
+            let focus = s.pad.focus && on_foot && !menu_now && crate::config::get().b_bullet_time;
+            if focus && real.buttons & crate::padmap::B == 0 {
+                merged.buttons = (merged.buttons & !crate::padmap::B)
+                    | crate::padmap::LEFT_THUMB
+                    | crate::padmap::RIGHT_THUMB;
+            }
+            if focus != s.focused {
+                s.focused = focus;
+                if focus {
+                    log!("pad: B on foot = L3+R3 for the game (bullet time)");
+                }
+            }
+            // `stick_drive` (default): in a vehicle the controllers' left stick drives (ahead
+            // gas, back brake), the right grip aims, the right trigger shoots, the left trigger
+            // is the handbrake.
+            let driving = !on_foot && !menu_now && crate::config::get().stick_drive && s.seated();
+            if driving {
+                merged = crate::padmap::drive(merged, quest, real);
+            }
+            if driving != s.driving {
+                s.driving = driving;
+                log!(
+                    "pad: {}",
+                    if driving {
+                        "in a vehicle: the left stick drives (ahead gas, back brake), right grip = LB (aim), right trigger = RB (shoot), left trigger = RB (handbrake)"
+                    } else {
+                        "out of the vehicle: the triggers and grips are as on foot again"
+                    }
+                );
+            }
+        }
+        // The mod's settings menu is open: the controllers move in the menu, not the player.
+        let menu = menu_now;
+        if menu != s.menu_rest {
+            s.menu_rest = menu;
+            log!(
+                "pad: {}",
+                if menu {
+                    "the mod's menu is open: the game gets the pad at rest"
+                } else {
+                    "the mod's menu closed: the pad goes to the game again"
+                }
+            );
+        }
+        if menu {
+            merged = Pad::default();
+        }
+        // Real steps in the room (mod 0.9.107): the mod's push on the left stick while the
+        // player's own left stick (controllers' and a real pad's) is at rest.
+        const REST: i32 = 32767 * 15 / 100;
+        let at_rest = |x: i16, y: i16| i32::from(x).abs() < REST && i32::from(y).abs() < REST;
+        if let Some([sx, sy]) = step.filter(|_| !menu && at_rest(merged.lx, merged.ly)) {
+            if !s.stepped {
+                s.stepped = true;
+                log!("pad: the mod walks the player for the real steps in the room (left stick pushed by the mod while the player's is at rest)");
+            }
+            merged.lx = sx;
+            merged.ly = sy;
+        }
+        if strafe && !menu {
             merged.lt = u8::MAX;
+        }
+        // The snap turn only takes the controllers' stick: a real pad alone stays as it is.
+        if let Some(rx) = turn_rx.filter(|_| s.active && !menu) {
+            if !s.snapped {
+                s.snapped = true;
+                log!("pad: the right stick turns the view in steps (the mod's snap turn): the game sees the mod's push sideways");
+            }
+            merged.rx = rx;
         }
         if s.last != Some(merged) {
             s.last = Some(merged);

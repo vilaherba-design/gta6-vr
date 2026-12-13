@@ -43,6 +43,17 @@ pub(crate) fn yaw_of(q: [f32; 4]) -> f32 {
     (-f[0]).atan2(-f[2])
 }
 
+/// The heading of `q`'s forward (-Z) about +Y as [`yaw_of`] counts it, or `None` when that
+/// forward points nearly straight up or down (|y| > 0.9: its heading means nothing then).
+pub(crate) fn flat_yaw(q: [f32; 4]) -> Option<f32> {
+    let f = rotate(q, [0.0, 0.0, -1.0]);
+    let n = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+    if !n.is_finite() || n < 1e-6 || (f[1] / n).abs() > 0.9 {
+        return None;
+    }
+    Some((-f[0]).atan2(-f[2]))
+}
+
 /// The rotation by `yaw` about +Y.
 pub(crate) fn from_yaw(yaw: f32) -> [f32; 4] {
     let (s, c) = (yaw * 0.5).sin_cos();
@@ -133,6 +144,87 @@ pub(crate) fn choose_format(offered: &[i64]) -> Option<i64> {
     TARGET_FORMATS.iter().copied().find(|f| offered.contains(f))
 }
 
+/// `a` then `b` applied first: the rotation `a * b`.
+pub(crate) fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+}
+
+/// Where `q` looks: heading about +Y (as `yaw_of`) and pitch (radians, positive up).
+pub(crate) fn look_of(q: [f32; 4]) -> (f32, f32) {
+    let f = rotate(q, [0.0, 0.0, -1.0]);
+    (yaw_of(q), f[1].clamp(-1.0, 1.0).asin())
+}
+
+/// The smallest signed difference `a - b` of two angles (radians).
+pub(crate) fn angle_diff(a: f32, b: f32) -> f32 {
+    let mut d = (a - b) % std::f32::consts::TAU;
+    if d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    } else if d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    d
+}
+
+/// A panel that floats in front of the head without being stuck to it: it keeps its direction
+/// (heading, pitch) until the head looks more than `follow` radians away from it, then glides
+/// back in front (`dt`: seconds since the last call). `follow` 0: always in front.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LazyFollow {
+    pub dir: Option<(f32, f32)>,
+    pub gliding: bool,
+}
+
+impl LazyFollow {
+    pub(crate) fn step(&mut self, head: (f32, f32), follow: f32, dt: f32) -> (f32, f32) {
+        let Some((yaw, pitch)) = self.dir else {
+            self.dir = Some(head);
+            return head;
+        };
+        if follow <= 0.0 {
+            self.dir = Some(head);
+            return head;
+        }
+        let dy = angle_diff(head.0, yaw);
+        let dp = head.1 - pitch;
+        if !self.gliding && (dy.abs() > follow || dp.abs() > follow * 0.75) {
+            self.gliding = true;
+        }
+        let out = if self.gliding {
+            // About a quarter of a second to get most of the way.
+            let k = 1.0 - (-dt.clamp(0.0, 0.2) / 0.12).exp();
+            let next = (yaw + dy * k, pitch + dp * k);
+            if dy.abs() < 1.5f32.to_radians() && dp.abs() < 1.5f32.to_radians() {
+                self.gliding = false;
+            }
+            next
+        } else {
+            (yaw, pitch)
+        };
+        self.dir = Some(out);
+        out
+    }
+}
+
+/// The centre of a panel `distance` metres from `eye` towards `dir` (heading, pitch), facing the
+/// eye, `up` metres above that line (along the panel's own up).
+pub(crate) fn panel_pose(eye: [f32; 3], dir: (f32, f32), distance: f32, up: f32) -> Pose {
+    let (s, c) = (dir.1 * 0.5).sin_cos();
+    let q = qmul(from_yaw(dir.0), [s, 0.0, 0.0, c]);
+    let o = rotate(q, [0.0, up, -distance]);
+    Pose {
+        q,
+        p: [eye[0] + o[0], eye[1] + o[1], eye[2] + o[2]],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +306,29 @@ mod tests {
             aw * bz + ax * by - ay * bx + az * bw,
             aw * bw - ax * bx - ay * by - az * bz,
         ]
+    }
+
+    #[test]
+    fn panel_looks_where_asked() {
+        let q = qmul(from_yaw(0.5), [0.2f32.sin(), 0.0, 0.0, 0.2f32.cos()]);
+        let (y, p) = look_of(q);
+        assert!((y - 0.5).abs() < 1e-4 && (p - 0.4).abs() < 1e-4, "{y} {p}");
+        let pose = panel_pose([0.0, 1.0, 0.0], (0.0, 0.0), 2.0, 0.0);
+        assert!(close(pose.p, [0.0, 1.0, -2.0]));
+        assert!((angle_diff(3.0, -3.0) - (6.0 - std::f32::consts::TAU)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn panel_waits_then_glides() {
+        let mut f = LazyFollow::default();
+        assert_eq!(f.step((0.0, 0.0), 0.35, 0.011), (0.0, 0.0));
+        // A small look aside: the panel stays.
+        assert_eq!(f.step((0.2, 0.0), 0.35, 0.011), (0.0, 0.0));
+        // Past the limit: it glides, and ends in front.
+        let mut d = (0.0, 0.0);
+        for _ in 0..200 {
+            d = f.step((0.6, 0.0), 0.35, 0.011);
+        }
+        assert!((d.0 - 0.6).abs() < 0.03 && !f.gliding, "{d:?}");
     }
 }

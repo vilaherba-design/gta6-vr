@@ -1,7 +1,7 @@
 [package]
 name = "viper_vr_host"
 description = "VR para GTA VI: envia la imagen de Darner a las gafas por OpenXR y publica la pose de la cabeza para el mod viper_vr."
-version = "0.4.2"
+version = "0.5.11-cargador.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 openxr-sys = "0.14.0"
+viper-layout = { git = "https://github.com/viper-community/viper", tag = "v0.2.22" }
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_Security",
@@ -26,6 +27,7 @@ windows = { version = "0.62.2", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Performance",
+  "Win32_System_ProcessStatus",
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
