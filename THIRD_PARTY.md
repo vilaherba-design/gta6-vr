@@ -4,10 +4,10 @@
 
 | Project | Licence | Used by |
 |---------|---------|---------|
-| [VIper](https://github.com/viper-community/viper) (`viper`, `viper-rt`) | GPL-3.0-or-later | `vivr` |
+| [VIper](https://github.com/viper-community/viper) (`viper-rt`; `viper` as a modified copy in `third_party/viper/`, changes in its `CHANGES.md`) | GPL-3.0-or-later | `vivr` |
 | VIper's menu movie (`vivr/assets/menu.gfx`, unchanged copy of VIper's `crates/viper/menu/menu.gfx`, with the DejaVu Sans font embedded) | GPL-3.0-or-later; font: DejaVu licence (`vivr/assets/DejaVu-LICENSE`) | `vivr` (VR menu) |
 | [libm](https://crates.io/crates/libm) | MIT OR Apache-2.0 | `vivr` |
-| [VIper](https://github.com/viper-community/viper) (`viper`, `viper-rt`) | GPL-3.0-or-later | `vivr_hud` |
+| [VIper](https://github.com/viper-community/viper) (`viper-rt`; `viper` from `third_party/viper/`) | GPL-3.0-or-later | `vivr_hud` |
 | [VIper](https://github.com/viper-community/viper) (`viper-layout`, the mod link-block layout used by the loader) | GPL-3.0-or-later | `vivr_host` |
 | [windows](https://crates.io/crates/windows) | MIT OR Apache-2.0 | `vivr_host` |
 | [openxr-sys](https://crates.io/crates/openxr-sys) | MIT OR Apache-2.0 | `vivr_host` |

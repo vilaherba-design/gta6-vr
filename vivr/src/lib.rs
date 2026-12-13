@@ -3438,7 +3438,7 @@ impl Frame {
                                 c.height, c.eyes, c.arm, c.height, c.arm
                             ));
                             self.calib_msg = Some(alloc::format!(
-                                "VR: calibrado. Altura {:.2} m, brazo {:.2} m",
+                                "VR: calibrated. Height {:.2} m, arm {:.2} m",
                                 c.height,
                                 c.arm
                             ));
@@ -3447,7 +3447,7 @@ impl Frame {
                             self.lead_note =
                                 Some(alloc::format!("vr lead: calibration failed: {e}"));
                             self.calib_msg = Some(String::from(
-                                "VR: calibracion fallida. Ponte recto, brazos en cruz, y repite",
+                                "VR: calibration failed. Stand straight, arms out to the sides, and try again",
                             ));
                         }
                     }
@@ -4155,9 +4155,9 @@ fn dot_switch(g: &Game<'_>) -> Result<()> {
         dot_note()
     );
     g.notify(if on {
-        "VR: punto de impacto ON"
+        "VR: aim dot ON"
     } else {
-        "VR: punto de impacto OFF"
+        "VR: aim dot OFF"
     })
 }
 
@@ -4174,10 +4174,7 @@ fn dot_next(g: &Game<'_>) -> Result<()> {
         dot_side(),
         dot_note()
     );
-    g.notify(&alloc::format!(
-        "VR: punto de impacto: medida {:.0}",
-        dot_side()
-    ))
+    g.notify(&alloc::format!("VR: aim dot: size {:.0}", dot_side()))
 }
 
 /// For the log: what the dot did so far.
@@ -4267,8 +4264,8 @@ fn dot_tick(g: &Game<'_>, pictures: &mut [DotPicture; 2]) -> Result<Flow> {
 /// [`FRAME`] could not be taken in time (a hook call that holds it is stuck): nothing changed. Says
 /// so on screen, as the other refusals do (VIper's own text for `Error::Busy` blames another mod).
 fn busy(g: &Game<'_>) -> Error {
-    let _ = g.notify("VR: ocupado, pulsa otra vez");
-    Error::Refused("la camara VR estaba ocupada; nada ha cambiado")
+    let _ = g.notify("VR: busy, press again");
+    Error::Refused("the VR camera was busy; nothing changed")
 }
 
 /// Runs on every call of VIper's hook entry (see `register!` above), on whatever worker thread the
@@ -4367,7 +4364,7 @@ fn on_hook_call() {
 #[cfg_attr(test, allow(dead_code))]
 fn register(m: &mut Mod) {
     m.author("Axel")
-        .description("VR: camara en primera persona que sigue la cabeza (Numpad0)");
+        .description("VR: first-person camera that follows your head (Numpad0)");
     let config = Config::from_mod(m);
     holster::configure(
         bool_setting(m, "holster", true),
@@ -4555,7 +4552,7 @@ fn register(m: &mut Mod) {
         FRAME
             .with(|f| f.want_recenter = true)
             .ok_or_else(|| busy(g))?;
-        g.notify("VR: recentrado")
+        g.notify("VR: recentered")
     });
     m.action("simulate", Chord::new(Key::Numpad5).ctrl(), |g| {
         let (on, was_moving) = FRAME
@@ -4574,9 +4571,9 @@ fn register(m: &mut Mod) {
             viper::log!("vr: simulated headset movement off");
         }
         g.notify(if on {
-            "VR: cabeza simulada ON (Num 4/6 girar, 8/2 arriba/abajo, 7/9 inclinar)"
+            "VR: simulated head ON (Num 4/6 turn, 8/2 up/down, 7/9 tilt)"
         } else {
-            "VR: cabeza simulada OFF"
+            "VR: simulated head OFF"
         })
     });
     // With the simulated head on: a scripted headset movement (8 s rounds: down 0.45 m, forward
@@ -4596,16 +4593,16 @@ fn register(m: &mut Mod) {
                     if on { "on" } else { "off" }
                 );
                 g.notify(if on {
-                    "VR: movimiento simulado del visor ON (agacharse, adelante, derecha; 8 s)"
+                    "VR: simulated headset movement ON (crouch, forward, right; 8 s)"
                 } else {
-                    "VR: movimiento simulado del visor OFF"
+                    "VR: simulated headset movement OFF"
                 })
             }
             None => {
                 viper::log!(
                     "vr: simulated headset movement: the simulated head is off (Ctrl+Num5 first)"
                 );
-                g.notify("VR: primero la cabeza simulada (Ctrl+Num5)")
+                g.notify("VR: turn on the simulated head first (Ctrl+Num5)")
             }
         }
     });
@@ -4631,14 +4628,14 @@ fn register(m: &mut Mod) {
             Some(on) => {
                 viper::log!("vr: simulated room walk {}", if on { "on" } else { "off" });
                 g.notify(if on {
-                    "VR: paseo simulado ON (1 m delante, derecha, atras, izquierda; 20 s)"
+                    "VR: simulated walk ON (1 m forward, right, back, left; 20 s)"
                 } else {
-                    "VR: paseo simulado OFF"
+                    "VR: simulated walk OFF"
                 })
             }
             None => {
                 viper::log!("vr: simulated room walk: the simulated head is off (Ctrl+Num5 first)");
-                g.notify("VR: primero la cabeza simulada (Ctrl+Num5)")
+                g.notify("VR: turn on the simulated head first (Ctrl+Num5)")
             }
         }
     });
@@ -4674,10 +4671,10 @@ fn register(m: &mut Mod) {
                 pose::reach_note()
             );
             g.notify(match step {
-                1 => "VR: prueba de alcance 1: mano derecha lejos",
-                2 => "VR: prueba de alcance 2: las dos manos lejos",
-                3 => "VR: prueba de alcance 3: mano derecha lejos SIN ayuda del pecho y el hombro",
-                _ => "VR: prueba de alcance OFF",
+                1 => "VR: reach TEST 1: right hand far",
+                2 => "VR: reach TEST 2: both hands far",
+                3 => "VR: reach TEST 3: right hand far WITHOUT chest and shoulder help",
+                _ => "VR: reach test OFF",
             })
         },
     );
@@ -4692,7 +4689,7 @@ fn register(m: &mut Mod) {
                 dot_hide(g);
                 pose::unload();
             }
-            return g.notify("VR: prueba de brazos OFF");
+            return g.notify("VR: arms test OFF");
         }
         // SAFETY: on the home thread; patches the game's pose function the first time.
         match unsafe { pose::start() } {
@@ -4712,11 +4709,11 @@ fn register(m: &mut Mod) {
                     unsafe { pose::start_record() }
                 );
                 start_dot(g);
-                g.notify("VR: prueba de brazos ON")
+                g.notify("VR: arms test ON")
             }
             Err(e) => {
                 viper::log!("vr arms: test not started: {e}");
-                g.notify("VR: la prueba de brazos no ha podido empezar (mira el log)")
+                g.notify("VR: the arms test could not start (see the log)")
             }
         }
     });
@@ -4749,14 +4746,14 @@ fn register(m: &mut Mod) {
             },
             _ => None,
         };
-        let Some((stage, at)) = next else { return g.notify("VR: vigilancia del hueso OFF") };
+        let Some((stage, at)) = next else { return g.notify("VR: bone watch OFF") };
         // SAFETY: an experiment the player starts; see watch.rs.
         let r = unsafe { watch::set(Some(at)) };
         if r.is_ok() {
             STAGE.store(stage, Ordering::Release);
         }
         viper::log!("vr bone watch: {} on at {at:#x} ({:?} threads), game base {base:#x}, this mod's code near {:#x}", NAMES[stage as usize], r, pose::watch_places as *const () as usize);
-        g.notify("VR: vigilancia del hueso ON")
+        g.notify("VR: bone watch ON")
     });
     // Experiment (Shift+Num/): which code writes and reads the bytes that follow the aim only
     // with a weapon (probe.rs, Ctrl+Num4 first)? Each press stops the watch on the field before
@@ -4787,7 +4784,7 @@ fn register(m: &mut Mod) {
             Ok(h) => h,
             Err(e) => {
                 viper::log!("vr aim watch: no fields: {e}");
-                return g.notify("VR: primero la sonda con arma (Ctrl+Num4)");
+                return g.notify("VR: run the armed probe first (Ctrl+Num4)");
             }
         };
         let fields: alloc::vec::Vec<force::Field> = force::fields(&hits)
@@ -4797,7 +4794,7 @@ fn register(m: &mut Mod) {
             .collect();
         if fields.is_empty() {
             viper::log!("vr aim watch: no fields (list {:?}, {} probe bytes)", watch_list, hits.len());
-            return g.notify("VR: no hay campos que vigilar");
+            return g.notify("VR: no fields to watch");
         }
         let i = NEXT.fetch_add(1, Ordering::Relaxed) as usize % fields.len();
         let f = &fields[i];
@@ -4816,7 +4813,7 @@ fn register(m: &mut Mod) {
             &f.aim[..f.len],
             r
         );
-        g.notify("VR: vigilancia del campo ON")
+        g.notify("VR: field watch ON")
     });
     // A probe of how the player moves (Ctrl+Num7): four lines a second in the log, to learn in
     // which of the game's states the body keeps facing the view while it walks back or sideways.
@@ -4836,9 +4833,9 @@ fn register(m: &mut Mod) {
             });
         }
         g.notify(if on {
-            "VR: sonda de movimiento ON"
+            "VR: movement probe ON"
         } else {
-            "VR: sonda de movimiento OFF"
+            "VR: movement probe OFF"
         })
     });
     // Tests of the walking sideways and backwards (strafe.rs) without a headset, with Darner's
@@ -4855,9 +4852,9 @@ fn register(m: &mut Mod) {
             if on { "on" } else { "off" }
         );
         g.notify(if on {
-            "VR: paso lateral con el raton ON"
+            "VR: sidestep with the mouse ON"
         } else {
-            "VR: paso lateral con el raton OFF"
+            "VR: sidestep with the mouse OFF"
         })
     });
     // Ctrl+Num4: what changes inside the player's ped while it aims (probe.rs). The list goes
@@ -4865,7 +4862,7 @@ fn register(m: &mut Mod) {
     m.action("aim_probe", Chord::new(Key::Numpad4).ctrl(), |g| {
         if force::active() || sidestep::active() {
             viper::log!("vr probe: not started: another test is on");
-            return g.notify("VR: hay otra prueba en marcha");
+            return g.notify("VR: another test is running");
         }
         let armed = g.player().ok().and_then(|p| p.is_armed().ok());
         match probe::start(viper_rt::sys::now_us(), armed.unwrap_or(false)) {
@@ -4881,11 +4878,11 @@ fn register(m: &mut Mod) {
                     }
                     Ok(if over { Flow::Stop } else { Flow::Continue })
                 });
-                g.notify("VR: sonda de apuntar en marcha (10 s, no toques nada)")
+                g.notify("VR: aim probe running (10 s, don't touch anything)")
             }
             Err(e) => {
                 viper::log!("vr probe: not started: {e}");
-                g.notify("VR: la sonda de apuntar no ha podido empezar (mira el log)")
+                g.notify("VR: the aim probe could not start (see the log)")
             }
         }
     });
@@ -4901,11 +4898,11 @@ fn register(m: &mut Mod) {
             for line in force::stop(force_sample) {
                 viper::log!("{line}");
             }
-            return g.notify("VR: prueba de forzar parada");
+            return g.notify("VR: force test stopped");
         }
         if sidestep::active() || probe::active() {
             viper::log!("vr force: not started: another test is on");
-            return g.notify("VR: hay otra prueba en marcha");
+            return g.notify("VR: another test is running");
         }
         let armed = g.player()?.is_armed()?;
         match force::start(viper_rt::sys::now_us(), armed, &force_options) {
@@ -4916,11 +4913,11 @@ fn register(m: &mut Mod) {
                     force_options.skip,
                     force_options.rounds
                 );
-                g.notify("VR: prueba de forzar en marcha (no toques nada)")
+                g.notify("VR: force test running (don't touch anything)")
             }
             Err(e) => {
                 viper::log!("vr force: not started: {e}");
-                g.notify("VR: la prueba de forzar no ha podido empezar (mira el log)")
+                g.notify("VR: the force test could not start (see the log)")
             }
         }
     });
@@ -4953,9 +4950,9 @@ fn register(m: &mut Mod) {
             pose::reset_model_counts();
             pose::set_model_mode(next, pose::model_allowed());
             g.notify(match next {
-                pose::MODEL_FEED => "VR: modelos de la ropa: con el brazo del mod",
-                pose::MODEL_SKIP => "VR: modelos de la ropa: apagados",
-                _ => "VR: modelos de la ropa: como el juego",
+                pose::MODEL_FEED => "VR: clothing models: with the mod's arm",
+                pose::MODEL_SKIP => "VR: clothing models: off",
+                _ => "VR: clothing models: as the game",
             })
         },
     );
@@ -5013,9 +5010,9 @@ fn register(m: &mut Mod) {
             }
         }
         g.notify(match next {
-            twohand::TEST => "VR: dos manos: prueba (Ctrl+Num* con un arma en la mano)",
-            twohand::OFF => "VR: dos manos: apagado",
-            _ => "VR: dos manos: encendido",
+            twohand::TEST => "VR: two hands: test (Ctrl+Num* with a weapon in hand)",
+            twohand::OFF => "VR: two hands: off",
+            _ => "VR: two hands: on",
         })
     });
     m.action("hand_aim", Chord::new(Key::NumpadAdd).shift(), |g| {
@@ -5049,11 +5046,11 @@ fn register(m: &mut Mod) {
             });
         }
         g.notify(if !on {
-            "VR: el disparo sale de la camara (juego)"
+            "VR: shots come from the camera (game)"
         } else if fake {
-            "VR: el disparo sale del arma de la mano"
+            "VR: shots come from the gun in your hand"
         } else {
-            "VR: el disparo sale del arma de la mano (solo si apunta donde el juego)"
+            "VR: shots come from the gun in your hand (only when it aims where the game does)"
         })
     });
     // The search for where else the game keeps the player's arm (0.9.23): needs the arms posed
@@ -5077,23 +5074,23 @@ fn register(m: &mut Mod) {
             camera_at: g.rendered_camera().position,
         });
         viper::log!("vr scan: {said}");
-        g.notify("VR: busqueda del brazo")
+        g.notify("VR: arm search")
     });
     // The game's own first-person view on/off (0.9.56, camfind.rs).
     m.action("native_fp", Chord::new(Key::F).alt().ctrl(), |g| {
         let said = camfind::set_native(!camfind::native());
         viper::log!("vr camfind: {said}; {}", camfind::mode_note());
         g.notify(if camfind::native() {
-            "VR: primera persona del juego ON"
+            "VR: game's first person ON"
         } else {
-            "VR: primera persona del juego OFF"
+            "VR: game's first person OFF"
         })
     });
     // The search for where the game keeps its drawn camera (0.9.56): VR off, the player still.
     m.action("camfind", Chord::new(Key::K).alt().ctrl(), |g| {
         if LIVE.load(Ordering::Acquire) {
             viper::log!("vr camfind: turn VR off first (the drawn camera must be the game's)");
-            return g.notify("VR: apaga la VR para buscar la camara del juego");
+            return g.notify("VR: turn VR off to search for the game's camera");
         }
         let view = g.rendered_camera();
         let fwd = viper_rt::math::look_direction(view.rotation);
@@ -5103,7 +5100,7 @@ fn register(m: &mut Mod) {
             fov: view.fov,
         });
         viper::log!("vr camfind: {said}; {}", camfind::mode_note());
-        g.notify("VR: buscando la camara del juego")
+        g.notify("VR: searching for the game's camera")
     });
     // The frame the game makes its main viewport from (0.9.57, viewport.rs): the hook in (the
     // first time) and the next frame copied for the log, next to the camera the game reports.
@@ -5119,7 +5116,7 @@ fn register(m: &mut Mod) {
             view.fov,
             camfind::mode_note()
         );
-        g.notify("VR: copia del encuadre de la camara")
+        g.notify("VR: camera framing copied")
     });
     // A test on that frame (0.9.57): turned 30 degrees, lifted half a metre, off.
     // Calibration (0.9.58, lead.rs): stand straight with both arms stretched out to the sides;
@@ -5141,9 +5138,9 @@ fn register(m: &mut Mod) {
             if on { "blocked" } else { "allowed" }
         );
         g.notify(if on {
-            "VR: ajuste 3 del juego bloqueado"
+            "VR: game solver 3 blocked"
         } else {
-            "VR: ajuste 3 del juego permitido"
+            "VR: game solver 3 allowed"
         })
     });
     // The forearms' roll (0.9.84, pose.rs): on / off, to compare the sleeve behind the cuff.
@@ -5152,9 +5149,9 @@ fn register(m: &mut Mod) {
         pose::set_roll(on);
         viper::log!("vr arms: forearm roll {}", if on { "on" } else { "off" });
         g.notify(if on {
-            "VR: giro del antebrazo activado"
+            "VR: forearm twist on"
         } else {
-            "VR: giro del antebrazo desactivado"
+            "VR: forearm twist off"
         })
     });
     m.action("calibrate", Chord::new(Key::C).alt().ctrl(), |g| {
@@ -5166,16 +5163,16 @@ fn register(m: &mut Mod) {
             })
             .ok_or_else(|| busy(g))?;
         viper::log!("vr lead: calibration asked: measuring in 4 s");
-        g.notify("VR: calibrar. Ponte recto con los brazos en cruz (4 s)")
+        g.notify("VR: calibrating. Stand straight with your arms out to the sides (4 s)")
     });
     m.action("viewport_test", Chord::new(Key::V).alt().ctrl(), |g| {
         let (t, said) = viewport::next_test();
         viper::log!("vr viewport: {said}");
         g.notify(match t {
-            viewport::TEST_TURN => "VR: prueba encuadre girado 30",
-            viewport::TEST_LIFT => "VR: prueba encuadre subido 0,5 m",
-            viewport::TEST_SWING => "VR: prueba ojos alternos +-32 mm",
-            _ => "VR: prueba encuadre OFF",
+            viewport::TEST_TURN => "VR: framing test turned 30",
+            viewport::TEST_LIFT => "VR: framing test raised 0.5 m",
+            viewport::TEST_SWING => "VR: alternate eyes test +-32 mm",
+            _ => "VR: framing test OFF",
         })
     });
     // The early feed on/off (0.9.37; the key was the arm watch's, 0.9.25 to 0.9.36): the arm
@@ -5188,9 +5185,9 @@ fn register(m: &mut Mod) {
         let said = unsafe { pose::set_early(next) };
         viper::log!("vr early: {said}");
         g.notify(match pose::early_kind() {
-            pose::EARLY_ALL => "VR: brazo en la animacion ON (todas las capas)",
-            pose::EARLY_MAIN => "VR: brazo en la animacion ON (solo la principal)",
-            _ => "VR: brazo en la animacion OFF",
+            pose::EARLY_ALL => "VR: arm in the animation ON (all layers)",
+            pose::EARLY_MAIN => "VR: arm in the animation ON (main layer only)",
+            _ => "VR: arm in the animation OFF",
         })
     });
     // The sleeve's diagnosis on/off: the gap between the arms posed here and the game's own.
@@ -5202,9 +5199,9 @@ fn register(m: &mut Mod) {
             pose::set_gap(on);
             viper::log!("vr gap: {} from now", if on { "on" } else { "off" });
             g.notify(if on {
-                "VR: medida de la manga ON"
+                "VR: sleeve measure ON"
             } else {
-                "VR: medida de la manga OFF"
+                "VR: sleeve measure OFF"
             })
         },
     );
@@ -5216,11 +5213,11 @@ fn register(m: &mut Mod) {
                 for line in sidestep::stop_test(sidestep_sample) {
                     viper::log!("{line}");
                 }
-                return g.notify("VR: prueba de paso lateral parada");
+                return g.notify("VR: sidestep test stopped");
             }
             if force::active() || probe::active() {
                 viper::log!("vr sidestep: not started: another test is on");
-                return g.notify("VR: hay otra prueba en marcha");
+                return g.notify("VR: another test is running");
             }
             let armed = g.player()?.is_armed()?;
             // SAFETY: on the home thread; patches the game's two strafing functions the first time.
@@ -5237,11 +5234,11 @@ fn register(m: &mut Mod) {
                         },
                         if strafe::mouse() { "on" } else { "off" }
                     );
-                    g.notify("VR: prueba de paso lateral en marcha (no toques nada)")
+                    g.notify("VR: sidestep test running (don't touch anything)")
                 }
                 Err(e) => {
                     viper::log!("vr sidestep: not started: {e}");
-                    g.notify("VR: la prueba de paso lateral no ha podido empezar (mira el log)")
+                    g.notify("VR: the sidestep test could not start (see the log)")
                 }
             }
         },
@@ -5257,9 +5254,9 @@ fn register(m: &mut Mod) {
             let r = me.holster_weapon();
             viper::log!("vr strafe: weapon put away: {:?}", r);
             return g.notify(if r.is_ok() {
-                "VR: arma guardada"
+                "VR: weapon put away"
             } else {
-                "VR: no se ha podido guardar el arma"
+                "VR: the weapon could not be put away"
             });
         }
         let last = Some(LAST.load(Ordering::Relaxed))
@@ -5291,14 +5288,14 @@ fn register(m: &mut Mod) {
                 let r = me.select_weapon(w);
                 viper::log!("vr strafe: weapon {:#x} drawn: {:?}", w.hash(), r);
                 g.notify(if r.is_ok() {
-                    "VR: arma en la mano"
+                    "VR: weapon in hand"
                 } else {
-                    "VR: no se ha podido sacar el arma"
+                    "VR: the weapon could not be drawn"
                 })
             }
             None => {
                 viper::log!("vr strafe: no gun to draw");
-                g.notify("VR: no llevas ningun arma de fuego")
+                g.notify("VR: you carry no firearm")
             }
         }
     });
@@ -5321,7 +5318,7 @@ fn register(m: &mut Mod) {
             pose::grip_start(None);
             twohand::set_mode(twohand::ON);
             viper::log!("vr grip: check over");
-            return g.notify("VR: comprobacion de agarre terminada");
+            return g.notify("VR: grip check finished");
         }
         let (hash, name) = LIST[i];
         let me = g.player()?;
@@ -5331,7 +5328,7 @@ fn register(m: &mut Mod) {
         twohand::set_mode(twohand::TEST);
         pose::grip_start(Some(name));
         viper::log!("vr grip: {name} ({hash:#010x}) given {given:?}, drawn {drawn:?}; two hands on its test");
-        g.notify(&alloc::format!("VR: agarre: {name}"))
+        g.notify(&alloc::format!("VR: grip: {name}"))
     });
     // The weapon held as the game holds it, or as the rest pose has it (agarre3): to compare.
     m.action(
@@ -5345,9 +5342,9 @@ fn register(m: &mut Mod) {
                 pose::gh_note()
             );
             g.notify(if on {
-                "VR: arma como la sujeta el juego"
+                "VR: weapon as the game holds it"
             } else {
-                "VR: arma como en reposo"
+                "VR: weapon as at rest"
             })
         },
     );
@@ -5359,13 +5356,13 @@ fn register(m: &mut Mod) {
             pose::near_hands_note()
                 .unwrap_or_else(|| alloc::string::String::from("no skeleton yet"))
         );
-        g.notify("VR: inventario y huesos junto a las manos (log)")
+        g.notify("VR: inventory and bones near the hands (log)")
     });
     m.action("holster_test", Chord::new(Key::H).ctrl().alt(), |g| {
         holster::start(g);
         let place = holster::test_grab(viper_rt::sys::now_us());
         viper::log!("vr holster: test grab at the {}", place.name());
-        g.notify(&alloc::format!("VR: prueba de funda: {}", place.nombre()))
+        g.notify(&alloc::format!("VR: holster test: {}", place.nombre()))
     });
     m.action("test_stop", Chord::new(Key::Numpad2).ctrl(), |g| {
         let me = g.player()?;
@@ -5468,16 +5465,16 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
     }
     // Refusals say why on screen too: VIper only logs a failed action.
     if shared.borrow().pending_off {
-        let _ = g.notify("VR: apagandose, pulsa otra vez en un momento");
-        return Err(Error::Refused("la VR aun se esta apagando"));
+        let _ = g.notify("VR: turning off, press again in a moment");
+        return Err(Error::Refused("VR is still turning off"));
     }
     if g.cutscene_active() {
-        let _ = g.notify("VR: no se puede durante una cinematica");
-        return Err(Error::Refused("no se puede durante una cinematica"));
+        let _ = g.notify("VR: not possible during a cutscene");
+        return Err(Error::Refused("not possible during a cutscene"));
     }
     if g.player()?.death_state().is_ok_and(|d| d.is_dead()) {
-        let _ = g.notify("VR: espera a reaparecer");
-        return Err(Error::Refused("el jugador esta muerto"));
+        let _ = g.notify("VR: wait until you respawn");
+        return Err(Error::Refused("the player is dead"));
     }
     if g.cameras_rendering() {
         let now = g.now_ms();
@@ -5491,8 +5488,8 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         };
         if !second {
             // Forcing takes the screen from a mission's or a shop's own shot: the hint says when to.
-            let _ = g.notify("VR: hay otra camara activa (escena o tienda). Si no hay ninguna, pulsa Numpad0 otra vez para forzar");
-            return Err(Error::Refused("otra camara de script esta activa"));
+            let _ = g.notify("VR: another camera is active (scene or shop). If there is none, press Numpad0 again to force VR on");
+            return Err(Error::Refused("another script camera is active"));
         }
         // A second press soon after: switch script cameras off (a mission's shot, or a camera left
         // frozen on screen by a copy of this mod stopped without its unload) and turn VR on.
@@ -5585,9 +5582,9 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         if cfg.hide_body { "hidden" } else { "shown" }
     );
     g.notify(if headset {
-        "VR: ON (gafas detectadas). Numpad5 = recentrar"
+        "VR: ON (headset found). Numpad5 = recenter"
     } else {
-        "VR: ON sin gafas. Ctrl+Numpad5 = cabeza simulada"
+        "VR: ON without headset. Ctrl+Numpad5 = simulated head"
     })
 }
 
@@ -5708,7 +5705,7 @@ fn set_lead(g: &Game<'_>, step: f32) -> Result<()> {
         now,
         runs
     );
-    g.notify(&alloc::format!("VR: adelanto {now:.0} fotogramas"))
+    g.notify(&alloc::format!("VR: lead {now:.0} frames"))
 }
 
 fn test_run(g: &Game<'_>, gait: viper::Gait) -> Result<()> {

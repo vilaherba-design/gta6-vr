@@ -25,7 +25,6 @@ Uninstall: delete those files from `bin\mods\`. Full steps in `INSTALL.txt` insi
 - New in this version and tested with the headset: the body only follows the game's animated pose (fixes the body breaking while walking). Tested only with keyboard so far: hips carried under the camera, hair hidden inside the chest, the standing-height fix after leaving a car.
 - A long sleeve can stretch for a moment when your arm is far from the game's pose. A short-sleeved top looks best.
 - Quest button icons in the game's prompts and the interface on its own VR panel need a patched larp that isn't published yet.
-- The in-game VR menu, its messages and the comments in the settings files are in Spanish for now (the play guide gives the English names).
 - Tested on larp v1.3.1-rc.4 with Meta Quest 3 + Virtual Desktop (VDXR) and an NVIDIA GPU only.
 
 Unofficial fan project, not affiliated with Rockstar Games or Take-Two Interactive. GPL-3.0-or-later.

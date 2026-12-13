@@ -1,0 +1,10 @@
+# Copy of the `viper` crate (0.2.21) of VIper tag v0.2.22 (https://github.com/viper-community/viper,
+# crates/viper), GPL-3.0-or-later, with the changes listed in CHANGES.md.
+[package]
+name = "viper"
+version = "0.2.21"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+viper-rt = { git = "https://github.com/viper-community/viper", tag = "v0.2.22" }

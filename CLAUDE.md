@@ -14,7 +14,7 @@ Three Rust crates, each its own workspace (build them separately, from their own
 
 | Crate | Output | Notes |
 |-------|--------|-------|
-| `vivr/` | `vivr.dll`, a VIper mod | `no_std`, freestanding DLL (`/NOENTRY /NODEFAULTLIB`, see `.cargo/config.toml`), links `viper` + `viper-rt` from the VIper git tag `v0.2.22`. Runs inside the game: camera, body, arms, shots, aim dot, locomotion. |
+| `vivr/` | `vivr.dll`, a VIper mod | `no_std`, freestanding DLL (`/NOENTRY /NODEFAULTLIB`, see `.cargo/config.toml`), links `viper-rt` from the VIper git tag `v0.2.22` and `viper` from `third_party/viper/` (a copy of that tag's crate with the log lines changed, see its `CHANGES.md`; keep changes there minimal and listed). Runs inside the game: camera, body, arms, shots, aim dot, locomotion. |
 | `vivr_hud/` | `vivr_hud.dll`, an optional VIper mod | `no_std` like `vivr`; shrinks the game's HUD movies to the centre for the headset. |
 | `vivr_host/` | `vivr_host.dll`, loaded by the emulator from its mods folder | `std` Rust with `windows` 0.62 and `openxr-sys` 0.14 (no OpenXR loader). Hooks DXGI and XInput, runs the OpenXR session on the emulator's D3D12 device, controllers as Xbox pad. |
 

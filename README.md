@@ -5,7 +5,7 @@ emulator, made for the **Meta Quest 3** with **Virtual Desktop** (VDXR OpenXR ru
 OpenXR headsets may work but are untested. No other mod loader is needed: you copy the files into
 larp's `bin\mods` folder and play.
 
-> **Status: early and experimental (mod 0.9.132, host 0.5.13, HUD 0.2.1).**
+> **Status: early and experimental (mod 0.9.133, host 0.5.13, HUD 0.2.2).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean

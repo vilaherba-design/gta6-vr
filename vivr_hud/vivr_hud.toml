@@ -1,18 +1,18 @@
-# Ajustes del mod vivr_hud (HUD para las gafas). Va junto a vivr_hud.dll.
+# Settings of vivr_hud (the HUD for the headset). Goes beside vivr_hud.dll.
 [mod]
-# true = el HUD se adapta a VR al arrancar (Ctrl+Alt+Num1 lo cambia en el juego).
+# true = the HUD is fitted for VR at start (Ctrl+Alt+Num1 toggles it in game).
 enabled = true
-# Parte de la imagen que ocupa el HUD: 1.00 = como el juego, 0.30 = el 30 % central.
-# En el juego: Ctrl+Alt+Num2 mas pequeno, Ctrl+Alt+Num3 mas grande.
+# Part of the picture the HUD takes: 1.00 = as the game, 0.30 = the central 30 %.
+# In game: Ctrl+Alt+Num2 smaller, Ctrl+Alt+Num3 bigger.
 scale = 0.20
-# Mover el HUD hacia abajo (positivo) o arriba (negativo), en partes de la altura de la imagen.
-# En el juego: Ctrl+Alt+Num8 sube, Ctrl+Alt+Num5 baja.
+# Move the HUD down (positive) or up (negative), in parts of the picture's height.
+# In game: Ctrl+Alt+Num8 up, Ctrl+Alt+Num5 down.
 offset_y = 0.04
-# Quitar la cruceta del centro (Ctrl+Alt+Num0 la pone y la quita).
+# Hide the centre reticle (Ctrl+Alt+Num0 toggles it).
 hide_reticle = true
-# Peliculas del juego que se dejan como estan (nombres separados por comas), p. ej. "pause".
+# Game movies left as they are (names separated by commas), e.g. "pause".
 skip = ""
-# Metodo escala (root): el mejor en las gafas (Axel 9-12). Ctrl+Alt+Num7 cambia de metodo.
+# Scaling method: "root" works best in the headset. Ctrl+Alt+Num7 cycles the methods.
 method = "root"
-# Mover el HUD a la derecha (positivo) o izquierda (negativo). En el juego: Ctrl+Alt+Num6 / Num4.
+# Move the HUD right (positive) or left (negative). In game: Ctrl+Alt+Num6 / Num4.
 offset_x = 0.02

@@ -11,7 +11,6 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "viper"
 version = "0.2.21"
-source = "git+https://github.com/viper-community/viper?tag=v0.2.22#e05638128b3624caecafd74a8b3d2145ba6bb59a"
 dependencies = [
  "viper-rt",
 ]
@@ -32,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "vivr"
-version = "0.9.132"
+version = "0.9.133"
 dependencies = [
  "libm",
  "viper",

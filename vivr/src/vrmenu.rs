@@ -156,146 +156,138 @@ const H: Src = Src::Host;
 const M: Src = Src::Mod;
 
 static MAIN: &[Item] = &[
-    act(
-        "VR encendida",
-        Act::Vr,
-        "Enciende o apaga la VR (lo mismo que Numpad0).",
-    ),
+    act("VR on", Act::Vr, "Turns VR on or off (same as Numpad0)."),
     page(
-        "Imagen",
+        "Picture",
         1,
-        "Campo de visión, tamaño y retardo de la imagen en las gafas, relieve 3D.",
+        "Field of view, size and delay of the picture in the headset, 3D depth.",
     ),
     page(
         "HUD",
         2,
-        "El panel flotante con el HUD y los menús del juego.",
+        "The floating panel with the game's HUD and menus.",
     ),
-    page("Mandos", 3, "Vibración, zona muerta y giro."),
+    page("Controllers", 3, "Vibration, dead zone and turning."),
     page(
-        "Cuerpo",
+        "Body",
         5,
-        "Calibrar tu altura y tus brazos, la cámara que manda, la cabeza, armas a dos manos.",
+        "Calibrate your height and arms, camera leads, the head, two-handed weapons.",
     ),
-    page(
-        "Juego",
-        4,
-        "Imagen nítida, paso lateral, giro del cuerpo, punto de impacto.",
-    ),
+    page("Game", 4, "Sharp picture, sidestep, body turn, aim dot."),
     act(
-        "Cerrar",
+        "Close",
         Act::Close,
-        "Cierra el menú (también B o Ctrl+Alt+M). Todo se guarda al momento.",
+        "Closes the menu (also B or Ctrl+Alt+M). Everything is saved at once.",
     ),
 ];
 
 static PICTURE: &[Item] = &[
-    num("Campo de visión", "fov_margin", H, (0.80, 1.50, 0.01, 2), "x", 1.10,
-        "Cuánto más ancho que las gafas dibuja el juego (1,10 = un 10 % más). Si el mundo se mueve al girar la cabeza, cámbialo."),
-    num("Tamaño de imagen", "image_scale", H, (0.50, 2.00, 0.01, 2), "x", 1.0,
-        "Agranda o encoge la imagen del juego en las gafas (1,00 = la que dice el campo de visión)."),
-    num("Retardo", "delay_frames", H, (0.0, 8.0, 1.0, 0), "", 1.0,
-        "Imágenes de retraso entre girar la cabeza y verlo. Si la imagen tiembla al girar, prueba otro valor."),
-    num("Predicción", "predict_ms", H, (0.0, 60.0, 1.0, 0), "ms", 0.0,
-        "Adelanta la pose de la cabeza estos milisegundos."),
-    flag("Relieve 3D", "stereo", H, false, "Relieve sacado de la profundidad del juego (cuesta algo de rendimiento)."),
-    num("Fuerza del relieve", "stereo_strength", H, (0.0, 3.0, 0.1, 1), "", 1.0,
-        "Cuánto relieve da el 3D (con el relieve encendido)."),
+    num("Field of view", "fov_margin", H, (0.80, 1.50, 0.01, 2), "x", 1.10,
+        "How much wider than the headset the game draws (1.10 = 10 % more). If the world moves when you turn your head, change it."),
+    num("Picture size", "image_scale", H, (0.50, 2.00, 0.01, 2), "x", 1.0,
+        "Makes the game's picture bigger or smaller in the headset (1.00 = as the field of view says)."),
+    num("Delay", "delay_frames", H, (0.0, 8.0, 1.0, 0), "", 1.0,
+        "Frames of delay between turning your head and seeing it. If the picture shakes when you turn, try another value."),
+    num("Prediction", "predict_ms", H, (0.0, 60.0, 1.0, 0), "ms", 0.0,
+        "Predicts the head pose this many milliseconds ahead."),
+    flag("3D depth", "stereo", H, false, "Depth taken from the game's depth buffer (costs some performance)."),
+    num("Depth strength", "stereo_strength", H, (0.0, 3.0, 0.1, 1), "", 1.0,
+        "How much depth the 3D gives (with 3D depth on)."),
     Item {
-        label: "Modo",
+        label: "Mode",
         key: "mode",
         aliases: &[],
         src: H,
-        kind: Kind::Choice(&[("Auto", 0.0, "auto"), ("Pantalla", 1.0, "pantalla"), ("VR", 2.0, "vr")]),
+        kind: Kind::Choice(&[("Auto", 0.0, "auto"), ("Screen", 1.0, "pantalla"), ("VR", 2.0, "vr")]),
         def: 0.0,
-        desc: "Auto: VR al encenderla y pantalla plana en menús y cinemáticas.",
+        desc: "Auto: VR when turned on, a flat screen in menus and cutscenes.",
     },
-    num("Pantalla: distancia", "screen_distance", H, (0.5, 10.0, 0.1, 1), "m", 2.2,
-        "A qué distancia cuelga la pantalla plana (menús, cinemáticas)."),
-    num("Pantalla: ancho", "screen_width", H, (0.5, 20.0, 0.1, 1), "m", 3.2, "El ancho de la pantalla plana."),
+    num("Screen distance", "screen_distance", H, (0.5, 10.0, 0.1, 1), "m", 2.2,
+        "How far away the flat screen hangs (menus, cutscenes)."),
+    num("Screen width", "screen_width", H, (0.5, 20.0, 0.1, 1), "m", 3.2, "The width of the flat screen."),
 ];
 
 static HUD: &[Item] = &[
     Item {
-        label: "Tamaño del menú",
+        label: "Menu size",
         key: "menu_size",
         aliases: &[],
         src: M,
         kind: Kind::Choice(&[
             ("Normal", 1.0, "1"),
-            ("Grande", 1.5, "1.5"),
-            ("Doble", 1.9, "2"),
+            ("Large", 1.5, "1.5"),
+            ("Double", 1.9, "2"),
         ]),
         def: 1.9,
         desc:
-            "El tamaño de este menú. Más grande enseña menos filas a la vez (se desplazan solas).",
+            "The size of this menu. Bigger shows fewer rows at a time (they scroll by themselves).",
     },
     Item {
-        label: "Panel del HUD",
+        label: "HUD panel",
         key: "ui_panel",
         aliases: &["panel_hud"],
         src: H,
         kind: Kind::Bool,
         def: 1.0,
-        desc: "El HUD y los menús del juego en un panel nítido aparte (con larp en modo VR UI).",
+        desc: "The game's HUD and menus on a separate sharp panel (with larp in VR UI mode).",
     },
     num(
-        "Distancia",
+        "Distance",
         "ui_distance",
         H,
         (0.4, 5.0, 0.05, 2),
         "m",
         1.5,
-        "A qué distancia flota el panel.",
+        "How far away the panel floats.",
     ),
     num(
-        "Tamaño",
+        "Size",
         "ui_width",
         H,
         (0.2, 6.0, 0.05, 2),
         "m",
         1.4,
-        "El ancho del panel.",
+        "The width of the panel.",
     ),
     num(
-        "Altura",
+        "Height",
         "ui_height",
         H,
         (-2.0, 2.0, 0.05, 2),
         "m",
         -0.05,
-        "Sube o baja el panel respecto a los ojos.",
+        "Moves the panel up or down from your eyes.",
     ),
     num(
-        "Seguir la mirada",
+        "Follow your gaze",
         "ui_follow_deg",
         H,
         (0.0, 90.0, 5.0, 0),
         "°",
         20.0,
-        "El panel te sigue cuando miras más de estos grados a un lado (0 = siempre delante).",
+        "The panel follows you when you look more than this many degrees to a side (0 = always in front).",
     ),
     num(
-        "Brillo",
+        "Brightness",
         "ui_brightness",
         H,
         (0.2, 3.0, 0.05, 2),
         "",
         1.0,
-        "El brillo del panel.",
+        "The brightness of the panel.",
     ),
 ];
 
 static CONTROLS: &[Item] = &[
-    num("Vibración", "vibration", H, (0.0, 1.0, 0.1, 1), "", 1.0, "Fuerza de la vibración de los mandos (0 = sin vibración)."),
-    num("Zona muerta", "dead_zone", H, (0.0, 0.5, 0.01, 2), "", 0.12, "Cuánto hay que mover las palancas antes de que cuenten."),
+    num("Vibration", "vibration", H, (0.0, 1.0, 0.1, 1), "", 1.0, "Strength of the controllers' vibration (0 = none)."),
+    num("Dead zone", "dead_zone", H, (0.0, 0.5, 0.01, 2), "", 0.12, "How far the sticks must move before they count."),
     Item {
-        label: "Giro",
+        label: "Turn",
         key: "snap_turn",
         aliases: &[],
         src: M,
         kind: Kind::Choice(&[
-            ("Suave", 0.0, "0"),
+            ("Smooth", 0.0, "0"),
             ("15°", 15.0, "15"),
             ("30°", 30.0, "30"),
             ("45°", 45.0, "45"),
@@ -303,39 +295,75 @@ static CONTROLS: &[Item] = &[
             ("90°", 90.0, "90"),
         ]),
         def: 0.0,
-        desc: "Palanca derecha: giro suave del juego, o a saltos de estos grados (a pie, con las gafas).",
+        desc: "Right stick: the game's smooth turn, or snap turns of this many degrees (on foot, with the headset).",
     },
 ];
 
 static GAME: &[Item] = &[
-    flag("Imagen nítida", "sharp", M, true,
-        "Quita desenfoque de movimiento, profundidad de campo, viñeta y aberración mientras la VR está encendida."),
-    flag("Ocultar el cuerpo", "hide_body", M, false, "Oculta todo el cuerpo del personaje con la VR encendida."),
-    flag("Girar el cuerpo", "turn_body", M, true, "Parado, el cuerpo gira hacia donde miras al pasar el ángulo de abajo."),
-    num("Ángulo para girar", "turn_angle", M, (10.0, 150.0, 5.0, 0), "°", 45.0,
-        "Cuánto hay que mirar a un lado, parado, para que el cuerpo gire."),
-    flag("Paso lateral", "strafe", M, true, "A pie, el cuerpo sigue mirando al frente al andar de lado o hacia atrás."),
-    flag("Punto de impacto", "aim_dot", M, false, "Un punto donde dará la bala del arma de tu mano (también Ctrl+Num0)."),
+    flag(
+        "Sharp picture",
+        "sharp",
+        M,
+        true,
+        "Removes motion blur, depth of field, vignette and aberration while VR is on.",
+    ),
+    flag(
+        "Hide the body",
+        "hide_body",
+        M,
+        false,
+        "Hides the character's whole body while VR is on.",
+    ),
+    flag(
+        "Turn the body",
+        "turn_body",
+        M,
+        true,
+        "Standing still, the body turns to where you look past the angle below.",
+    ),
+    num(
+        "Turn angle",
+        "turn_angle",
+        M,
+        (10.0, 150.0, 5.0, 0),
+        "°",
+        45.0,
+        "How far you must look to a side, standing still, for the body to turn.",
+    ),
+    flag(
+        "Sidestep",
+        "strafe",
+        M,
+        true,
+        "On foot, the body keeps facing ahead when you walk sideways or backwards.",
+    ),
+    flag(
+        "Aim dot",
+        "aim_dot",
+        M,
+        false,
+        "A dot where the bullet from the gun in your hand will hit (also Ctrl+Num0).",
+    ),
 ];
 
 static BODY: &[Item] = &[
-    act("Calibrar", Act::Calibrate,
-        "Ponte recto con los brazos en cruz y pulsa A: mide tu altura y tus brazos en 4 s y lo guarda."),
-    num("Altura", "player_height", M, (1.20, 2.30, 0.01, 2), "m", 0.0,
-        "Tu altura (la pone Calibrar; aquí se afina). Sin calibrar se usa la del personaje."),
-    num("Largo del brazo", "arm_length", M, (0.40, 0.90, 0.01, 2), "m", 0.0,
-        "Del hombro a la muñeca (lo pone Calibrar; aquí se afina)."),
-    flag("La cámara manda", "camera_lead", M, true,
-        "Como VRIK: la vista es tu cabeza y el cuerpo la sigue (si no, la cámara va en la cabeza del personaje)."),
-    flag("Agacharse y asomarse", "head_position", M, true,
-        "Al agacharte o asomarte de verdad, la vista se mueve contigo."),
-    flag("El cuerpo te sigue", "body_lean", M, true,
-        "El cuerpo del personaje se agacha y se inclina cuando lo haces tú. Apagado, el cuerpo se queda como lo pone el juego y solo se mueve la vista."),
-    flag("Ocultar la cabeza", "head_hide", M, true, "La cabeza del personaje se encoge para que no tape la vista."),
-    flag("Cámara ojos (prueba)", "eye_follow", M, false,
-        "Experimental: la vista va a los ojos de la cabeza del personaje, girada hacia donde miras, suavizada para no marear."),
-    flag("Armas a dos manos", "two_hand", M, true,
-        "Con un arma larga, la otra mano sujeta el cañón cuando la acercas."),
+    act("Calibrate", Act::Calibrate,
+        "Stand straight with your arms out to the sides and press A: measures your height and arms in 4 s and saves them."),
+    num("Height", "player_height", M, (1.20, 2.30, 0.01, 2), "m", 0.0,
+        "Your height (set by Calibrate; fine-tune it here). Uncalibrated, the character's height is used."),
+    num("Arm length", "arm_length", M, (0.40, 0.90, 0.01, 2), "m", 0.0,
+        "From shoulder to wrist (set by Calibrate; fine-tune it here)."),
+    flag("Camera leads", "camera_lead", M, true,
+        "Like VRIK: the view is your head and the body follows it (otherwise the camera rides the character's head)."),
+    flag("Crouch and lean", "head_position", M, true,
+        "When you really crouch or lean, the view moves with you."),
+    flag("Body follows you", "body_lean", M, true,
+        "The character's body crouches and leans when you do. Off, the body stays as the game poses it and only the view moves."),
+    flag("Hide the head", "head_hide", M, true, "The character's head shrinks so it doesn't block the view."),
+    flag("Eye camera (test)", "eye_follow", M, false,
+        "Experimental: the view sits at the character's eyes, turned to where you look, smoothed against sickness."),
+    flag("Two-handed weapons", "two_hand", M, true,
+        "With a long gun, your other hand holds the barrel when you bring it close."),
 ];
 
 fn page_items(n: u8) -> &'static [Item] {
@@ -351,11 +379,11 @@ fn page_items(n: u8) -> &'static [Item] {
 
 fn page_title(n: u8) -> &'static str {
     match n {
-        1 => "Imagen",
+        1 => "Picture",
         2 => "HUD",
-        3 => "Mandos",
-        4 => "Juego",
-        5 => "Cuerpo",
+        3 => "Controllers",
+        4 => "Game",
+        5 => "Body",
         _ => "VR",
     }
 }
@@ -417,7 +445,7 @@ fn fmt_num(v: f32, dec: u8, comma: bool) -> String {
 /// What the row shows on its right.
 fn shown(item: &Item, v: f32) -> String {
     match item.kind {
-        Kind::Num { min, .. } if v < min - 1e-4 => String::from("sin calibrar ›"),
+        Kind::Num { min, .. } if v < min - 1e-4 => String::from("not calibrated ›"),
         Kind::Num {
             dec,
             unit,
@@ -432,7 +460,7 @@ fn shown(item: &Item, v: f32) -> String {
             } else {
                 " "
             };
-            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, true))
+            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, false))
         }
         Kind::Choice(list) => {
             let i = choice_index(list, v);
@@ -536,7 +564,7 @@ fn with_value(text: &str, keys: &[&str], word: &str) -> String {
         out.push_str(keys[0]);
         out.push_str(" = ");
         out.push_str(word);
-        out.push_str("  # menú VR");
+        out.push_str("  # VR menu");
         out.push_str(nl);
     }
     out
@@ -1214,7 +1242,7 @@ impl Menu {
 
     fn open(&mut self, g: &Game<'_>) {
         if self.failed {
-            let _ = g.notify("VR: el menú no se puede mostrar (mira vivr.log)");
+            let _ = g.notify("VR: the menu can't be shown (see vivr.log)");
             return;
         }
         self.host_path = host_toml();
@@ -1268,7 +1296,7 @@ impl Menu {
                     viper::log!("vr menu: host {} = {word}", item.key);
                 } else {
                     viper::log!("vr menu: host {} = {word} NOT written to {path}", item.key);
-                    let _ = g.notify("VR: no se pudo guardar el ajuste del host");
+                    let _ = g.notify("VR: the headset setting could not be saved");
                 }
             }
         }
@@ -1340,12 +1368,12 @@ impl Menu {
             f.calib_n = 0;
         });
         if asked.is_none() {
-            let _ = g.notify("VR: ocupado, pulsa otra vez");
+            let _ = g.notify("VR: busy, press again");
             return;
         }
         self.calib_asked = true;
         viper::log!("vr menu: calibration asked: measuring in 4 s");
-        let _ = g.notify("VR: calibrar. Ponte recto con los brazos en cruz (4 s)");
+        let _ = g.notify("VR: calibrating. Stand straight with your arms out to the sides (4 s)");
     }
 
     /// Once a calibration asked from the menu is done, keeps its height and arm.
@@ -1391,11 +1419,11 @@ impl Menu {
                 Kind::Act(_) => encode_row(&mut rows, "a", it.label, ""),
                 Kind::Bool => match self.value(it) {
                     Some(v) => encode_row(&mut rows, if v > 0.5 { "1" } else { "0" }, it.label, ""),
-                    None => encode_row(&mut rows, "a", it.label, "sin host"),
+                    None => encode_row(&mut rows, "a", it.label, "no host"),
                 },
                 _ => match self.value(it) {
                     Some(v) => encode_row(&mut rows, "a", it.label, &shown(it, v)),
-                    None => encode_row(&mut rows, "a", it.label, "sin host"),
+                    None => encode_row(&mut rows, "a", it.label, "no host"),
                 },
             }
         }
@@ -1404,7 +1432,7 @@ impl Menu {
             && self.host_path.is_none()
             && !matches!(items[sel].kind, Kind::Page(_) | Kind::Act(_))
         {
-            desc = String::from("El host de las gafas (vivr_host.dll) no está cargado.");
+            desc = String::from("The headset host (vivr_host.dll) is not loaded.");
         }
         let counter = alloc::format!("{}/{}", sel + 1, items.len());
         Some((
@@ -1641,8 +1669,8 @@ mod tests {
         assert_eq!(fmt_num(-0.0001, 2, false), "0.00");
         assert_eq!(fmt_num(-0.15, 2, false), "-0.15");
         let it = &PICTURE[0];
-        assert_eq!(shown(it, 1.10), "‹ 1,10x ›");
-        assert_eq!(shown(it, 1.50), "‹ 1,50x  ");
+        assert_eq!(shown(it, 1.10), "‹ 1.10x ›");
+        assert_eq!(shown(it, 1.50), "‹ 1.50x  ");
         assert_eq!(file_word(it, 1.1), "1.10");
     }
 
@@ -1658,14 +1686,14 @@ mod tests {
             "# ajustes\r\nmode = auto\r\nfov_margin = 1.02  # margen\r\nui_height = -0.15\r\n"
         );
         let out = with_value(text, &["stereo", "estereo", "3d"], "true");
-        assert!(out.ends_with("ui_height = -0.15\r\nstereo = true  # menú VR\r\n"));
+        assert!(out.ends_with("ui_height = -0.15\r\nstereo = true  # VR menu\r\n"));
         // An alias line is rewritten under the setting's own name.
         let out = with_value("panel_hud = no\n", &["ui_panel", "panel_hud"], "true");
         assert_eq!(out, "ui_panel = true\n");
         // A file without a last newline.
         assert_eq!(
             with_value("a = 1", &["b"], "2"),
-            "a = 1\nb = 2  # menú VR\n"
+            "a = 1\nb = 2  # VR menu\n"
         );
         // The last line wins, as in the host.
         assert_eq!(find_value("x = 1\nx = 2\n", &["x"]), Some("2"));

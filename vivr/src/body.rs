@@ -2224,18 +2224,18 @@ pub fn cycle(now_us: u64) -> &'static str {
         WHERE.store(if step == 4 { 0 } else { 15 }, Ordering::Relaxed);
         BURST_PLAIN.store(true, Ordering::Relaxed);
         match step {
-            1 => return "VR: cuerpo sigue al visor, PRUEBA 1: sin meter el pelo dentro del pecho",
-            2 => return "VR: cuerpo sigue al visor, PRUEBA 2: sin la cadera en la raiz",
-            3 => return "VR: cuerpo sigue al visor, PRUEBA 3: sin la cadera en la raiz y sin el pelo dentro del pecho",
-            4 => return "VR: cuerpo sigue al visor, PRUEBA 4: modo antiguo, se escribe en todos los contextos",
+            1 => return "VR: body follows the headset, TEST 1: hair not tucked into the chest",
+            2 => return "VR: body follows the headset, TEST 2: no hips at the root",
+            3 => return "VR: body follows the headset, TEST 3: no hips at the root and hair not tucked into the chest",
+            4 => return "VR: body follows the headset, TEST 4: old mode, written in every context",
             _ => {}
         }
     }
     match next {
-        1 => "VR: cuerpo sigue al visor (agacharse e inclinarse)",
-        2 => "VR: cuerpo en prueba (se agacha e inclina solo)",
-        3 => "VR: cuerpo en prueba SIN la ropa (sin escribir el fotograma)",
-        _ => "VR: cuerpo quieto (sin agacharse ni inclinarse)",
+        1 => "VR: body follows the headset (crouch and lean)",
+        2 => "VR: body test (crouches and leans by itself)",
+        3 => "VR: body test WITHOUT the clothes (frame not written)",
+        _ => "VR: body still (no crouch or lean)",
     }
 }
 
