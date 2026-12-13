@@ -35,7 +35,7 @@ jobs:
           Copy-Item viper_vr_host/target/release/viper_vr_host.dll, viper_vr_host/viper_vr_host.toml "$d/mods/"
           Copy-Item viper_vr/target/x86_64-pc-windows-msvc/release/viper_vr.dll, viper_vr/viper_vr.toml "$d/mods/"
           Copy-Item viper_vr_hud/target/x86_64-pc-windows-msvc/release/viper_vr_hud.dll, viper_vr_hud/viper_vr_hud.toml "$d/mods/"
-          Copy-Item packaging/INSTALL.txt, docs/GUIDE.md, docs/GUIA.md, LICENSE, THIRD_PARTY.md, viper_vr/assets/DejaVu-LICENSE "$d/"
+          Copy-Item packaging/INSTALL.txt, docs/GUIDE.md, LICENSE, THIRD_PARTY.md, viper_vr/assets/DejaVu-LICENSE "$d/"
           Compress-Archive -Path "$d" -DestinationPath "dist/$name.zip"
           Get-FileHash "dist/$name.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Out-File -Encoding ascii "dist/$name.zip.sha256"
       - name: Create draft release

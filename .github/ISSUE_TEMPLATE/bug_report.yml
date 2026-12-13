@@ -6,7 +6,6 @@ body:
     attributes:
       value: |
         Thanks! Don't attach game files, and remove personal paths (C:\Users\<you>\...) from logs.
-        Puedes escribir en español.
   - type: textarea
     id: what
     attributes:

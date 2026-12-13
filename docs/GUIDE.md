@@ -1,7 +1,5 @@
 # Play guide
 
-*En español: [GUIA.md](GUIA.md).*
-
 How to turn VR on, set it up and play. To install the mod, see the [README](../README.md#install-players)
 or `INSTALL.txt` in the release zip.
 
@@ -18,10 +16,10 @@ or `INSTALL.txt` in the release zip.
 
 1. Start the game with larp. In the headset you first see the game on a big flat screen.
 2. Once you are playing (not in a menu or a cutscene), press **Numpad0** on the keyboard, or open
-   the VR menu and choose **VR encendida**. The view is now your head.
+   the VR menu and choose **VR encendida** (VR on). The view is now your head.
 3. Stand (or sit) the way you will play and look straight ahead, then press **Numpad5** to
    recenter.
-4. The first time: open the VR menu > **Cuerpo** > **Calibrar**. Stand straight with your arms
+4. The first time: open the VR menu > **Cuerpo** (Body) > **Calibrar** (Calibrate). Stand straight with your arms
    out to the sides (a T) until the message says it is calibrated. This sets your height and arm
    length so the body and hands fit you.
 
@@ -61,8 +59,8 @@ gun shoots where it points in your hand.
   hand on a pistol). It takes hold by itself and lets go when you move it away.
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
   back under the gun.
-- **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu,
-  "Punto de impacto").
+- **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu:
+  Juego > "Punto de impacto").
 
 ### In a car
 
@@ -96,15 +94,16 @@ The other Ctrl/Shift + numpad keys are developer tests: avoid them while playing
 Open it with **both thumbsticks held in**, or **Ctrl+Alt+M**. Move with the left stick (up/down
 picks a row, left/right changes it), **A** chooses, **B** goes back. With the keyboard: arrows,
 Enter, Backspace. You don't walk while the menu is open. Changes apply at once and are saved.
+The menu's labels are in Spanish for now; the English names are given below.
 
 | Page | What you set there |
 |------|--------------------|
-| VR encendida | VR on / off |
-| Imagen | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, menu size |
+| VR encendida (VR on) | VR on / off |
+| Imagen (Picture) | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, menu size |
 | HUD | The HUD panel: distance, size, height, follow your gaze, brightness |
-| Mandos | Vibration, stick dead zone, turning (smooth or snap turn and its angle) |
-| Juego | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, aim dot |
-| Cuerpo | **Calibrar** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, two-handed weapons |
+| Mandos (Controllers) | Vibration, stick dead zone, turning (smooth or snap turn and its angle) |
+| Juego (Game) | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, aim dot |
+| Cuerpo (Body) | **Calibrar** (Calibrate) (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, two-handed weapons |
 
 ## Settings files
 
@@ -122,8 +121,8 @@ hand only for things the menu doesn't have (each line is explained in the file):
 |---------|----------|
 | Nothing in the headset | Connect Virtual Desktop before starting the game; check `viper_vr_host.dll` is in `bin\mods`. |
 | The picture shakes or doubles | Frame generation off in larp (F10). |
-| The world feels too big or zoomed | Menu > Imagen: turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
-| Hands or body don't fit you | Menu > Cuerpo > Calibrar. |
+| The world feels too big or zoomed | Menu > Imagen (Picture): turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
+| Hands or body don't fit you | Menu > Cuerpo > Calibrar (Body > Calibrate). |
 | The view points the wrong way | Numpad5 (recenter). |
-| Motion sickness | Menu > Mandos: snap turn. Keep the game's frame rate as high as you can. |
+| Motion sickness | Menu > Mandos (Controllers) > Giro (Turn): snap turn. Keep the game's frame rate as high as you can. |
 | The game closed | Send `viper_vr_host.log` and `viper_vr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

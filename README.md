@@ -17,8 +17,7 @@ larp's `bin\mods` folder and play.
 The long-term goal is something like VRIK for Skyrim: full body, arms that follow your hands (IK),
 aiming with your hands, holsters and gestures. See the [roadmap](#roadmap).
 
-*Hablamos español e inglés: puedes abrir issues y PRs en cualquiera de los dos. Parte de la
-documentación (`docs/`) está en español.*
+*Issues and PRs are welcome in English or Spanish. Some developer docs in `docs/` are in Spanish.*
 
 ## Install (players)
 
@@ -34,8 +33,7 @@ Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside
 
 To uninstall, delete those files from `bin\mods\`.
 
-**How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md) ·
-[guía de juego en español](docs/GUIA.md).
+**How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md).
 
 ## How it works
 
