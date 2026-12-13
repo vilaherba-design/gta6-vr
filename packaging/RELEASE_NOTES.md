@@ -9,7 +9,7 @@ Mod 0.9.128 · host 0.5.11 · HUD 0.2.0 · game build 1.0.2.1 only.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game with larp as usual.
 5. In game, NumLock on: **Numpad0** VR on/off, **Numpad5** recenter, **Ctrl+Alt+M** (or both thumbsticks held in) VR menu.
 
-Uninstall: delete those files from `bin\mods\`. Full steps in `INSTALL.txt` inside the zip.
+Uninstall: delete those files from `bin\mods\`. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md) · [guía en español](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIA.md).
 
 ### What's in it
 

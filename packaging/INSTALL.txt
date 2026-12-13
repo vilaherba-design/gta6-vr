@@ -29,6 +29,8 @@ You need / Necesitas:
    Numpad0 = VR on/off, Numpad5 = recenter / recentrar,
    Ctrl+Alt+M (or hold both thumbsticks in / o mantener los dos sticks pulsados) = VR menu.
 
+How to play / Como jugar: GUIDE.md (English), GUIA.md (espanol).
+
 Uninstall / Desinstalar: delete those files from bin\mods\ / borra esos archivos de bin\mods\.
 Logs for bug reports / Registros para informar de fallos:
   <larp>\bin\mods\viper_vr_host.log and viper_vr.log (in bin\mods\ or <game>\mods\).

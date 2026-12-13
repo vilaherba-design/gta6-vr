@@ -34,6 +34,9 @@ Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside
 
 To uninstall, delete those files from `bin\mods\`.
 
+**How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md) ·
+[guía de juego en español](docs/GUIA.md).
+
 ## How it works
 
 Three parts that talk through shared memory:
