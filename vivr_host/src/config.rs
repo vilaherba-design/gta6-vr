@@ -108,6 +108,9 @@ pub(crate) struct Config {
     /// The game's interface (HUD, menus, map) on a panel of its own, sharp, while the picture is
     /// around the head (needs larp with `LARP_VR_UI=1`; without it nothing changes).
     pub ui_panel: bool,
+    /// (0.5.14) Without larp's patch: this DLL takes the HUD itself (`titleui`), on any
+    /// larp-based runtime (VODKA...). false = off (the HUD stays in the picture).
+    pub ui_capture: bool,
     /// The panel: metres in front of the head, its width in metres, metres up (negative: down)
     /// from the eyes' height.
     pub ui_distance: f32,
@@ -162,6 +165,7 @@ impl Config {
         stereo_alternate: false,
         stereo_alternate_pure: false,
         ui_panel: true,
+        ui_capture: true,
         ui_distance: 1.5,
         ui_width: 1.4,
         ui_height: -0.05,
@@ -346,6 +350,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 .map(|x| c.stereo_fill_blur = x)
                 .is_some(),
             "ui_panel" | "panel_hud" => parse_bool(v).map(|x| c.ui_panel = x).is_some(),
+            "ui_capture" | "hud_propio" => parse_bool(v).map(|x| c.ui_capture = x).is_some(),
             "ui_distance" => parse_f32(v, 0.4, 5.0).map(|x| c.ui_distance = x).is_some(),
             "ui_width" => parse_f32(v, 0.2, 6.0).map(|x| c.ui_width = x).is_some(),
             "ui_height" => parse_f32(v, -2.0, 2.0).map(|x| c.ui_height = x).is_some(),

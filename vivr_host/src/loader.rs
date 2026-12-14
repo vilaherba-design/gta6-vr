@@ -234,6 +234,9 @@ fn check(base: usize) {
     }
     let is_game = timestamp == game::TIMESTAMP && size == game::SIZE_OF_IMAGE;
     let looks_like_game = is_game || has_section(base, &viper_layout::SECTION_NAME);
+    if is_game {
+        crate::titleui::game_mapped(base);
+    }
     if !looks_like_game || DONE.swap(true, Ordering::SeqCst) {
         return;
     }

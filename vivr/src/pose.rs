@@ -4472,7 +4472,15 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         // (alc1) body.rs: the chest and the shoulder help an arm that does not reach its goal.
         if given.is_some() {
             let len = (e - s).length() + (w - e).length();
-            crate::body::arm_seen(k, arm.upper, arm.upper_parent, goal, len, now);
+            crate::body::arm_seen(
+                k,
+                arm.upper,
+                arm.upper_parent,
+                goal,
+                len,
+                (goal - s).length(),
+                now,
+            );
         }
         if GAP_ON.load(Ordering::Relaxed) != 0 {
             gap_seen(k, now, arm_gap(s, e, w, bend.elbow, goal));

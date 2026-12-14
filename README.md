@@ -3,15 +3,16 @@
 A virtual reality mod for GTA VI running on the [larp](https://github.com/larpcity/larp) Xbox Series
 emulator, made for the **Meta Quest 3** with **Virtual Desktop** (VDXR OpenXR runtime). Other
 OpenXR headsets may work but are untested. No other mod loader is needed: you copy the files into
-larp's `bin\mods` folder and play.
+larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
+fork) and play.
 
-> **Status: early and experimental (mod 0.9.133, host 0.5.13, HUD 0.2.2).**
+> **Status: early and experimental (mod 0.9.138, host 0.5.15, HUD 0.2.2).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
 > and steps in the room, shots from the gun in your hand with an aim dot, two-handed weapons,
 > holsters on the body, reloading by hand, snap turn, first person in cars, an in-game VR settings
-> menu (Ctrl+Alt+M or both thumbsticks held), and a HUD shrunk to the centre of the view.
+> menu (Ctrl+Alt+M or both thumbsticks held), and the HUD on its own sharp panel in front of you.
 > Not yet: long sleeves that always follow the moved arm. Expect crashes.
 
 The long-term goal is something like VRIK for Skyrim: full body, arms that follow your hands (IK),
@@ -25,7 +26,7 @@ Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside
 
 1. You need GTA VI **build 1.0.2.1**, legally dumped by you, already working on larp.
 2. Copy everything in the zip's `mods\` folder into `<larp folder>\bin\mods\` (create it if it
-   doesn't exist).
+   doesn't exist). With VODKA: into the `mods\` folder beside `vodka.exe`.
 3. In larp (F10): **frame generation off**, HDR off. Connect the headset with Virtual Desktop
    **before** starting the game, then start the game with larp as usual.
 4. In game, with NumLock on: **Numpad0** turns VR on/off, **Numpad5** recenters, **Ctrl+Alt+M** (or
@@ -75,6 +76,7 @@ set LARP_DIR=D:\Emulators\larp
 
 scripts\build_all.cmd            rem builds the three DLLs and copies them to %LARP_DIR%\bin\mods\
 scripts\play_vr_larp.cmd         rem starts the game with larp (set GTA6_DIR to your game folder too)
+scripts\play_vr_vodka.cmd        rem or with VODKA (set VODKA_DIR and GTA6_DIR)
 ```
 
 Set `ONLY_BUILD=1` to build without copying anything. Or build by hand:
@@ -125,8 +127,8 @@ Settings: `vivr.toml`, `vivr_hud.toml` and `vivr_host.toml` beside the DLLs in
 Host hotkeys (game focused): Ctrl+Alt+PageUp/PageDown frame delay, Ctrl+Alt+Left/Right image
 scale, Ctrl+Alt+Home re-center the flat screen, Ctrl+Alt+End cycle mode.
 
-Known limits: Quest button icons in the game's prompts and the game interface on its own sharp VR
-panel need a patched larp that is not published yet. Some research features (camera search, bone
+Known limits: Quest button icons in the game's prompts need a patched larp that is not published
+yet (the game shows Xbox icons). Some research features (camera search, bone
 dumps) write to a `vivr_pruebas\` folder in the game folder.
 
 ## Roadmap

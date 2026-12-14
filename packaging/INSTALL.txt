@@ -4,16 +4,21 @@ GTA VI VR - install
 EXPERIMENTAL.
 
 You need:
-- GTA VI build 1.0.2.1, legally dumped by you, already working on larp.
+- GTA VI build 1.0.2.1, legally dumped by you, already working on larp (or VODKA, a larp fork).
 - Meta Quest 3 + Virtual Desktop (VDXR set as the OpenXR runtime). Other OpenXR headsets: untested.
 
 1. Copy every file in the "mods" folder of this zip into <larp folder>\bin\mods\
    (create bin\mods if it does not exist). Nothing else is needed.
+   With VODKA: copy them into the "mods" folder beside vodka.exe instead.
    - vivr_host.dll / .toml   picture in the headset, controllers, loads the mod
    - vivr.dll / .toml        the VR mod
    - vivr_hud.dll / .toml    HUD for the headset (optional)
+   Upgrading from 0.9.128 or older: delete the old viper_vr.dll, viper_vr_hud.dll and
+   viper_vr_host.dll first (otherwise the mod runs twice).
 
-2. In larp (F10): frame generation OFF, HDR OFF.
+2. In larp (F10): frame generation OFF, HDR OFF. With VODKA also turn off depth of field and
+   the aim vignette. play_vr_vodka.cmd in this zip starts VODKA with those set: run it from a
+   command prompt after "set VODKA_DIR=<VODKA folder>" and "set GTA6_DIR=<game folder>".
 
 3. Connect the headset with Virtual Desktop BEFORE starting the game. Then start the game with
    larp as usual.

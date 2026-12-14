@@ -37,6 +37,7 @@ mod pad;
 mod padmap;
 mod render;
 mod shm;
+mod titleui;
 mod xr;
 
 use std::ffi::c_void;
@@ -78,6 +79,7 @@ pub unsafe extern "system" fn DllMain(
             log!("vivr_host {VERSION} loaded into {}", logger::exe_name());
             config::load(true);
             hooks::install();
+            titleui::install();
             loader::install();
         });
         if ok.is_err() {

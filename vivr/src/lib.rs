@@ -160,10 +160,73 @@ const STAND_ARRIVED: f32 = 0.09;
 /// For the probe's line: what the last hook call held the body to (0 nothing, 1 a step to a side
 /// or back, 2 standing).
 static HOLD: AtomicU32 = AtomicU32::new(0);
+
+/// balas1: a weapon already carried gets no rounds from `give_weapon` (the inventory only adds
+/// ammo with a new weapon): top the rounds carried up to 60 and fill the clip. Errors only logged.
+fn top_up_ammo(me: &viper::Ped<'_>, w: viper::Weapon, who: &str) {
+    let had = me.ammo(w);
+    if had.as_ref().map_or(true, |&n| n < 60) {
+        let set = me.set_ammo(w, 60);
+        let fill = me.fill_clip(w);
+        viper::log!(
+            "{who}: ammo for {:#010x} was {:?}, set to 60: {:?}, clip filled: {:?}",
+            w.hash(),
+            had,
+            set,
+            fill
+        );
+    }
+}
 /// giro2: calls with the body held to the head under the player's aim.
 pub static AIM_HEAD_N: AtomicU32 = AtomicU32::new(0);
+/// giro3: calls with the armed body eased to the head while standing.
+pub static TORSO_N: AtomicU32 = AtomicU32::new(0);
 /// giro2: how long after a shot the body is held to the head.
 const SHOT_HOLD_US: u64 = 1_500_000;
+
+// ---- giro3: armed, the body follows the head (and the gun hand) all the time, eased ----
+
+/// The right hand seen from the head (world): heading (radians) and how far out flat (m), f32
+/// bits, and when (us).
+static HAND_YAW: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static HAND_US: AtomicU64 = AtomicU64::new(0);
+static EASE_US: AtomicU64 = AtomicU64::new(0);
+/// How fast the body comes round: the time constant of the easing (s).
+const TORSO_TAU_S: f32 = 0.18;
+/// The right hand counts from this far out (m), fully (`TORSO_HAND_W`) from `TORSO_HAND_FULL_M`.
+const TORSO_HAND_FROM_M: f32 = 0.20;
+const TORSO_HAND_FULL_M: f32 = 0.40;
+const TORSO_HAND_W: f32 = 0.5;
+
+/// Where an armed body should face: the head's heading, pulled towards the gun hand held out
+/// ahead (within 90 deg of the head).
+fn torso_target(face: f32, now: u64) -> f32 {
+    if now.saturating_sub(HAND_US.load(Ordering::Relaxed)) > 200_000 {
+        return face;
+    }
+    let hy = f32::from_bits(HAND_YAW[0].load(Ordering::Relaxed));
+    let d = f32::from_bits(HAND_YAW[1].load(Ordering::Relaxed));
+    let off = wrap_angle(hy - face);
+    if !(hy.is_finite() && d.is_finite() && off.is_finite())
+        || off.abs() > core::f32::consts::FRAC_PI_2
+    {
+        return face;
+    }
+    let w = ((d - TORSO_HAND_FROM_M) / (TORSO_HAND_FULL_M - TORSO_HAND_FROM_M)).clamp(0.0, 1.0)
+        * TORSO_HAND_W;
+    wrap_angle(face + off * w)
+}
+
+/// One step of easing the body's heading `from` towards `to` (radians).
+fn torso_ease(from: f32, to: f32, now: u64) -> f32 {
+    let last = EASE_US.swap(now, Ordering::Relaxed);
+    if !from.is_finite() {
+        return to;
+    }
+    let dt = (now.saturating_sub(last) as f32 / 1.0e6).clamp(0.0, 0.1);
+    let k = 1.0 - libm::expf(-dt / TORSO_TAU_S);
+    wrap_angle(from + wrap_angle(to - from) * k)
+}
 /// The viewport hook was asked for (lead.rs).
 static LEAD_HOOK: AtomicBool = AtomicBool::new(false);
 /// On foot the camera is placed where the eyes go every call, ahead of where the ped is by its
@@ -2731,8 +2794,18 @@ impl Frame {
                     self.stand.is_some() && now_us.saturating_sub(self.side_us) < STAND_GRACE_US;
                 if heading.is_finite() && (still || stopping) {
                     let turn = cfg.turn_body.then(|| cfg.turn_angle.to_radians());
-                    let (at, follow) =
+                    let (mut at, mut follow) =
                         stand_direction(self.stand, self.stand_follow, heading, face, turn);
+                    // giro3: armed, the body comes round to the head (and gun hand) all the time.
+                    if turned && cfg.aim_body_head && t.armed {
+                        at = torso_ease(
+                            self.stand.unwrap_or(heading),
+                            torso_target(face, now_us),
+                            now_us,
+                        );
+                        follow = false;
+                        TORSO_N.fetch_add(1, Ordering::Relaxed);
+                    }
                     self.stand = Some(at);
                     self.stand_follow = follow;
                     // Coming to a stop (after a step, or after the aim) the game still has to
@@ -2751,15 +2824,20 @@ impl Frame {
                 }
             }
         }
-        // giro2: within 1.5 s of a shot (the game turns the ped to where the shot went: giro1,
-        // 90 deg with the head straight) the body is held to the head as when standing, also
-        // with the stick moved or the ped moving, unless it steps to a side.
+        // giro2/giro3b: armed, the body is held to the head (eased) also with the stick moved or
+        // the ped moving (giro3b: walking with the pistol drawn it stayed 50 deg off and the first
+        // shot swung it 100 deg), unless it steps to a side or the player aims (above / below).
         if !side && !standing && turned && cfg.aim_body_head && !aiming {
             if let (Some(method), Some(t)) = (cfg.sidestep, me.filter(|t| t.armed && own)) {
-                if pose::since_shot_us(now_us).is_some_and(|d| d < SHOT_HOLD_US) {
+                if SHOT_HOLD_US > 0 {
                     // SAFETY: inside the hook; `t.ped` is the local player's ped right now.
-                    unsafe { sidestep::apply(method, t.ped, now_us, Some(face)) };
-                    self.stand = Some(face);
+                    let from = self
+                        .stand
+                        .unwrap_or_else(|| unsafe { viper_rt::engine::heading(t.ped) });
+                    let at = torso_ease(from, torso_target(face, now_us), now_us);
+                    // SAFETY: as above.
+                    unsafe { sidestep::apply(method, t.ped, now_us, Some(at)) };
+                    self.stand = Some(at);
                     self.stand_follow = false;
                     standing = true;
                     AIM_HEAD_N.fetch_add(1, Ordering::Relaxed);
@@ -2769,6 +2847,7 @@ impl Frame {
         if !side && !standing {
             // Under the player's aim the game has the body, at the head: when the aim ends with
             // the stick at rest, the body is held there at once, as after a step.
+            let prev_stand = self.stand;
             self.stand = aiming.then_some(face);
             if aiming {
                 self.side_us = now_us;
@@ -2786,9 +2865,15 @@ impl Frame {
             // the end of the aim and the hold above.
             if let (true, Some(method), Some(t)) = (aiming, cfg.sidestep, me) {
                 if turned && cfg.aim_body_head {
-                    // giro2: the body to the head, strafing still said (the game's own answer).
+                    // giro2: the body to the head, strafing still said (the game's own answer);
+                    // giro3: eased from where it stood.
                     // SAFETY: inside the hook; `t.ped` is the local player's ped right now.
-                    unsafe { sidestep::apply(method, t.ped, now_us, Some(face)) };
+                    let from =
+                        prev_stand.unwrap_or_else(|| unsafe { viper_rt::engine::heading(t.ped) });
+                    let at = torso_ease(from, torso_target(face, now_us), now_us);
+                    self.stand = Some(at);
+                    // SAFETY: as above.
+                    unsafe { sidestep::apply(method, t.ped, now_us, Some(at)) };
                     AIM_HEAD_N.fetch_add(1, Ordering::Relaxed);
                 } else {
                     // SAFETY: inside the hook; `t.ped` is the local player's ped right now.
@@ -2913,6 +2998,16 @@ impl Frame {
             for (k, goal) in goals.iter_mut().enumerate() {
                 let Some(at) = h.pos[k] else { continue };
                 let grip = world([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+                if k == 1 {
+                    // giro3: where the gun hand is, seen from the head.
+                    let flat = Vec3::new(grip.x, grip.y, 0.0);
+                    let d = libm::sqrtf(flat.x * flat.x + flat.y * flat.y);
+                    if d.is_finite() && d > 0.05 {
+                        HAND_YAW[0].store(heading_of(flat).to_bits(), Ordering::Relaxed);
+                        HAND_YAW[1].store(d.to_bits(), Ordering::Relaxed);
+                        HAND_US.store(now_us, Ordering::Relaxed);
+                    }
+                }
                 // How the hand is turned, if the controller says: its fingers and its thumb's side.
                 let turn = h.rot[k]
                     .filter(|_| cfg.hand_turn)
@@ -5003,6 +5098,7 @@ fn register(m: &mut Mod) {
             // the assault rifle, else the shotgun, given with 60 rounds and drawn.
             for w in [0xE33B_F980_u32, 0xA13B_CF8E].map(viper::Weapon::from_hash) {
                 let r = me.give_weapon(w, 60);
+                top_up_ammo(&me, w, "vr two hands");
                 viper::log!("vr two hands: long gun {:#010x} given: {:?}", w.hash(), r);
                 if r.is_ok() {
                     break;
@@ -5324,6 +5420,7 @@ fn register(m: &mut Mod) {
         let me = g.player()?;
         let w = viper::Weapon::from_hash(hash);
         let given = me.give_weapon(w, 60);
+        top_up_ammo(&me, w, "vr grip");
         let drawn = me.select_weapon(w);
         twohand::set_mode(twohand::TEST);
         pose::grip_start(Some(name));

@@ -60,7 +60,7 @@ fn any_original(slot: usize) -> Option<usize> {
     p.iter().find(|e| e.1 == slot).map(|e| e.2)
 }
 
-unsafe fn write_ptr(at: *mut usize, value: usize) -> bool {
+pub(crate) unsafe fn write_ptr(at: *mut usize, value: usize) -> bool {
     let mut old = PAGE_PROTECTION_FLAGS(0);
     if VirtualProtect(at.cast(), size_of::<usize>(), PAGE_READWRITE, &mut old).is_err() {
         return false;
@@ -307,6 +307,12 @@ unsafe fn on_swap_chain(chain: *mut c_void, device: *mut c_void) {
             "ID3D12CommandQueue::ExecuteCommandLists",
         ) {
             crate::depth::EXECUTE_HOOKED.store(true, Ordering::SeqCst);
+        }
+    }
+    let mut dev: Option<windows::Win32::Graphics::Direct3D12::ID3D12Device> = None;
+    if queue.GetDevice(&mut dev).is_ok() {
+        if let Some(dev) = &dev {
+            crate::titleui::host_device(dev);
         }
     }
     crate::capture::swap_chain_made(chain1, queue);

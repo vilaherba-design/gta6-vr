@@ -123,7 +123,10 @@ left_grip = false
 # look).
 move_dir = "head"
 
-# --- HUD panel (needs a patched larp with LARP_VR_UI=1) -----------------------------------
+# --- HUD panel ---------------------------------------------------------------------------
+# The host takes the game's HUD and menus out of the picture itself and shows them on a sharp
+# panel (tested on VODKA; meant for any larp). false = the HUD stays in the game picture.
+ui_capture = true
 # Metres up (negative = down) from eye height, distance and width of the panel.
 ui_height = -0.24
 ui_distance = 1.50

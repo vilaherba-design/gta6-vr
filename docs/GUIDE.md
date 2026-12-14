@@ -21,7 +21,8 @@ or `INSTALL.txt` in the release zip.
    recenter.
 4. The first time: open the VR menu > **Body** > **Calibrate**. Stand straight with your arms
    out to the sides (a T) until the message says it is calibrated. This sets your height and arm
-   length so the body and hands fit you.
+   length so the body and hands fit you. If the arms still look short or long, measure from the
+   tip of your shoulder to your wrist and set it in **Body** > **Arm length** (it applies at once).
 
 During cutscenes, phone calls, shops and other scripted cameras the headset goes back to the flat
 screen by itself, and returns to VR afterwards.
@@ -121,7 +122,7 @@ hand only for things the menu doesn't have (each line is explained in the file):
 | Nothing in the headset | Connect Virtual Desktop before starting the game; check `vivr_host.dll` is in `bin\mods`. |
 | The picture shakes or doubles | Frame generation off in larp (F10). |
 | The world feels too big or zoomed | Menu > Picture: turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
-| Hands or body don't fit you | Menu > Body > Calibrate. |
+| Hands or body don't fit you | Menu > Body > Calibrate, then fine-tune Body > Arm length with a tape measure. |
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Controllers > Turn: snap turn. Keep the game's frame rate as high as you can. |
 | The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

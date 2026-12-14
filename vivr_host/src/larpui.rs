@@ -78,7 +78,15 @@ fn u64_at(at: usize, offset: usize) -> &'static AtomicU64 {
 pub(crate) fn latest() -> Option<Handed> {
     let at = block();
     if at == 0 || u32_at(at, 0).load(Ordering::Acquire) != MAGIC {
-        return None;
+        // No larp patch here: the HUD this DLL takes itself (`titleui`), if any.
+        let (texture, width, height, format, frame) = crate::titleui::latest()?;
+        return (frame > 0).then_some(Handed {
+            texture,
+            width,
+            height,
+            format,
+            frame,
+        });
     }
     for _ in 0..4 {
         let s0 = u32_at(at, 8).load(Ordering::Acquire);
@@ -95,6 +103,17 @@ pub(crate) fn latest() -> Option<Handed> {
         };
         fence(Ordering::Acquire);
         if u32_at(at, 8).load(Ordering::Relaxed) == s0 {
+            if h.texture == 0 && crate::titleui::enabled() {
+                // The block is ours (made for vivr_hud's sake), larp hands nothing: our own HUD.
+                let (texture, width, height, format, frame) = crate::titleui::latest()?;
+                return (frame > 0).then_some(Handed {
+                    texture,
+                    width,
+                    height,
+                    format,
+                    frame,
+                });
+            }
             return (h.texture != 0 && h.width > 0 && h.height > 0).then_some(h);
         }
     }
@@ -103,7 +122,17 @@ pub(crate) fn latest() -> Option<Handed> {
 
 /// The panel is in the headset now: larp leaves the interface out of the picture (for a second).
 pub(crate) fn mark_shown() {
+    crate::titleui::mark_shown();
     let at = block();
+    if at != 0
+        && u32_at(at, 0).load(Ordering::Relaxed) != MAGIC
+        && crate::titleui::enabled()
+        && u64_at(at, 16).load(Ordering::Relaxed) == 0
+    {
+        // No larp patch: the block is marked here so that vivr_hud (which reads `shown_ms` only
+        // in a block with the magic) knows the panel is in the headset and keeps the HUD as is.
+        u32_at(at, 0).store(MAGIC, Ordering::Release);
+    }
     if at != 0 && u32_at(at, 0).load(Ordering::Relaxed) == MAGIC {
         // SAFETY: no arguments.
         u64_at(at, 48).store(unsafe { GetTickCount64() }, Ordering::Release);
@@ -113,6 +142,16 @@ pub(crate) fn mark_shown() {
 /// larp's counters: interface composites seen, and of those left out.
 pub(crate) fn counters() -> Option<(u64, u64)> {
     let at = block();
+    if (at == 0
+        || u32_at(at, 0).load(Ordering::Relaxed) != MAGIC
+        || u64_at(at, 16).load(Ordering::Relaxed) == 0)
+        && crate::titleui::enabled()
+    {
+        return Some((
+            crate::titleui::COMPOSITES.load(Ordering::Relaxed),
+            crate::titleui::LEFT_OUT.load(Ordering::Relaxed),
+        ));
+    }
     (at != 0 && u32_at(at, 0).load(Ordering::Relaxed) == MAGIC).then(|| {
         (
             u64_at(at, 56).load(Ordering::Relaxed),

@@ -54,6 +54,10 @@ watch_fields = "k70+0x19, k70+0x2d, k70+0x124, k70+0x12e, k70+0x188, k70+0x192, 
 # degrees at once. 0 = the game's smooth turn. Typical: 30 or 45.
 snap_turn = 0
 
+# With a weapon in the hands, the body faces where you look (and leans towards the gun hand held
+# out) instead of the game's camera.
+aim_body_head = true
+
 # Dot where the gun will hit (Ctrl+Num0 turns it on and off in game). "off" = no dot.
 aim_dot = "off"
 

@@ -1764,9 +1764,13 @@ pub fn set_reach_test_off(off: bool) {
 
 /// pose.rs, each pose of an arm with a goal given now: the upper arm's bone and its parent, the
 /// wrist's goal (the ped's axes) and the arm's length.
-pub fn arm_seen(k: usize, upper: u16, parent: u16, goal: Vec3, len: f32, now_us: u64) {
+pub fn arm_seen(k: usize, upper: u16, parent: u16, goal: Vec3, len: f32, far: f32, now_us: u64) {
     if k > 1 || !goal.is_finite() || !len.is_finite() {
         return;
+    }
+    // (alc2) The goal past the arm as it is posed now (the help in it or not).
+    if far.is_finite() && far > len * REACH_SOFT {
+        REACH_SHORT_AT[k].store(now_us.max(1), Ordering::Relaxed);
     }
     ARM_BONES[k].store(
         u32::from(upper) | (u32::from(parent) << 16),
@@ -1776,6 +1780,28 @@ pub fn arm_seen(k: usize, upper: u16, parent: u16, goal: Vec3, len: f32, now_us:
         w.store(v.to_bits(), Ordering::Relaxed);
     }
     ARM_AT[k].store(now_us.max(1), Ordering::Release);
+}
+
+/// (alc2) When pose.rs last told of an arm whose goal was past it (0: never).
+static REACH_SHORT_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// Poses the body was made to follow (with no lean of its own) for a hand past the arm.
+static REACH_FORCED: AtomicU32 = AtomicU32::new(0);
+
+/// (alc2) Whether a hand past the arm wants the body to follow (so the reach help can act, also
+/// walking upright or standing with no lean): an arm told of as short lately, or the help still
+/// in the pose (it goes back by degrees only while the body follows).
+fn reach_wanted(now_us: u64) -> bool {
+    if !REACH_ON.load(Ordering::Relaxed) || REACH_TEST_OFF.load(Ordering::Relaxed) {
+        return false;
+    }
+    let short = REACH_SHORT_AT.iter().any(|a| {
+        let at = a.load(Ordering::Relaxed);
+        at != 0 && now_us.saturating_sub(at) <= REACH_FRESH_US
+    });
+    let active = REACH_NOW
+        .iter()
+        .any(|a| f32::from_bits(a.load(Ordering::Relaxed)).abs() > 1e-3);
+    short || active
 }
 
 /// Whether this module holds the body's head at the kept head now (lib.rs: then the camera is
@@ -2079,7 +2105,7 @@ fn reach_help_note() -> String {
     let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed)).to_degrees();
     let c = |a: &AtomicU32| a.load(Ordering::Relaxed);
     format!(
-        "; reach help ({}): the chest turned towards a hand in {} poses (now {:.0} deg, the most {:.0}), the left shoulder in {} (now {:.0} deg, the most {:.0}), the right one in {} (now {:.0} deg, the most {:.0}), arms told of with other bones than thought {}",
+        "; reach help ({}): the chest turned towards a hand in {} poses (now {:.0} deg, the most {:.0}), the left shoulder in {} (now {:.0} deg, the most {:.0}), the right one in {} (now {:.0} deg, the most {:.0}), arms told of with other bones than thought {}, the body made to follow for a hand past the arm in {} poses",
         if !REACH_ON.load(Ordering::Relaxed) {
             "off by the setting"
         } else if REACH_TEST_OFF.load(Ordering::Relaxed) {
@@ -2097,6 +2123,7 @@ fn reach_help_note() -> String {
         f(&REACH_NOW[2]),
         f(&REACH_MOST[2]),
         c(&REACH_ODD),
+        c(&REACH_FORCED),
     )
 }
 static TWIN_WRITES: AtomicU32 = AtomicU32::new(0);
@@ -2642,7 +2669,13 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
             // (0.9.111) Standing still under a headset in the middle, the body is held in the
             // kept stance with no lean: the game's idle sway does not come back.
             held = given && soft.is_none() && stood_us.is_some_and(|t| t >= HOLD_STILL_US);
-            (given, if held { Some(ZERO) } else { soft })
+            // (alc2) A hand past the arm: the body follows with no lean, so the chest and the
+            // shoulder can help it.
+            let reach = given && soft.is_none() && !held && reach_wanted(now_us);
+            if reach {
+                REACH_FORCED.fetch_add(1, Ordering::Relaxed);
+            }
+            (given, if held || reach { Some(ZERO) } else { soft })
         }
         2 | 3 => (true, Some(bounded_lean(test_lean(now_us)))),
         _ => (false, None),

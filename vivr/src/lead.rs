@@ -47,10 +47,11 @@ pub const MAX_HEAD_YAW: f32 = 1.4;
 pub const MAX_HEAD_PITCH: f32 = 1.1;
 /// The head's size while hidden.
 pub const HIDDEN_SCALE: f32 = 0.01;
-/// Calibration: from the grip (in the palm) to the finger tips (m); shoulders' width and eye
-/// height as parts of the height (adult averages).
+/// Calibration: from the grip (in the palm) to the finger tips (m); the width between the
+/// shoulder JOINTS (where the character's upper arm starts, not the outer shoulders) and the
+/// eye height as parts of the height (adult averages).
 const GRIP_TO_TIP_M: f32 = 0.11;
-const SHOULDERS_OF_HEIGHT: f32 = 0.23;
+const SHOULDERS_OF_HEIGHT: f32 = 0.19;
 const EYES_OF_HEIGHT: f32 = 0.936;
 /// From the wrist to the grip (m), as `hand_back`.
 const WRIST_TO_GRIP_M: f32 = 0.08;
@@ -799,8 +800,8 @@ mod tests {
         let c = calibrate([0.0, 0.0, 0.0], [-0.765, -0.15, 0.0], [0.765, -0.15, 0.0]).unwrap();
         assert!((c.height - 1.75).abs() < 0.01);
         assert!((c.eyes - 1.638).abs() < 0.01);
-        // 0.765 - 0.20125 - 0.08 = 0.48
-        assert!((c.arm - 0.484).abs() < 0.01, "{}", c.arm);
+        // 0.765 - 0.16625 - 0.08 = 0.52
+        assert!((c.arm - 0.519).abs() < 0.01, "{}", c.arm);
         assert_eq!(c.stand, [0.0, 0.0, 0.0]);
     }
 
