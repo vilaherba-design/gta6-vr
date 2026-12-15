@@ -23,6 +23,25 @@ use crate::log;
 const ALLOCATORS: usize = 4;
 
 const SHADER: &str = r#"
+// (0.5.17) The picture fades to black over this part of its width/height at its edges (0: off;
+// the setting `edge_fade`, put in front of this text as a #define when the shaders are made).
+#ifndef EDGE_FADE
+#define EDGE_FADE 0.0
+#endif
+// (0.5.18) Settings put in front as #defines too (ideas from larp-vr's vrstereo.hlsl, GPL-3.0,
+// github.com/egaliTechnology/larp-vr, crates/larp-gpu/src/vr/vrstereo.hlsl, v0.9.8):
+// DEPTH_NEAREST (`stereo_depth_nearest`): the nearest depth of the 2 x 2 around each point;
+// FINE_FILTER (`fine_filter`): Catmull-Rom, or the footprint averaged when made smaller;
+// SHARPEN (`sharpen`): CAS sharpening, 0 off to 1.
+#ifndef DEPTH_NEAREST
+#define DEPTH_NEAREST 0
+#endif
+#ifndef FINE_FILTER
+#define FINE_FILTER 0
+#endif
+#ifndef SHARPEN
+#define SHARPEN 0.0
+#endif
 Texture2D src : register(t0);
 Texture2D<float> dep : register(t1);
 // Alternate-eye stereo: the newest picture drawn for this eye (and its depth).
@@ -68,14 +87,99 @@ float3 encode(float3 c) {
     return c;
 }
 
+// (0.5.17) 1 inside, falling to 0 at the picture's edges (idea from larp-vr's window edge fade).
+float edge_fade(float2 uv) {
+    if (EDGE_FADE <= 0.0) return 1.0;
+    float2 d = min(uv, 1.0 - uv);
+    return smoothstep(0.0, 1.0, saturate(min(d.x, d.y) / EDGE_FADE));
+}
+
+// (0.5.18) 9-tap Catmull-Rom (with bilinear taps): sharper than bilinear when made bigger.
+float3 catmull_rom(Texture2D t, float2 uv) {
+    float w, h;
+    t.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    float2 p = uv * size - 0.5;
+    float2 tc = floor(p) + 0.5;
+    float2 f = p - floor(p);
+    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 w12 = w1 + w2;
+    float2 a = (tc - 1.0) / size;
+    float2 b = (tc + w2 / w12) / size;
+    float2 d = (tc + 2.0) / size;
+    float3 r = (t.SampleLevel(smp, float2(a.x, a.y), 0).rgb * w0.x + t.SampleLevel(smp, float2(b.x, a.y), 0).rgb * w12.x + t.SampleLevel(smp, float2(d.x, a.y), 0).rgb * w3.x) * w0.y;
+    r += (t.SampleLevel(smp, float2(a.x, b.y), 0).rgb * w0.x + t.SampleLevel(smp, float2(b.x, b.y), 0).rgb * w12.x + t.SampleLevel(smp, float2(d.x, b.y), 0).rgb * w3.x) * w12.y;
+    r += (t.SampleLevel(smp, float2(a.x, d.y), 0).rgb * w0.x + t.SampleLevel(smp, float2(b.x, d.y), 0).rgb * w12.x + t.SampleLevel(smp, float2(d.x, d.y), 0).rgb * w3.x) * w3.y;
+    return saturate(r);
+}
+
+// (0.5.18) The picture at `uv`; `px`: one target pixel in uv (ddx/ddy, taken at the shader's
+// start). Several source pixels in one target pixel: their average (2 x 2 to 4 x 4), no shimmer.
+float3 fine(Texture2D t, float2 uv, float2 px) {
+    float3 r = float3(0.0, 0.0, 0.0);
+    float w, h;
+    t.GetDimensions(w, h);
+    float2 spp = px * float2(w, h);
+    float m = max(spp.x, spp.y);
+    if (FINE_FILTER == 0) {
+        r = saturate(t.SampleLevel(smp, uv, 0).rgb);
+    } else if (m > 1.25) {
+        uint n = (uint)clamp(ceil(m), 2.0, 4.0);
+        float inv = 1.0 / float(n);
+        [loop] for (uint y = 0; y < n; y++) {
+            [loop] for (uint x = 0; x < n; x++) {
+                float2 o = (float2(float(x) + 0.5, float(y) + 0.5) * inv - 0.5) * px;
+                r += saturate(t.SampleLevel(smp, uv + o, 0).rgb);
+            }
+        }
+        r *= inv * inv;
+    } else {
+        r = catmull_rom(t, uv);
+    }
+    return r;
+}
+
+// (0.5.18) CAS sharpening of `c` (read at `uv`) from its 4 neighbours a pixel (or a footprint) away.
+float3 sharpen(Texture2D t, float2 uv, float2 px, float3 c) {
+    if (SHARPEN <= 0.0) return c;
+    float w, h;
+    t.GetDimensions(w, h);
+    float2 st = max(1.0 / float2(w, h), px);
+    float3 nn = saturate(t.SampleLevel(smp, uv - float2(0.0, st.y), 0).rgb);
+    float3 so = saturate(t.SampleLevel(smp, uv + float2(0.0, st.y), 0).rgb);
+    float3 we = saturate(t.SampleLevel(smp, uv - float2(st.x, 0.0), 0).rgb);
+    float3 ea = saturate(t.SampleLevel(smp, uv + float2(st.x, 0.0), 0).rgb);
+    float3 mn = min(c, min(min(nn, so), min(we, ea)));
+    float3 mx = max(c, max(max(nn, so), max(we, ea)));
+    float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1e-5)));
+    float3 wgt = amp * (-1.0 / lerp(8.0, 5.0, saturate(SHARPEN)));
+    return saturate((c + (nn + so + we + ea) * wgt) / (1.0 + 4.0 * wgt));
+}
+
+float3 fine_sharp(Texture2D t, float2 uv, float2 px) {
+    return sharpen(t, uv, px, fine(t, uv, px));
+}
+
 float4 ps(V i) : SV_Target {
-    float3 c = saturate(src.SampleLevel(smp, i.uv, 0).rgb);
-    return float4(encode(c), 1.0);
+    float2 px = abs(float2(ddx(i.uv.x), ddy(i.uv.y)));
+    float3 c = fine_sharp(src, i.uv, px);
+    return float4(encode(c) * edge_fade(i.uv), 1.0);
 }
 
 // The game's interface for its panel: alpha kept. c.alpha mode (`view`): 0 the colour is already
 // multiplied by alpha, 1 it is not, 2 alpha counts the other way (1 = see-through). `k`: brightness.
 float4 ps_ui(V i) : SV_Target {
+    // (0.5.16) The game's centre reticle: a small round hole in the middle of the interface
+    // (`max_shift` here: its radius in heights of the picture; 0 = none).
+    if (max_shift > 0.0) {
+        float w, h;
+        src.GetDimensions(w, h);
+        float2 d = (i.uv - 0.5) * float2(w / max(h, 1.0), 1.0);
+        if (dot(d, d) < max_shift * max_shift) return float4(0.0, 0.0, 0.0, 0.0);
+    }
     float4 c = saturate(src.SampleLevel(smp, i.uv, 0));
     if (view == 2) c.a = 1.0 - c.a;
     if (view == 1) c.rgb *= c.a;
@@ -93,8 +197,17 @@ float4 ps_ui(V i) : SV_Target {
 float shift_at(float u, float v) {
     float du = (u - bars) / (1.0 - 2.0 * bars);
     if (du < 0.0 || du > 1.0) return 0.0;
-    int2 p = clamp(int2(float2(du, v) * depth_used), int2(0, 0), int2(depth_used) - 1);
+    int2 last = int2(depth_used) - 1;
+    int2 p = clamp(int2(float2(du, v) * depth_used), int2(0, 0), last);
     float d = dep.Load(int3(p, 0));
+    if (DEPTH_NEAREST != 0) {
+        // (0.5.18) The game's depth moves by a part of a pixel each frame (TAA): the nearest of
+        // the 2 x 2 keeps the edges of near things still.
+        float d1 = dep.Load(int3(min(p + int2(1, 0), last), 0));
+        float d2 = dep.Load(int3(min(p + int2(0, 1), last), 0));
+        float d3 = dep.Load(int3(min(p + int2(1, 1), last), 0));
+        d = inverted != 0 ? max(max(d, d1), max(d2, d3)) : min(min(d, d1), min(d2, d3));
+    }
     if (inverted == 0) d = 1.0 - d;
     return min(saturate(d) * k, max_shift);
 }
@@ -104,8 +217,15 @@ float hist_shift_at(float u, float v) {
     float du = (u - bars) / (1.0 - 2.0 * bars);
     if (du < 0.0 || du > 1.0) return 0.0;
     float2 used = float2(hist_used_x, hist_used_y);
-    int2 p = clamp(int2(float2(du, v) * used), int2(0, 0), int2(used) - 1);
+    int2 last = int2(used) - 1;
+    int2 p = clamp(int2(float2(du, v) * used), int2(0, 0), last);
     float d = hdep.Load(int3(p, 0));
+    if (DEPTH_NEAREST != 0) {
+        float d1 = hdep.Load(int3(min(p + int2(1, 0), last), 0));
+        float d2 = hdep.Load(int3(min(p + int2(0, 1), last), 0));
+        float d3 = hdep.Load(int3(min(p + int2(1, 1), last), 0));
+        d = inverted != 0 ? max(max(d, d1), max(d2, d3)) : min(min(d, d1), min(d2, d3));
+    }
     if (inverted == 0) d = 1.0 - d;
     return min(saturate(d) * k, max_shift);
 }
@@ -117,17 +237,37 @@ float hist_shift_at(float u, float v) {
 float4 ps_stereo(V i) : SV_Target {
     float u = i.uv.x;
     float v = i.uv.y;
+    float2 px = abs(float2(ddx(i.uv.x), ddy(i.uv.y)));
+    if (alt == 4.0) {
+        // (0.5.19) PureDark AFW: this eye's picture made from the other eye's frame (hsrc),
+        // without the side bars (hist_used_x: the bar, in widths of the picture).
+        float b = hist_used_x;
+        float du = (u - b) / max(1.0 - 2.0 * b, 1e-3);
+        float3 o = float3(0.0, 0.0, 0.0);
+        if (du >= 0.0 && du <= 1.0) {
+            o = fine_sharp(hsrc, float2(du, v), px * float2(1.0 / max(1.0 - 2.0 * b, 1e-3), 1.0));
+            // (0.5.20) Where the frame's camera saw nothing (the band at the side, the gap behind
+            // near things: the plugin's own coverage, t1 = its alpha), this eye's own last real
+            // picture (t0) instead of the plugin's stretched fill (hist_used_y: there is one).
+            if (hist_used_y > 0.5) {
+                float cov = dep.SampleLevel(smp, float2(du, v), 0);
+                float keep = smoothstep(0.2, 0.8, cov);
+                if (keep < 1.0) o = lerp(fine_sharp(src, i.uv, px), o, keep);
+            }
+        }
+        return float4(encode(saturate(o)) * edge_fade(i.uv), 1.0);
+    }
     if (alt == 1.0 || alt == 3.0) {
         // Drawn from this eye (3: its own last picture, pure alternate eyes): nothing to move,
         // no gap.
-        float3 o = alt == 3.0 ? hsrc.SampleLevel(smp, i.uv, 0).rgb : src.SampleLevel(smp, i.uv, 0).rgb;
+        float3 o = alt == 3.0 ? fine_sharp(hsrc, i.uv, px) : fine_sharp(src, i.uv, px);
         o = encode(saturate(o));
         if (view == 1) {
             float g = shift_at(u, v) / max(max_shift, 1e-6);
             o = float3(g, g, g);
             if (dst_srgb != 0) o = to_linear(o);
         }
-        return float4(o, 1.0);
+        return float4(o * edge_fade(i.uv), 1.0);
     }
     float found = 0.0;
     // In the gap behind a rim: the far side's own move there (else -1).
@@ -169,7 +309,8 @@ float4 ps_stereo(V i) : SV_Target {
             dp = dc;
         }
     }
-    float3 c = saturate(src.SampleLevel(smp, float2(u + eye * found, v), 0).rgb);
+    // (0.5.18) Away from the gaps: the fine reading and the sharpening (not in a gap's fill).
+    float3 c = rim_d < 0.0 ? fine_sharp(src, float2(u + eye * found, v), px) : saturate(src.SampleLevel(smp, float2(u + eye * found, v), 0).rgb);
     bool real = false;
     if (alt == 2.0 && hist != 0.0 && rim_d >= 0.0) {
         // In the gap: what this eye really saw there in its own last picture, when that was the
@@ -203,7 +344,7 @@ float4 ps_stereo(V i) : SV_Target {
         c = float3(g, g, g);
         if (dst_srgb != 0) c = to_linear(c);
     }
-    return float4(c, 1.0);
+    return float4(c * edge_fade(i.uv), 1.0);
 }
 "#;
 
@@ -275,6 +416,12 @@ pub(crate) struct Stereo {
     /// (0.5.12) Pure alternate eyes (`stereo_alternate_pure`): each eye shows its own newest
     /// picture as it is (the other eye's from `other`), nothing moved by depth.
     pub pure: bool,
+    /// (0.5.18) `aim_eye`, slewed (-1 to 1): with a picture from between the eyes, the eye on
+    /// this side (+ right) gets less of the parallax (none at 1) and the other more (twice).
+    pub aim: f32,
+    /// (0.5.19) PureDark AFW (`puredark`, with `pure`): the distance between the two cameras in
+    /// metres (0: off).
+    pub afw_baseline: f32,
 }
 
 pub(crate) struct Renderer {
@@ -304,11 +451,19 @@ pub(crate) struct Renderer {
     eyes: Option<[Targets; 2]>,
     /// The game's interface on a panel of its own.
     ui: Option<Targets>,
+    /// (0.5.19) PureDark AFW, and the read fence's value after the last list it was recorded in
+    /// (the plugin reuses its textures and descriptors: one list at a time on the card).
+    afw: crate::afw::Afw,
+    afw_busy: u64,
+    /// The last stereo draw had its other eye made by PureDark.
+    warped: bool,
 }
 
 /// Descriptors per allocator: the picture, its depth, the other eye's last picture and its depth;
 /// then the interface (four times: the table is four wide).
-const VIEWS: usize = 8;
+const VIEWS: usize = 12;
+/// (0.5.20) Where the PureDark eye's own table starts (after the interface's).
+const WARP_TABLE: usize = 8;
 /// The table's width.
 const TABLE: usize = 4;
 
@@ -318,6 +473,8 @@ pub(crate) struct UiLook {
     /// 0 premultiplied, 1 straight alpha, 2 inverted alpha.
     pub alpha: u32,
     pub brightness: f32,
+    /// (0.5.16) Radius of the hole over the centre reticle, in heights of the picture (0: none).
+    pub hide_center: f32,
 }
 
 type SerializeRootSignature = unsafe extern "system" fn(
@@ -455,7 +612,7 @@ unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, S
 }
 
 /// How a picture is used for one eye in alternate-eye stereo (`alt` in the shader).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Alt {
     /// From between the eyes: each eye moves it half the way (as without alternation).
     None,
@@ -467,6 +624,9 @@ pub(crate) enum Alt {
     /// (0.5.12, pure alternate eyes) This eye's own last picture (`other`, read as hsrc), shown
     /// as it is.
     OwnOld,
+    /// (0.5.19) Made by PureDark from the other eye's frame (t2), without the side bars (this
+    /// wide, in widths of the picture).
+    Warped(f32, bool),
 }
 
 /// Which eye (0 left, 1 right) a picture was drawn for, from the mod's stamp (1 left, 2 right).
@@ -522,10 +682,11 @@ fn stereo_constants(
     c[0] = u32::from(is_linear_source(frame.format));
     c[1] = u32::from(is_srgb_target(target));
     // Drawn for the other eye: everything moves twice as far (the whole way between the eyes).
-    let scale = if matches!(alt, Alt::Other(_)) {
-        2.0
-    } else {
-        1.0
+    let scale = match alt {
+        Alt::Other(_) => 2.0,
+        // (0.5.18) While aiming (`aim_eye`): the aiming eye sees the game's picture unmoved.
+        Alt::None => (1.0 - stereo.aim.clamp(-1.0, 1.0) * eye.signum()).max(0.0),
+        _ => 1.0,
     };
     match &frame.depth {
         Some(depth) if stereo.k > 0.0 && stereo.max_shift > 0.0 => {
@@ -553,6 +714,7 @@ fn stereo_constants(
                 Alt::None => {}
                 Alt::Own => c[16] = 1f32.to_bits(),
                 Alt::OwnOld => c[16] = 3f32.to_bits(),
+                Alt::Warped(..) => {}
                 Alt::Other(hist) => {
                     c[16] = 2f32.to_bits();
                     if let Some((hw, hh)) = hist {
@@ -576,6 +738,14 @@ fn stereo_constants(
             c[12] = 1f32.to_bits();
         }
     }
+    if let Alt::Warped(bars, own_old) = alt {
+        c[16] = 4f32.to_bits();
+        // (0.5.21) hist_used_x (18): the bar; hist_used_y (19): there is an own last picture.
+        // (0.5.19/0.5.20 put them one place too early: 0.5.19 stretched the picture over the
+        // bars, 0.5.20 drew black.)
+        c[18] = bars.clamp(0.0, 0.2).to_bits();
+        c[19] = (if own_old { 1f32 } else { 0.0 }).to_bits();
+    }
     c
 }
 
@@ -593,10 +763,19 @@ impl Renderer {
             })
             .map_err(e("CreateCommandQueue"))?;
         let root = root_signature(device)?;
-        let vs = compile(SHADER, s!("vs"), s!("vs_5_0"))?;
-        let ps = compile(SHADER, s!("ps"), s!("ps_5_0"))?;
-        let ps_stereo = compile(SHADER, s!("ps_stereo"), s!("ps_5_0"))?;
-        let ps_ui = compile(SHADER, s!("ps_ui"), s!("ps_5_0"))?;
+        // (0.5.17) The edge fade goes in as a #define (the shaders are made once a session).
+        let cfg = crate::config::get();
+        let source = format!(
+            "#define EDGE_FADE {:.4}\n#define DEPTH_NEAREST {}\n#define FINE_FILTER {}\n#define SHARPEN {:.4}\n{SHADER}",
+            cfg.edge_fade,
+            u32::from(cfg.stereo_depth_nearest),
+            u32::from(cfg.fine_filter),
+            cfg.sharpen
+        );
+        let vs = compile(&source, s!("vs"), s!("vs_5_0"))?;
+        let ps = compile(&source, s!("ps"), s!("ps_5_0"))?;
+        let ps_stereo = compile(&source, s!("ps_stereo"), s!("ps_5_0"))?;
+        let ps_ui = compile(&source, s!("ps_ui"), s!("ps_5_0"))?;
         let srv_heap: ID3D12DescriptorHeap = device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -647,6 +826,9 @@ impl Renderer {
             targets: None,
             eyes: None,
             ui: None,
+            afw: crate::afw::Afw::new(),
+            afw_busy: 0,
+            warped: false,
         })
     }
 
@@ -870,11 +1052,19 @@ impl Renderer {
         value: u64,
     ) -> Result<(), String> {
         let other = other.filter(|_| stereo.alternate);
+        self.warped = false;
         let recorded = self
             .record_stereo(indices, frame, other, stereo)
             .and_then(|()| self.record_ui(frame, ui));
         let recorded = recorded.and_then(|()| self.list.Close());
         let result = self.submit(recorded, frame, copy_fence, value);
+        if self.warped {
+            // (Signalled in every case, so a failed submit cannot keep PureDark waiting.)
+            self.afw_busy = value;
+            if result.is_err() {
+                self.warped = false;
+            }
+        }
         if result.is_ok() {
             if let Some(o) = other {
                 self.keep.push((value, o.tex.clone()));
@@ -1063,6 +1253,7 @@ impl Renderer {
         constants[1] = u32::from(is_srgb_target(t.format));
         constants[2] = look.alpha.min(2);
         constants[5] = look.brightness.clamp(0.2, 3.0).to_bits();
+        constants[6] = look.hide_center.clamp(0.0, 0.2).to_bits();
         self.fill(t, index, &constants);
         Ok(())
     }
@@ -1081,9 +1272,29 @@ impl Renderer {
             return Err(windows::core::Error::empty());
         }
         self.begin(&eyes[0].pso, frame, other)?;
+        let warped = self.warp(frame, other, stereo);
+        let Some(eyes) = self.eyes.as_ref() else {
+            return Err(windows::core::Error::empty());
+        };
+        let a = self.next_allocator;
+        let table = |k: usize| D3D12_GPU_DESCRIPTOR_HANDLE {
+            ptr: self.srv_heap.GetGPUDescriptorHandleForHeapStart().ptr
+                + ((a * VIEWS + k) * self.srv_size) as u64,
+        };
         for (i, t) in eyes.iter().enumerate() {
             self.list.SetPipelineState(&t.pso);
-            let alt = alt_of(stereo, frame, other, i);
+            let alt = match &warped {
+                Some((e, w, own_old)) if *e != i => {
+                    // (0.5.20) Its own table: t0 its last real picture, t1 the plugin's coverage.
+                    self.list
+                        .SetGraphicsRootDescriptorTable(0, table(WARP_TABLE));
+                    Alt::Warped(w.bars, *own_old)
+                }
+                _ => {
+                    self.list.SetGraphicsRootDescriptorTable(0, table(0));
+                    alt_of(stereo, frame, other, i)
+                }
+            };
             let constants = stereo_constants(
                 frame,
                 t.format,
@@ -1095,6 +1306,87 @@ impl Renderer {
             self.fill(t, indices[i], &constants);
         }
         Ok(())
+    }
+
+    /// (0.5.19) The last stereo draw's other eye was made by PureDark.
+    pub(crate) fn warped(&self) -> bool {
+        self.warped
+    }
+
+    /// (0.5.19) PureDark AFW, in the open list after `begin`: the eye `frame` was not drawn for
+    /// gets the plugin's picture as t2 (the views and state `begin` set are put back after the
+    /// plugin's passes). None: not used for this frame.
+    unsafe fn warp(
+        &mut self,
+        frame: &Frame,
+        other: Option<&Frame>,
+        stereo: &Stereo,
+    ) -> Option<(usize, crate::afw::Warped, bool)> {
+        if !(stereo.pure && stereo.afw_baseline > 0.0) {
+            return None;
+        }
+        let e = drawn_for(frame.eye)?;
+        // One list with the plugin's work on the card at a time (a short wait, else not now).
+        if self.completed() < self.afw_busy {
+            if self
+                .read_fence
+                .SetEventOnCompletion(self.afw_busy, self.event)
+                .is_err()
+                || WaitForSingleObject(self.event, 20) != WAIT_OBJECT_0
+            {
+                crate::afw::REFUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return None;
+            }
+        }
+        let warped = self.afw.record(
+            &self.device,
+            &self.queue,
+            &self.list,
+            frame,
+            stereo.bars,
+            stereo.afw_baseline,
+        );
+        // The plugin set its own heaps and signatures: `begin`'s again.
+        let a = self.next_allocator;
+        let mut srv_gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
+        srv_gpu.ptr += (a * VIEWS * self.srv_size) as u64;
+        let mut own_old = false;
+        if let Some(w) = &warped {
+            // (0.5.20) The warped eye's table: t0 its own last real picture (`other`, drawn for
+            // that eye, same size) or the frame, t1 the plugin's coverage (its alpha read as red),
+            // t2 the plugin's picture, t3 the coverage again.
+            let base = self.srv_heap.GetCPUDescriptorHandleForHeapStart().ptr
+                + (a * VIEWS + WARP_TABLE) * self.srv_size;
+            let at = |k: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: base + k * self.srv_size,
+            };
+            let old = other.filter(|o| {
+                drawn_for(o.eye) == Some(1 - e)
+                    && o.width == frame.width
+                    && o.height == frame.height
+            });
+            let first = old.unwrap_or(frame);
+            self.device
+                .CreateShaderResourceView(&first.tex, Some(&srv_desc(first.format)), at(0));
+            let coverage = w.raw.as_ref().unwrap_or(&w.tex);
+            let mut alpha = srv_desc(w.format);
+            // D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(3, 3, 3, 3): every component reads alpha.
+            alpha.Shader4ComponentMapping = 3 | (3 << 3) | (3 << 6) | (3 << 9) | (1 << 12);
+            self.device
+                .CreateShaderResourceView(coverage, Some(&alpha), at(1));
+            self.device
+                .CreateShaderResourceView(&w.tex, Some(&srv_desc(w.format)), at(2));
+            self.device
+                .CreateShaderResourceView(coverage, Some(&alpha), at(3));
+            own_old = old.is_some() && w.raw.is_some();
+            self.warped = true;
+        }
+        self.list.SetGraphicsRootSignature(&self.root);
+        self.list.SetDescriptorHeaps(&[Some(self.srv_heap.clone())]);
+        self.list.SetGraphicsRootDescriptorTable(0, srv_gpu);
+        self.list
+            .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        warped.map(|w| (e, w, own_old))
     }
 
     /// Waits (at most `ms`) until the card has finished every draw sent. Returns whether it has.
@@ -1565,6 +1857,8 @@ mod tests {
             }),
             alternate: false,
             pure: false,
+            aim: 0.0,
+            afw_baseline: 0.0,
         };
         // Alternate eyes: VR_EYE (1 left, 2 right) the eye the dump was drawn for, and
         // VR_DUMP_OTHER a dump of the picture before it (drawn for the other eye).
@@ -1643,8 +1937,13 @@ mod tests {
                     size: (dw, dh),
                     used,
                     made: std::time::Instant::now(),
+                    motion: None,
+                    jitter: [0.0; 2],
+                    mv_scale: [1.0; 2],
                 }),
                 eye: eye_of_dump,
+                stamp: 0,
+                cam: None,
             };
             // The other eye's last picture, from its own dump (same sizes).
             let other: Option<Frame> = other_dump.as_ref().map(|dir| {
@@ -1690,8 +1989,13 @@ mod tests {
                         size: (dw, dh),
                         used: (get("depth_used_width"), get("depth_used_height")),
                         made: std::time::Instant::now(),
+                        motion: None,
+                        jitter: [0.0; 2],
+                        mv_scale: [1.0; 2],
                     }),
                     eye: 3 - eye_of_dump.clamp(1, 2),
+                    stamp: 0,
+                    cam: None,
                 }
             });
             let mut value = 0u64;

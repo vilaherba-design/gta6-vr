@@ -130,9 +130,10 @@ source = "git+https://github.com/viper-community/viper?tag=v0.2.22#e05638128b362
 
 [[package]]
 name = "vivr_host"
-version = "0.5.15-hud"
+version = "0.5.21-hud"
 dependencies = [
  "blake3",
+ "cc",
  "openxr-sys",
  "viper-layout",
  "windows",

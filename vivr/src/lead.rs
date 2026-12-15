@@ -32,6 +32,10 @@ use crate::head::{qmul, rotate, Xform};
 pub const RELEVEL_M: f32 = 0.20;
 /// ... or this far to a side or ahead (m).
 pub const RELEVEL_SIDE_M: f32 = 0.30;
+/// (escala1) Upwards a smaller change is enough: standing straight is the highest the head stays,
+/// so an eye point taken from a bent or stumbling body (e.g. when the VR is turned on) comes back
+/// up to the standing head instead of staying low for the whole session.
+pub const RELEVEL_UP_M: f32 = 0.08;
 /// ... for at least this long (us), with the head bone held still at the new place (within
 /// `STEADY_M` of the smoothed one) all that time: a jump or a stumble goes away again.
 pub const RELEVEL_US: u64 = 700_000;
@@ -220,7 +224,10 @@ impl EyePoint {
                     let steady = (h - s).length() <= STEADY_M;
                     if !steady {
                         self.away_since = 0;
-                    } else if (s.z - a.z).abs() > RELEVEL_M || side > RELEVEL_SIDE_M {
+                    } else if (s.z - a.z).abs() > RELEVEL_M
+                        || s.z - a.z > RELEVEL_UP_M
+                        || side > RELEVEL_SIDE_M
+                    {
                         if self.away_since == 0 {
                             self.away_since = now_us.max(1);
                         } else if now_us.saturating_sub(self.away_since) >= RELEVEL_US {
@@ -609,7 +616,10 @@ pub unsafe fn pose_head(skel: usize, buf: usize, n: u32, arm: Option<[u16; 3]>, 
             low = z;
         }
     }
-    if low.is_finite() && low < 0.0 {
+    // (escala1) Not while this mod poses the body lower than the game's (crouching with the
+    // headset): the feet would read lower, the character's eyes higher, and the head scale would
+    // grow the deeper the player crouches (a loop that took the camera to the floor).
+    if low.is_finite() && low < 0.0 && !crate::body::posed_down() {
         C_FEET.store(low.to_bits(), Ordering::Relaxed);
     }
     if let Some([u, f, h]) = arm.filter(|a| a.iter().all(|b| u32::from(*b) < n)) {
@@ -864,6 +874,28 @@ mod tests {
             clamp_lean(Vec3::new(f32::NAN, 0.0, 0.0)),
             Vec3::new(0.0, 0.0, 0.0)
         ));
+    }
+
+    #[test]
+    fn an_eye_point_taken_low_comes_back_up_to_the_standing_head() {
+        let mut e = EyePoint::default();
+        // Taken from a body bent forward: 0.12 m low and 0.14 m ahead.
+        let bent = Vec3::new(0.0, 0.14, 0.42);
+        assert!(near(e.step(Some(bent), 0.0, 1).unwrap(), bent));
+        let stand = Vec3::new(0.0, 0.02, 0.54);
+        let mut t = 1u64;
+        for _ in 0..120 {
+            t += 16_000;
+            e.step(Some(stand), 0.016, t);
+        }
+        assert_eq!(e.relevels, 1);
+        assert!((e.anchor.unwrap().z - stand.z).abs() < 0.02);
+        // Down by the same 0.12 m (a lean of the game's own, not a stance): kept.
+        for _ in 0..120 {
+            t += 16_000;
+            e.step(Some(bent), 0.016, t);
+        }
+        assert_eq!(e.relevels, 1);
     }
 
     #[test]

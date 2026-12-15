@@ -71,6 +71,14 @@ static ORIG_SET: AtomicUsize = AtomicUsize::new(0);
 /// (right) in the low half.
 static RUMBLE: AtomicU32 = AtomicU32::new(0);
 
+/// (0.5.18) The player holds the aim (the pad's left trigger, on foot, the mod's menu closed;
+/// not the mod's own hold for walking sideways). For `aim_eye`.
+static AIMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn aiming() -> bool {
+    AIMING.load(Ordering::Relaxed)
+}
+
 struct Shared {
     /// B on foot is bullet time now (logged when it starts).
     focused: bool,
@@ -327,6 +335,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // No controllers: a real pad stays as it is, but for the aim the mod asks for. The
             // room step's push (a test with the simulated head and no pad) is given as a pad.
             if !((real_pad || step.is_some()) && (strafe || s.own_packets || step.is_some())) {
+                AIMING.store(
+                    on_foot && real_pad && (*state).pad.left_trigger > 128,
+                    Ordering::Relaxed,
+                );
                 s.last = None;
                 return;
             }
@@ -436,6 +448,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             merged.lx = sx;
             merged.ly = sy;
         }
+        AIMING.store(on_foot && !menu && merged.lt > 128, Ordering::Relaxed);
         if strafe && !menu {
             merged.lt = u8::MAX;
         }

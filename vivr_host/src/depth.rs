@@ -32,6 +32,8 @@ use crate::{guarded, log, render};
 /// Textures the copies go round (a copy is read by the headset thread within a frame or two of
 /// its present; it is written again this many upscalings later).
 pub(crate) const SLOTS: usize = 6;
+/// Descriptors per slot (0.5.19): depth SRV, motion SRV, depth UAV, motion UAV.
+const DESCS: usize = 4;
 /// Copies recorded and not yet seen submitted that are remembered.
 const MAX_PENDING: usize = 16;
 
@@ -49,6 +51,12 @@ pub(crate) struct Depth {
     /// When the copy was recorded: an old one is of a picture long gone (copies are made only
     /// while they are wanted, so the newest can be minutes old when they are wanted again).
     pub made: std::time::Instant,
+    /// (0.5.19, for PureDark AFW) the game's motion vectors of the same upscaling, copied in the
+    /// same pass (R16G16_FLOAT, same size as the depth; none: DLSS was given none), with the
+    /// jitter and the vectors' scale DLSS was given (NGX "Jitter.Offset.X/Y", "MV.Scale.X/Y").
+    pub motion: Option<ID3D12Resource>,
+    pub jitter: [f32; 2],
+    pub mv_scale: [f32; 2],
 }
 
 /// A copy older than this is not the depth of the picture presented now.
@@ -84,6 +92,8 @@ struct Gpu {
     heap: ID3D12DescriptorHeap,
     increment: usize,
     ring: Vec<ID3D12Resource>,
+    /// (0.5.19) The motion vectors' copies, one per depth slot.
+    motion_ring: Vec<ID3D12Resource>,
     ring_size: (u32, u32),
     next: usize,
 }
@@ -305,6 +315,14 @@ unsafe fn ngx_resource(params: *const c_void, name: &CStr, reversed: bool) -> Op
     (r == NGX_SUCCESS && method(out, 0).is_some()).then_some(out)
 }
 
+/// (0.5.19) A float of the map: the float `Get` is slot 9 (reversed) or 14.
+unsafe fn ngx_f32(params: *const c_void, name: &CStr, reversed: bool) -> Option<f32> {
+    type Get = unsafe extern "system" fn(*const c_void, *const c_char, *mut f32) -> u32;
+    let f: Get = std::mem::transmute(method(params, if reversed { 9 } else { 14 })?);
+    let mut out = 0f32;
+    (f(params, name.as_ptr(), &mut out) == NGX_SUCCESS).then_some(out)
+}
+
 unsafe fn ngx_u32(params: *const c_void, name: &CStr, reversed: bool) -> Option<u32> {
     type Get = unsafe extern "system" fn(*const c_void, *const c_char, *mut u32) -> u32;
     let f: Get = std::mem::transmute(method(params, if reversed { 11 } else { 12 })?);
@@ -316,13 +334,34 @@ unsafe fn ngx_u32(params: *const c_void, name: &CStr, reversed: bool) -> Option<
 
 const SHADER: &str = r#"
 Texture2D<float> src : register(t0);
+// (0.5.19) The motion vectors (a null view reads 0 when DLSS was given none).
+Texture2D<float2> mv : register(t1);
 RWTexture2D<float> dst : register(u0);
+RWTexture2D<float2> mvdst : register(u1);
 
 [numthreads(8, 8, 1)]
 void cs(uint3 id : SV_DispatchThreadID) {
     dst[id.xy] = src.Load(int3(id.xy, 0));
+    uint w, h;
+    mv.GetDimensions(w, h);
+    float2 v = (id.x < w && id.y < h) ? mv.Load(int3(id.xy, 0)) : float2(0, 0);
+    mvdst[id.xy] = all(isfinite(v)) ? clamp(v, -65504.0, 65504.0) : float2(0, 0);
 }
 "#;
+
+/// (0.5.19) The format a shader reads motion vectors of `format` with (none: not read).
+fn motion_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+    match format {
+        DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R16G16_TYPELESS => Some(DXGI_FORMAT_R16G16_FLOAT),
+        DXGI_FORMAT_R32G32_FLOAT | DXGI_FORMAT_R32G32_TYPELESS => Some(DXGI_FORMAT_R32G32_FLOAT),
+        DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R16G16B16A16_TYPELESS => {
+            Some(DXGI_FORMAT_R16G16B16A16_FLOAT)
+        }
+        DXGI_FORMAT_R16G16_SNORM => Some(DXGI_FORMAT_R16G16_SNORM),
+        DXGI_FORMAT_R16G16_UNORM => Some(DXGI_FORMAT_R16G16_UNORM),
+        _ => None,
+    }
+}
 
 /// The format a shader reads the depth plane of a texture of `format` with.
 fn depth_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
@@ -350,17 +389,17 @@ impl Gpu {
         let ranges = [
             D3D12_DESCRIPTOR_RANGE {
                 RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                NumDescriptors: 1,
+                NumDescriptors: 2,
                 BaseShaderRegister: 0,
                 RegisterSpace: 0,
                 OffsetInDescriptorsFromTableStart: 0,
             },
             D3D12_DESCRIPTOR_RANGE {
                 RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                NumDescriptors: 1,
+                NumDescriptors: 2,
                 BaseShaderRegister: 0,
                 RegisterSpace: 0,
-                OffsetInDescriptorsFromTableStart: 1,
+                OffsetInDescriptorsFromTableStart: 2,
             },
         ];
         let params = [D3D12_ROOT_PARAMETER {
@@ -396,7 +435,7 @@ impl Gpu {
         let heap: ID3D12DescriptorHeap = device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: (SLOTS * 2) as u32,
+                NumDescriptors: (SLOTS * DESCS) as u32,
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 NodeMask: 0,
             })
@@ -411,13 +450,17 @@ impl Gpu {
             heap,
             increment,
             ring: Vec::new(),
+            motion_ring: Vec::new(),
             ring_size: (0, 0),
             next: 0,
         })
     }
 
     unsafe fn ensure_ring(&mut self, width: u32, height: u32) -> Result<(), String> {
-        if self.ring.len() == SLOTS && self.ring_size == (width, height) {
+        if self.ring.len() == SLOTS
+            && self.motion_ring.len() == SLOTS
+            && self.ring_size == (width, height)
+        {
             return Ok(());
         }
         // Old textures may still be written by lists not yet run, and read by the headset thread:
@@ -425,6 +468,10 @@ impl Gpu {
         let old = std::mem::take(&mut self.ring);
         if !old.is_empty() {
             // Rather kept than freed under the card (a size change happens a few times a run).
+            std::mem::forget(old);
+        }
+        let old = std::mem::take(&mut self.motion_ring);
+        if !old.is_empty() {
             std::mem::forget(old);
         }
         let heap = D3D12_HEAP_PROPERTIES {
@@ -461,7 +508,27 @@ impl Gpu {
                 .map_err(|e| format!("CreateCommittedResource (depth copies): {e}"))?;
             ring.push(tex.ok_or("CreateCommittedResource gave no texture")?);
         }
+        let mdesc = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R16G16_FLOAT,
+            ..desc
+        };
+        let mut motion_ring = Vec::new();
+        for _ in 0..SLOTS {
+            let mut tex: Option<ID3D12Resource> = None;
+            self.device
+                .CreateCommittedResource(
+                    &heap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &mdesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    None,
+                    &mut tex,
+                )
+                .map_err(|e| format!("CreateCommittedResource (motion copies): {e}"))?;
+            motion_ring.push(tex.ok_or("CreateCommittedResource gave no texture")?);
+        }
         self.ring = ring;
+        self.motion_ring = motion_ring;
         self.ring_size = (width, height);
         self.next = 0;
         log!("depth: {SLOTS} textures of {width}x{height} for the copies");
@@ -544,10 +611,23 @@ unsafe fn copy_depth(
     let slot = gpu.next;
     gpu.next = (slot + 1) % SLOTS;
     let target = gpu.ring[slot].clone();
+    let motion_target = gpu.motion_ring[slot].clone();
     let mut cpu = gpu.heap.GetCPUDescriptorHandleForHeapStart();
-    cpu.ptr += slot * 2 * gpu.increment;
+    cpu.ptr += slot * DESCS * gpu.increment;
     let mut table = gpu.heap.GetGPUDescriptorHandleForHeapStart();
-    table.ptr += (slot * 2 * gpu.increment) as u64;
+    table.ptr += (slot * DESCS * gpu.increment) as u64;
+    // (0.5.19) The motion vectors DLSS is given, if any, in a format we read.
+    let motion_source = ngx_resource(params, c"MotionVectors", reversed)
+        .and_then(|p| {
+            windows::core::IUnknown::from_raw_borrowed(&p)
+                .and_then(|u| u.cast::<ID3D12Resource>().ok())
+        })
+        .and_then(|r| {
+            let d = r.GetDesc();
+            (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.SampleDesc.Count == 1)
+                .then_some(())?;
+            motion_view_format(d.Format).map(|f| (r, f, d))
+        });
     gpu.device.CreateShaderResourceView(
         &source,
         Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -579,28 +659,82 @@ unsafe fn copy_depth(
             },
         }),
         D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: cpu.ptr + 2 * gpu.increment,
+        },
+    );
+    // (0.5.19) t1: the motion vectors (or a null view), u1: their copy.
+    let mv_srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: motion_source
+            .as_ref()
+            .map_or(DXGI_FORMAT_R16G16_FLOAT, |m| m.1),
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                PlaneSlice: 0,
+                ResourceMinLODClamp: 0.0,
+            },
+        },
+    };
+    gpu.device.CreateShaderResourceView(
+        motion_source.as_ref().map(|m| &m.0),
+        Some(&mv_srv),
+        D3D12_CPU_DESCRIPTOR_HANDLE {
             ptr: cpu.ptr + gpu.increment,
+        },
+    );
+    gpu.device.CreateUnorderedAccessView(
+        &motion_target,
+        None,
+        Some(&D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R16G16_FLOAT,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_UAV {
+                    MipSlice: 0,
+                    PlaneSlice: 0,
+                },
+            },
+        }),
+        D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: cpu.ptr + 3 * gpu.increment,
         },
     );
 
     // Into the title's list, right where DLSS is about to read the same depth (so it is in a
     // state a compute shader reads it in). DLSS sets its own heaps, signature and pipeline after
     // this, and larp sets the title's again after DLSS.
-    glist.ResourceBarrier(&[transition(
-        &target,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-    )]);
+    glist.ResourceBarrier(&[
+        transition(
+            &target,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        ),
+        transition(
+            &motion_target,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        ),
+    ]);
     glist.SetDescriptorHeaps(&[Some(gpu.heap.clone())]);
     glist.SetComputeRootSignature(&gpu.root);
     glist.SetPipelineState(&gpu.pso);
     glist.SetComputeRootDescriptorTable(0, table);
     glist.Dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-    glist.ResourceBarrier(&[transition(
-        &target,
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-    )]);
+    glist.ResourceBarrier(&[
+        transition(
+            &target,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        ),
+        transition(
+            &motion_target,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        ),
+    ]);
 
     // The part of the texture the upscaler reads.
     let used_w = ngx_u32(params, c"DLSS.Render.Subrect.Dimensions.Width", reversed)
@@ -616,12 +750,29 @@ unsafe fn copy_depth(
         size: (width, height),
         used,
         made: std::time::Instant::now(),
+        motion: motion_source.as_ref().map(|_| motion_target.clone()),
+        jitter: [
+            ngx_f32(params, c"Jitter.Offset.X", reversed)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0),
+            ngx_f32(params, c"Jitter.Offset.Y", reversed)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0),
+        ],
+        mv_scale: [
+            ngx_f32(params, c"MV.Scale.X", reversed)
+                .filter(|v| v.is_finite() && *v != 0.0)
+                .unwrap_or(1.0),
+            ngx_f32(params, c"MV.Scale.Y", reversed)
+                .filter(|v| v.is_finite() && *v != 0.0)
+                .unwrap_or(1.0),
+        ],
     };
     COPIES.fetch_add(1, Ordering::Relaxed);
     if !st.logged_first {
         st.logged_first = true;
         log!(
-            "depth: the first copy is recorded: the depth DLSS reads is {width}x{height}, format {} (read as {}), {} of it in use; NGX's parameter map gives textures from method {}; submissions are {}",
+            "depth: the first copy is recorded: the depth DLSS reads is {width}x{height}, format {} (read as {}), {} of it in use; NGX's parameter map gives textures from method {}; submissions are {}; motion vectors {} (jitter {:?}, scale {:?})",
             desc.Format.0,
             view_format.0,
             match (used_w, used_h) {
@@ -629,7 +780,13 @@ unsafe fn copy_depth(
                 _ => "all".to_string(),
             },
             if reversed { 14 } else { 9 },
-            if EXECUTE_HOOKED.load(Ordering::Relaxed) { "watched" } else { "NOT watched (a copy counts at once)" }
+            if EXECUTE_HOOKED.load(Ordering::Relaxed) { "watched" } else { "NOT watched (a copy counts at once)" },
+            match motion_source.as_ref() {
+                Some((_, f, d)) => format!("{}x{} format {} (read as {})", d.Width, d.Height, d.Format.0, f.0),
+                None => "not given".to_string(),
+            },
+            depth.jitter,
+            depth.mv_scale
         );
     }
 

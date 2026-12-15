@@ -21,11 +21,14 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+mod afw;
+mod cam;
 mod capture;
 mod config;
 mod cuts;
 mod depth;
 mod dump;
+mod headfilter;
 mod holster;
 mod hooks;
 mod larpui;
@@ -33,6 +36,7 @@ mod loader;
 mod logger;
 mod manifest;
 mod math;
+mod pace;
 mod pad;
 mod padmap;
 mod render;
@@ -78,6 +82,10 @@ pub unsafe extern "system" fn DllMain(
             logger::init(HMODULE(module.0));
             log!("vivr_host {VERSION} loaded into {}", logger::exe_name());
             config::load(true);
+            // (0.5.19) The camera block the mod opens (only memory calls: allowed here).
+            if config::get().puredark && !cam::create() {
+                log!("puredark: could not make Local\\VivrCam1");
+            }
             hooks::install();
             titleui::install();
             loader::install();

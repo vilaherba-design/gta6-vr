@@ -328,6 +328,8 @@ unsafe fn before_present(this: *mut c_void, flags: u32) -> bool {
         return false;
     }
     guarded("the present hook", || crate::capture::on_present(this));
+    // (0.5.17) Frame lock (pace.rs): after the picture is taken, before the game presents.
+    crate::pace::wait(crate::config::get().fps_lock);
     true
 }
 

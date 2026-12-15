@@ -1340,6 +1340,27 @@ static N_LYING: AtomicU32 = AtomicU32::new(0);
 /// head's height; the furthest the game's head was from the kept one while following, and the
 /// lowest the game's pelvis was under the kept one.
 static NOW_STATE: AtomicU8 = AtomicU8::new(0);
+/// (escala1) Posed this much lower than the game's own (m), the body's feet are not the
+/// character's standing ones (lead.rs measures the character from them).
+pub const POSED_DOWN_M: f32 = 0.03;
+
+/// (escala1) This mod poses the body lower than the game would (the player crouches).
+pub fn posed_down() -> bool {
+    NOW_STATE.load(Ordering::Relaxed) == 1
+        && f32::from_bits(LAST_DROP.load(Ordering::Relaxed)) > POSED_DOWN_M
+}
+
+/// (escala2) Bent this much (radians) by this mod, the body is not standing as the game has it.
+pub const POSED_BENT_RAD: f32 = 0.17;
+
+/// (escala2) This mod poses the body away from the game's own: lowered or bent (the player
+/// crouches or leans). The head bone then follows the player, so it says nothing about the
+/// game's stance (lib.rs does not take the eye point anew from it then).
+pub fn posed_away() -> bool {
+    posed_down()
+        || (NOW_STATE.load(Ordering::Relaxed) == 1
+            && f32::from_bits(LAST_BEND.load(Ordering::Relaxed)).abs() > POSED_BENT_RAD)
+}
 static NOW_APPLIED: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 static NOW_KEPT_Z: AtomicU32 = AtomicU32::new(0);
 static MAX_GAME_OFF: AtomicU32 = AtomicU32::new(0);

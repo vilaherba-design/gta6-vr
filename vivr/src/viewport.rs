@@ -23,7 +23,7 @@
 use alloc::format;
 use alloc::string::String;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// The call that makes the main viewport and the function it calls (image offsets, 1.0.2.1).
 const CALL_RVA: usize = 0x4A2_4896;
@@ -86,6 +86,25 @@ const LIFT_M: f32 = 0.5;
 /// The headset's movement put on the frame's place (0.9.58, lead.rs): on or off, the offset in
 /// world metres (f32 bits), and how many calls it changed / refused.
 static OFF_ON: AtomicU32 = AtomicU32::new(0);
+/// 0.9.143 (larpvr_view): larp-vr moves the view itself: our offset and test swings are not put
+/// on it, and the heading it drew is kept for the recentre (`drawn_yaw`).
+static EXTERNAL: AtomicU32 = AtomicU32::new(0);
+static DRAWN_YAW: AtomicU32 = AtomicU32::new(0);
+static DRAWN_N: AtomicU64 = AtomicU64::new(0);
+static DRAWN_READ: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_external(on: bool) {
+    EXTERNAL.store(u32::from(on), Ordering::Release);
+}
+
+/// The heading of the newest frame drawn since the last call (radians, as `heading_of`), once.
+pub fn drawn_yaw() -> Option<f32> {
+    let n = DRAWN_N.load(Ordering::Acquire);
+    if n == 0 || DRAWN_READ.swap(n, Ordering::AcqRel) == n {
+        return None;
+    }
+    Some(f32::from_bits(DRAWN_YAW.load(Ordering::Relaxed)))
+}
 static OFF_V: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 static OFF_DONE: AtomicU64 = AtomicU64::new(0);
 static OFF_REFUSED: AtomicU64 = AtomicU64::new(0);
@@ -103,6 +122,86 @@ const GAME_MAGIC: u32 = 0x3147_5256;
 const STAMP_SEQ: usize = 32;
 const STAMP_FOV: usize = 36;
 const STAMP_COUNT: usize = 40;
+
+/// (0.9.143) The camera block for the host (`Local\\VivrCam1`, "VRC1", made by the host 0.5.19 or
+/// later; 0: not open): every frame built here, the camera it was drawn with (after the headset's
+/// offset and the eye's swing), so the host can make the other eye's picture from this one
+/// (PureDark AFW, idea from larp-vr, GPL-3.0). Header: 0 magic, 4 version, 8 newest count.
+/// Then `CAM_SLOTS` slots of `CAM_SLOT` bytes at `CAM_HEAD` + (count % CAM_SLOTS) * CAM_SLOT:
+/// 0 count (written last), 4 eye (0 none, 1 left, 2 right), 8 vertical fov (deg), 12 near,
+/// 16 far, 20 the VRP1 pose seq, 24..88 the frame's matrix (rows right, forward, up, place;
+/// world, Z up; 16 f32 as the game keeps them).
+static CAM_BLOCK: AtomicUsize = AtomicUsize::new(0);
+pub const CAM_MAGIC: u32 = 0x3143_5256; // "VRC1"
+pub const CAM_HEAD: usize = 16;
+pub const CAM_SLOT: usize = 96;
+pub const CAM_SLOTS: usize = 8;
+pub const CAM_SIZE: usize = CAM_HEAD + CAM_SLOT * CAM_SLOTS;
+const FRAME_NEAR: usize = 0x54;
+const FRAME_FAR: usize = 0x58;
+
+/// The host's camera block, once open (0: none).
+pub fn set_cam_block(base: usize) {
+    CAM_BLOCK.store(base, Ordering::Release);
+}
+
+/// Writes the frame's camera (as it will be drawn) into the host's camera block.
+///
+/// # Safety
+/// `frame` is the game's frame copy of the current call (at least 0x60 bytes).
+unsafe fn publish_cam(frame: usize, eye: u32, count: u32) {
+    let base = CAM_BLOCK.load(Ordering::Acquire);
+    if base == 0 || core::ptr::read_volatile(base as *const u32) != CAM_MAGIC || count == 0 {
+        return;
+    }
+    let slot = base + CAM_HEAD + (count as usize % CAM_SLOTS) * CAM_SLOT;
+    let w = |off: usize, v: u32| core::ptr::write_volatile((slot + off) as *mut u32, v);
+    // Mark the slot as being written (count 0), fill it, then the count with Release.
+    (*((slot) as *const AtomicU32)).store(0, Ordering::Release);
+    w(4, eye);
+    w(
+        8,
+        fov_degrees(core::ptr::read_unaligned((frame + FRAME_FOV) as *const f32)).to_bits(),
+    );
+    w(
+        12,
+        core::ptr::read_unaligned((frame + FRAME_NEAR) as *const u32),
+    );
+    w(
+        16,
+        core::ptr::read_unaligned((frame + FRAME_FAR) as *const u32),
+    );
+    w(20, APPLIED_SEQ.load(Ordering::Acquire));
+    for k in 0..16 {
+        w(
+            24 + k * 4,
+            core::ptr::read_unaligned((frame + k * 4) as *const u32),
+        );
+    }
+    (*((slot) as *const AtomicU32)).store(count, Ordering::Release);
+    (*((base + 8) as *const AtomicU32)).store(count, Ordering::Release);
+}
+
+/// (0.9.141) The game's published global camera (1.0.2.1): image +0x0A02CF40, a frame of rows
+/// right/forward/up/place, the place (3 f32) at +0x30. Hair and clothes (groom) are drawn with
+/// this camera, not with the frame the viewport is made from, so while the viewport's place is
+/// moved (the headset's 6DoF offset, the alternate eyes' swing) the same move is put here too, or
+/// the hair is drawn out of place or not at all. Idea from larp-vr (GPL-3,
+/// github.com/egaliTechnology/larp-vr, `crates/larp-hle/src/vrcam.rs`); this code is our own.
+const GLOBAL_CAM_RVA: usize = 0x0A02_CF40;
+const GLOBAL_CAM_POS: usize = 0x30;
+/// A place further than this from the world's origin is not a camera's: not written.
+const GLOBAL_CAM_MAX: f32 = 100_000.0;
+/// The setting `global_cam` (1: on, the default).
+static GLOBAL_ON: AtomicU32 = AtomicU32::new(1);
+/// What was last written there and the move it carried (f32 bits), if `GLOBAL_LAST` is 1; taken
+/// by `GLOBAL_BUSY` (a call that finds it taken leaves the global camera alone that time).
+static GLOBAL_BUSY: AtomicBool = AtomicBool::new(false);
+static GLOBAL_LAST: AtomicU32 = AtomicU32::new(0);
+static GLOBAL_WROTE: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static GLOBAL_DELTA: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static GLOBAL_WRITES: AtomicU64 = AtomicU64::new(0);
+static GLOBAL_REFUSED: AtomicU64 = AtomicU64::new(0);
 
 /// The host's game block, once open (0: none).
 pub fn set_game_block(base: usize) {
@@ -162,6 +261,8 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
             0
         };
         stamp(frame, eye);
+        // 0.9.142: synced eyes (the clock stands still for the right eye; synced.rs).
+        crate::synced::after_frame(eye);
         if WANT_DUMP.load(Ordering::Acquire) != 0 && DUMP_READY.load(Ordering::Acquire) == 0 {
             for (i, w) in DUMP_WORDS.iter().enumerate() {
                 // SAFETY: the game's local copy of the camera frame; 0x100 bytes stay inside
@@ -179,11 +280,18 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
         }
         // SAFETY: as above; the matrix is the first 0x40 bytes of the copy.
         let m = core::ptr::read_unaligned(frame as *const [f32; 16]);
+        let place_before = [m[12], m[13], m[14]];
         for (w, v) in SEEN_AT.iter().zip([m[12], m[13], m[14]]) {
             w.store(v.to_bits(), Ordering::Relaxed);
         }
         SEEN_N.fetch_add(1, Ordering::Relaxed);
-        if OFF_ON.load(Ordering::Acquire) != 0 {
+        let external = EXTERNAL.load(Ordering::Relaxed) != 0;
+        if external && (m[4].abs() + m[5].abs()) > 1e-4 {
+            let h = viper_rt::math::heading_of(viper_rt::math::Vec3::new(m[4], m[5], 0.0));
+            DRAWN_YAW.store(h.to_bits(), Ordering::Relaxed);
+            DRAWN_N.fetch_add(1, Ordering::Release);
+        }
+        if OFF_ON.load(Ordering::Acquire) != 0 && !external {
             let v: [f32; 3] =
                 core::array::from_fn(|k| f32::from_bits(OFF_V[k].load(Ordering::Relaxed)));
             match offset_by(m, v) {
@@ -197,7 +305,11 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
                 }
             }
         }
-        match TEST.load(Ordering::Relaxed) {
+        match if external {
+            TEST_OFF
+        } else {
+            TEST.load(Ordering::Relaxed)
+        } {
             TEST_OFF => {}
             t => {
                 // SAFETY: as above; only the matrix (0x40 bytes) is changed.
@@ -213,8 +325,97 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
                 }
             }
         }
+        // Everything this call added to the place (the headset's offset and the eye's swing).
+        // SAFETY: as above.
+        let after = core::ptr::read_unaligned(frame as *const [f32; 16]);
+        let delta: [f32; 3] = core::array::from_fn(|k| after[12 + k] - place_before[k]);
+        global_cam(delta);
+        // 0.9.143: the camera as drawn, for the host (same count as this frame's stamp).
+        publish_cam(frame, eye, STAMPS.load(Ordering::Relaxed));
     }
     IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
+}
+
+/// Puts this call's move of the viewport's place on the game's global camera too (see
+/// `GLOBAL_CAM_RVA`): the move of the call before is taken off first if the game has not
+/// written the camera since (its place is still what we wrote); no move: the last one is taken
+/// off and forgotten.
+fn global_cam(delta: [f32; 3]) {
+    let on = GLOBAL_ON.load(Ordering::Relaxed) != 0;
+    let moved = delta.iter().any(|v| *v != 0.0) && delta.iter().all(|v| v.is_finite());
+    if !moved && GLOBAL_LAST.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    if GLOBAL_BUSY.swap(true, Ordering::Acquire) {
+        return;
+    }
+    let base = viper_rt::hooks::game_base();
+    if base != 0 {
+        let at = base + GLOBAL_CAM_RVA + GLOBAL_CAM_POS;
+        if rw(at, 12) {
+            // SAFETY: `GLOBAL_BUSY` is ours; the system says the 12 bytes read and write.
+            unsafe { global_cam_at(at, if on && moved { Some(delta) } else { None }) };
+        } else {
+            GLOBAL_REFUSED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    GLOBAL_BUSY.store(false, Ordering::Release);
+}
+
+/// # Safety
+/// Only with `GLOBAL_BUSY` taken, and 12 bytes at `at` that read and write.
+unsafe fn global_cam_at(at: usize, delta: Option<[f32; 3]>) {
+    let mut g = core::ptr::read_unaligned(at as *const [f32; 3]);
+    if GLOBAL_LAST.load(Ordering::Relaxed) != 0 {
+        let wrote: [f32; 3] =
+            core::array::from_fn(|k| f32::from_bits(GLOBAL_WROTE[k].load(Ordering::Relaxed)));
+        let off: f32 = (0..3).map(|k| (g[k] - wrote[k]).abs()).sum();
+        if off < 1e-3 {
+            // The game has not written it since: our last move is still on it.
+            for (k, d) in GLOBAL_DELTA.iter().enumerate() {
+                g[k] -= f32::from_bits(d.load(Ordering::Relaxed));
+            }
+        }
+    }
+    let Some(d) = delta else {
+        GLOBAL_LAST.store(0, Ordering::Relaxed);
+        if global_place_ok(&g) {
+            core::ptr::write_unaligned(at as *mut [f32; 3], g);
+        }
+        return;
+    };
+    for k in 0..3 {
+        g[k] += d[k];
+    }
+    if !global_place_ok(&g) {
+        GLOBAL_LAST.store(0, Ordering::Relaxed);
+        GLOBAL_REFUSED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    core::ptr::write_unaligned(at as *mut [f32; 3], g);
+    for k in 0..3 {
+        GLOBAL_WROTE[k].store(g[k].to_bits(), Ordering::Relaxed);
+        GLOBAL_DELTA[k].store(d[k].to_bits(), Ordering::Relaxed);
+    }
+    GLOBAL_LAST.store(1, Ordering::Relaxed);
+    GLOBAL_WRITES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The three values are finite and within `GLOBAL_CAM_MAX` of the origin.
+fn global_place_ok(g: &[f32; 3]) -> bool {
+    g.iter().all(|v| v.is_finite() && v.abs() < GLOBAL_CAM_MAX)
+}
+
+/// `len` bytes at `addr` can be read and written (asked of the system).
+fn rw(addr: usize, len: usize) -> bool {
+    [addr, addr + len - 1]
+        .iter()
+        .all(|&a| viper_rt::sys::query(a).is_some_and(|r| r.readable() && r.writable()))
+}
+
+/// The setting `global_cam`: the viewport's moves are put on the game's global camera too.
+pub fn set_global_cam(on: bool) {
+    GLOBAL_ON.store(on as u32, Ordering::Relaxed);
 }
 
 /// The matrix with the test applied, if its first three rows are an orthonormal basis (rows of
@@ -328,7 +529,7 @@ pub fn seen() -> (Option<[f32; 3]>, u64) {
 
 pub fn offset_note() -> String {
     format!(
-        "headset movement on the viewport: {} (frames moved {}, refused {}, calls {}; frame test {} by file {}, changed {})",
+        "headset movement on the viewport: {} (frames moved {}, refused {}, calls {}; frame test {} by file {}, changed {}; global cam {} {} writes, {} refused; {})",
         if OFF_ON.load(Ordering::Relaxed) != 0 {
             "on"
         } else {
@@ -339,7 +540,11 @@ pub fn offset_note() -> String {
         SEEN_N.load(Ordering::Relaxed),
         TEST.load(Ordering::Relaxed),
         SWING_BY_FILE.load(Ordering::Relaxed),
-        TEST_DONE.load(Ordering::Relaxed)
+        TEST_DONE.load(Ordering::Relaxed),
+        if GLOBAL_ON.load(Ordering::Relaxed) != 0 { "on" } else { "off" },
+        GLOBAL_WRITES.load(Ordering::Relaxed),
+        GLOBAL_REFUSED.load(Ordering::Relaxed),
+        crate::synced::note()
     )
 }
 
@@ -570,6 +775,8 @@ pub fn take_dump() -> Option<String> {
 pub fn unload() {
     TEST.store(TEST_OFF, Ordering::Relaxed);
     OFF_ON.store(0, Ordering::Release);
+    global_cam([0.0; 3]);
+    crate::synced::unload();
     let page = PAGE_AT.swap(0, Ordering::AcqRel);
     if page == 0 {
         return;
@@ -598,6 +805,32 @@ mod tests {
         m[14] = 30.0;
         m[15] = 1.0;
         m
+    }
+
+    #[test]
+    fn the_global_cam_takes_off_its_last_move_before_the_next() {
+        let mut cam = [1.0f32, 2.0, 3.0];
+        let at = cam.as_mut_ptr() as usize;
+        GLOBAL_LAST.store(0, Ordering::Relaxed);
+        unsafe { global_cam_at(at, Some([0.5, 0.0, 0.0])) };
+        assert_eq!(cam, [1.5, 2.0, 3.0]);
+        unsafe { global_cam_at(at, Some([-0.25, 0.0, 0.1])) };
+        assert!((cam[0] - 0.75).abs() < 1e-6 && (cam[2] - 3.1).abs() < 1e-6);
+        // The game writes it again: nothing is taken off.
+        cam = [10.0, 20.0, 30.0];
+        unsafe { global_cam_at(at, Some([1.0, 0.0, 0.0])) };
+        assert_eq!(cam, [11.0, 20.0, 30.0]);
+        // No move: the last one comes off and is forgotten.
+        unsafe { global_cam_at(at, None) };
+        assert_eq!(cam, [10.0, 20.0, 30.0]);
+        assert_eq!(GLOBAL_LAST.load(Ordering::Relaxed), 0);
+        // A place that is not a camera's is not written.
+        cam = [f32::NAN, 0.0, 0.0];
+        unsafe { global_cam_at(at, Some([1.0, 0.0, 0.0])) };
+        assert!(cam[0].is_nan());
+        cam = [99_999.5, 0.0, 0.0];
+        unsafe { global_cam_at(at, Some([1.0, 0.0, 0.0])) };
+        assert_eq!(cam, [99_999.5, 0.0, 0.0]);
     }
 
     #[test]

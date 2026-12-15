@@ -57,6 +57,41 @@ pub(crate) struct Config {
     pub dead_zone: f32,
     /// The game's rumble in the controllers, 0 (off) to 1.
     pub vibration: f32,
+    /// (0.5.17) The game's presents held to 1/N of the headset's refresh (0: off; 2: half,
+    /// 3: a third). pace.rs.
+    pub fps_lock: u32,
+    /// (0.5.17) The picture fades to black over this part of its size at the edges (0: off,
+    /// up to 0.1). render.rs.
+    pub edge_fade: f32,
+    /// (0.5.18) The head pose given to the game is smoothed (One-Euro: still when the head is
+    /// still, no lag when it moves); the runtime still turns the picture to the real head.
+    /// headfilter.rs.
+    pub head_filter: bool,
+    /// (0.5.18) With `head_filter`: the position given to the game moves only once the head is
+    /// this far (metres, 0 to 0.05) from it (0: off).
+    pub head_dead_zone: f32,
+    /// (0.5.18) Each controller also gets this part of the other motor's rumble (0: as before,
+    /// left = low motor, right = high motor).
+    pub vibration_mix: f32,
+    /// (0.5.18) Depth stereo: the nearest depth of the 2 x 2 around each point (steadier edges
+    /// with the game's jittered depth). render.rs.
+    pub stereo_depth_nearest: bool,
+    /// (0.5.18) The picture is read with Catmull-Rom, or averaged over the source pixels that
+    /// fall in one headset pixel when it is made smaller. render.rs.
+    pub fine_filter: bool,
+    /// (0.5.18) Sharpening (CAS), 0 (off) to 1. render.rs.
+    pub sharpen: f32,
+    /// (0.5.19) With pure alternate eyes: the eye the game did not draw this frame for gets a
+    /// picture made by PureDark's AFW plugin (PDAFWPlugin.dll, UEVR AFW beta 6, downloaded by the
+    /// player into mods\) from this frame's picture, depth, motion vectors and camera (needs vivr
+    /// 0.9.143 or later for the camera). Off: its own last picture, as before. Read at start.
+    pub puredark: bool,
+    /// (0.5.19) The distance between the two cameras for PureDark, in metres (0: the headset's
+    /// IPD).
+    pub puredark_baseline: f32,
+    /// (0.5.18) Depth stereo, while aiming (the pad's left trigger, on foot): this eye (1 right,
+    /// -1 left) sees the game's picture unmoved, the other the whole parallax (0: off).
+    pub aim_eye: i32,
     /// The right grip reaches the game as RB (take cover); false: only the mod gets it.
     pub right_grip: bool,
     /// The left grip reaches the game as LB (weapon); false: only the mod gets it.
@@ -126,6 +161,10 @@ pub(crate) struct Config {
     pub ui_alpha: u32,
     /// Multiplies the interface's brightness on the panel.
     pub ui_brightness: f32,
+    /// (0.5.16) The game's centre reticle is left out of the panel (Ctrl+Alt+Num0), as a round
+    /// hole of `ui_reticle_size` (radius, in heights of the picture) in its middle.
+    pub ui_hide_reticle: bool,
+    pub ui_reticle_size: f32,
 }
 
 impl Config {
@@ -145,6 +184,17 @@ impl Config {
         controllers: true,
         dead_zone: 0.12,
         vibration: 1.0,
+        fps_lock: 0,
+        edge_fade: 0.0,
+        head_filter: true,
+        head_dead_zone: 0.01,
+        vibration_mix: 0.65,
+        stereo_depth_nearest: true,
+        fine_filter: true,
+        sharpen: 0.3,
+        puredark: false,
+        puredark_baseline: 0.0,
+        aim_eye: 0,
         right_grip: true,
         left_grip: true,
         b_bullet_time: true,
@@ -173,6 +223,8 @@ impl Config {
         ui_pixels: 1920,
         ui_alpha: 0,
         ui_brightness: 1.0,
+        ui_hide_reticle: true,
+        ui_reticle_size: 0.03,
     };
 }
 
@@ -296,6 +348,59 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 }
                 None => parse_f32(v, 0.0, 1.0).map(|x| c.vibration = x).is_some(),
             },
+            "edge_fade" | "borde_suave" => {
+                parse_f32(v, 0.0, 0.1).map(|x| c.edge_fade = x).is_some()
+            }
+            "head_filter" | "filtro_cabeza" => parse_bool(v).map(|x| c.head_filter = x).is_some(),
+            "head_dead_zone" | "zona_muerta_cabeza" => parse_f32(v, 0.0, 0.05)
+                .map(|x| c.head_dead_zone = x)
+                .is_some(),
+            "vibration_mix" | "mezcla_vibracion" => parse_f32(v, 0.0, 1.0)
+                .map(|x| c.vibration_mix = x)
+                .is_some(),
+            "stereo_depth_nearest" | "profundidad_cercana" => {
+                parse_bool(v).map(|x| c.stereo_depth_nearest = x).is_some()
+            }
+            "fine_filter" | "filtro_fino" => parse_bool(v).map(|x| c.fine_filter = x).is_some(),
+            "sharpen" | "nitidez" => parse_f32(v, 0.0, 1.0).map(|x| c.sharpen = x).is_some(),
+            "puredark" | "afw" => parse_bool(v).map(|x| c.puredark = x).is_some(),
+            "puredark_baseline" | "puredark_separacion" => parse_f32(v, 0.0, 0.2)
+                .map(|x| c.puredark_baseline = x)
+                .is_some(),
+            "aim_eye" | "ojo_apuntar" => match v.to_ascii_lowercase().as_str() {
+                "off" | "no" | "false" | "0" => {
+                    c.aim_eye = 0;
+                    true
+                }
+                "right" | "derecho" => {
+                    c.aim_eye = 1;
+                    true
+                }
+                "left" | "izquierdo" => {
+                    c.aim_eye = -1;
+                    true
+                }
+                _ => false,
+            },
+            "fps_lock" | "bloqueo_fps" => match v.to_ascii_lowercase().as_str() {
+                "off" | "no" | "false" | "0" | "1" => {
+                    c.fps_lock = 0;
+                    true
+                }
+                "half" | "mitad" | "2" => {
+                    c.fps_lock = 2;
+                    true
+                }
+                "third" | "tercio" | "3" => {
+                    c.fps_lock = 3;
+                    true
+                }
+                "4" => {
+                    c.fps_lock = 4;
+                    true
+                }
+                _ => false,
+            },
             "right_grip" | "agarre_derecho" => parse_bool(v).map(|x| c.right_grip = x).is_some(),
             "left_grip" | "agarre_izquierdo" => parse_bool(v).map(|x| c.left_grip = x).is_some(),
             "b_bullet_time" | "b_tiempo_bala" => {
@@ -375,6 +480,10 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "ui_brightness" => parse_f32(v, 0.2, 3.0)
                 .map(|x| c.ui_brightness = x)
                 .is_some(),
+            "ui_hide_reticle" => parse_bool(v).map(|x| c.ui_hide_reticle = x).is_some(),
+            "ui_reticle_size" => parse_f32(v, 0.0, 0.2)
+                .map(|x| c.ui_reticle_size = x)
+                .is_some(),
             "ui_pixels" => v
                 .parse::<u32>()
                 .ok()
@@ -429,7 +538,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
         if stamp.is_some() { "vivr_host.toml" } else { "defaults, no vivr_host.toml" },
         c.enabled,
         c.mode,
@@ -473,7 +582,14 @@ pub(crate) fn load(first: bool) {
         c.ui_pixels,
         c.ui_alpha,
         c.ui_brightness,
+        c.ui_hide_reticle,
+        c.ui_reticle_size,
         if runtime.is_empty() { "(the system's)" } else { runtime.as_str() }
+    );
+    crate::log!(
+        "settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD)",
+        c.puredark,
+        c.puredark_baseline
     );
 }
 
@@ -496,6 +612,8 @@ mod tests {
         assert!(!c.controllers && bad.is_empty());
         assert!((c.dead_zone - 0.2).abs() < 1e-6 && (c.vibration - 0.5).abs() < 1e-6);
         assert_eq!(parse("vibration = off").0.vibration, 0.0);
+        let (c, _, bad) = parse("puredark = si\npuredark_baseline = 0,064\n");
+        assert!(c.puredark && (c.puredark_baseline - 0.064).abs() < 1e-6 && bad.is_empty());
         assert_eq!(parse("").0.move_dir, MoveDir::Hand);
         assert_eq!(
             parse("direccion_paso = \"cabeza\"").0.move_dir,

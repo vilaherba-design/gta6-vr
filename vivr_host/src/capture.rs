@@ -54,6 +54,10 @@ pub(crate) struct Frame {
     pub ui: Option<Ui>,
     /// The eye the game's camera was moved to for this picture (0 none, 1 left, 2 right).
     pub eye: u8,
+    /// (0.5.19) The frame's stamp count (0: not known), and the camera the mod says it drew the
+    /// frame with (`cam.rs`; for PureDark AFW).
+    pub stamp: u32,
+    pub cam: Option<crate::cam::Cam>,
 }
 
 /// A copy of the game's interface (premultiplied alpha), in the same slot as its picture.
@@ -112,6 +116,8 @@ struct Sample {
     seq: u32,
     fov_deg: f32,
     eye: u8,
+    /// (0.5.19) The frame's stamp count in VRG1 (0: not known).
+    count: u32,
 }
 
 struct Gpu {
@@ -169,6 +175,10 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         chain.as_raw() as usize
     );
     shm::create();
+    // (0.5.19) The camera block the mod writes each frame's camera into (PureDark AFW).
+    if crate::config::get().puredark && !crate::cam::create() {
+        log!("puredark: could not make Local\\VivrCam1 (no cameras, so no PureDark)");
+    }
 
     // The headset thread works on the game's device: it learns of it (or of a new one) here.
     let mut device: Option<ID3D12Device> = None;
@@ -436,6 +446,7 @@ pub(crate) unsafe fn on_present(chain: *mut std::ffi::c_void) {
         seq: state.applied_seq,
         fov_deg: state.fov_deg,
         eye: 0,
+        count: 0,
     };
     cap.history[(cap.presents % HISTORY as u64) as usize] = sample;
     // Best: the mod's viewport hook names the pose (and the field of view) the newest built
@@ -466,6 +477,7 @@ pub(crate) unsafe fn on_present(chain: *mut std::ffi::c_void) {
                 sample.fov_deg
             },
             eye: f.eye,
+            count: f.count,
         }
     } else {
         let delay = u64::from(crate::config::delay_frames()).min(HISTORY as u64 - 1);
@@ -643,6 +655,12 @@ unsafe fn copy_frame(
         depth,
         ui,
         eye: then.eye,
+        stamp: then.count,
+        cam: if crate::config::get().puredark {
+            crate::cam::lookup(then.count)
+        } else {
+            None
+        },
     };
     // Published even if the headset thread holds the lock for a moment: the copy is already on
     // the queue, and that thread holds the lock for a few assignments only.

@@ -91,6 +91,7 @@ mod sharp;
 mod sidestep;
 mod snap;
 mod strafe;
+mod synced;
 mod twohand;
 mod viewport;
 mod vrmenu;
@@ -719,6 +720,16 @@ impl GameLink {
         self.base = v as usize;
         self.just_opened = true;
         viewport::set_game_block(self.base);
+        // 0.9.143: the host's camera block (host 0.5.19 or later; none with an older host).
+        let mut cam: alloc::vec::Vec<u16> = "Local\\VivrCam1".encode_utf16().collect();
+        cam.push(0);
+        let hc = unsafe { open(access, 0, cam.as_ptr()) };
+        if !hc.is_null() {
+            let vc = unsafe { map(hc, access, 0, 0, viewport::CAM_SIZE) };
+            if !vc.is_null() {
+                viewport::set_cam_block(vc as usize);
+            }
+        }
     }
 
     fn rd32(&self, off: usize) -> u32 {
@@ -1358,6 +1369,16 @@ struct Config {
     /// The player's height and arm length (m; 0: measure with Ctrl+Alt+C).
     player_height: f32,
     arm_length: f32,
+    /// (0.9.141) The viewport's moves (6DoF offset, alternate eyes) are put on the game's global
+    /// camera too, so hair and clothes are drawn in place (viewport.rs).
+    global_cam: bool,
+    /// 0.9.142: with the alternate eyes, the game's clock stands still for the right eye's
+    /// frame (both eyes show the same moment). Test, off by default (synced.rs).
+    synced_eyes: bool,
+    /// 0.9.143: inside larp-vr (it shows the game and turns the drawn view by the head itself):
+    /// our camera keeps only the body's heading, the head's turn is larp-vr's; the recentre
+    /// follows what larp-vr draws, and the viewport's place is not moved (larp-vr does 6DoF).
+    larpvr_view: bool,
     /// Snap turn (snap.rs): on foot with the headset, a flick of the right stick turns the view
     /// by this many degrees at once; 0 = the game's smooth turn.
     snap_turn: f32,
@@ -1467,6 +1488,9 @@ impl Config {
         eye_follow_fwd: 0.12,
         player_height: 0.0,
         arm_length: 0.0,
+        global_cam: true,
+        synced_eyes: false,
+        larpvr_view: false,
         snap_turn: 0.0,
         veh_cockpit: true,
         veh_tilt: 1.0,
@@ -1626,6 +1650,9 @@ impl Config {
             eye_follow_fwd: f32_setting(m, "eye_follow_fwd", 0.12, 0.0, 2.0),
             player_height: f32_setting(m, "player_height", 0.0, 0.0, 2.3),
             arm_length: f32_setting(m, "arm_length", 0.0, 0.0, 0.9),
+            global_cam: bool_setting(m, "global_cam", true),
+            synced_eyes: bool_setting(m, "synced_eyes", false),
+            larpvr_view: bool_setting(m, "larpvr_view", false),
             snap_turn: f32_setting(m, "snap_turn", 0.0, 0.0, 90.0),
             veh_cockpit: bool_setting(m, "veh_cockpit", true),
             veh_tilt: f32_setting(m, "veh_tilt", 1.0, 0.0, 1.0),
@@ -2045,6 +2072,12 @@ struct Frame {
     snap_note: Option<String>,
     game: GameLink,
     center_yaw: f32,
+    /// 0.9.144 (larpvr_view): whether larp-vr adds the head's turn to the drawn view now (it
+    /// does not while a trigger is held: its "aiming"), the votes towards changing that, and the
+    /// heading this camera was last given.
+    larp_adds: bool,
+    larp_votes: u8,
+    larp_set_yaw: Option<f32>,
     want_recenter: bool,
     simulate: bool,
     sim: [f32; 3], // yaw, pitch, roll
@@ -2265,6 +2298,9 @@ impl Frame {
             snap_note: None,
             game: GameLink::new(),
             center_yaw: 0.0,
+            larp_adds: true,
+            larp_votes: 0,
+            larp_set_yaw: None,
             want_recenter: true,
             simulate: false,
             sim: [0.0; 3],
@@ -2617,11 +2653,59 @@ impl Frame {
             }
             self.prev_gp = Some(body_yaw);
         }
+        // 0.9.143 (larpvr_view): the recentre follows the view larp-vr drew, so the hands and the
+        // body (headset_to_world) agree with it: drawn = body + head - centre.
+        // 0.9.144: larp-vr leaves the head's turn out while a trigger is held (its "aiming"):
+        // seen from the drawn heading against the one this camera was given (with or without
+        // the head's turn added); 3 frames in a row change the mode. Then this camera turns with
+        // the head itself (as without larp-vr) and the recentre is left alone.
+        if cfg.larpvr_view {
+            if let (Some(hy), Some(drawn)) = (head_yaw, viewport::drawn_yaw()) {
+                let rel = wrap_angle(hy - self.center_yaw);
+                if let Some(set) = self.larp_set_yaw.filter(|_| rel.abs() > 0.1) {
+                    let with = wrap_angle(drawn - (set + rel)).abs();
+                    let without = wrap_angle(drawn - set).abs();
+                    let says_adds = with < without;
+                    if says_adds != self.larp_adds && (with - without).abs() > 0.05 {
+                        self.larp_votes += 1;
+                        if self.larp_votes >= 3 {
+                            self.larp_adds = says_adds;
+                            self.larp_votes = 0;
+                            viper::log!(
+                                "vr larp-vr: {} (head {:.0} deg from the centre)",
+                                if says_adds {
+                                    "larp-vr turns the view by the head again"
+                                } else {
+                                    "larp-vr holds the view (trigger held): this camera turns with the head"
+                                },
+                                rel.to_degrees()
+                            );
+                        }
+                    } else {
+                        self.larp_votes = 0;
+                    }
+                }
+                if self.larp_adds {
+                    let want = wrap_angle(hy + body_yaw - drawn);
+                    let d = wrap_angle(want - self.center_yaw);
+                    self.center_yaw =
+                        wrap_angle(self.center_yaw + if d.abs() > 0.35 { d } else { d * 0.05 });
+                }
+            }
+        }
+        let larpvr = cfg.larpvr_view && self.larp_adds;
         let center_yaw = self.center_yaw;
         let make = |off: f32| {
             let vf = veh_frame.map(|b| car::turn_frame(b, off));
             let by = body_yaw + off;
             let rot = match (head, vf) {
+                // larp-vr adds the head's turn to whatever camera is drawn.
+                (Some(_), Some(b)) if larpvr => rotation_of(b),
+                (Some(_), None) if larpvr => Rotation {
+                    pitch: 0.0,
+                    roll: 0.0,
+                    yaw: by,
+                },
                 (Some(h), Some(b)) => car::compose_in(b, h, center_yaw, cfg.invert_roll),
                 (None, Some(b)) => rotation_of(b),
                 (Some(h), None) => compose(by, body_pitch, h, center_yaw, cfg.invert_roll),
@@ -2693,6 +2777,7 @@ impl Frame {
         let turned = rot.pitch.is_finite() && rot.yaw.is_finite() && rot.roll.is_finite();
         if turned {
             self.view_yaw = Some(rot.yaw);
+            self.larp_set_yaw = Some(rot.yaw);
             if let Err(Error::EntityGone) = cam.set_rotation(rot) {
                 // Destroyed under us (a load, another script): stop until the timer makes a new one.
                 self.unpublish();
@@ -3172,7 +3257,10 @@ impl Frame {
             let anchor = if following && self.eye.anchor.is_some() {
                 self.eye.anchor
             } else {
-                self.eye.step(head, edt, now_us)
+                // (escala2) Not from a body this mod bends or lowers: the head bone follows the
+                // player's own lean then, which the camera already gets (it took it twice).
+                self.eye
+                    .step(head.filter(|_| !body::posed_away()), edt, now_us)
             };
             if self.eye.relevels != before {
                 self.lead_note = Some(alloc::format!(
@@ -4461,6 +4549,17 @@ fn register(m: &mut Mod) {
     m.author("Axel")
         .description("VR: first-person camera that follows your head (Numpad0)");
     let config = Config::from_mod(m);
+    viewport::set_global_cam(config.global_cam);
+    synced::set_wanted(config.synced_eyes && !config.larpvr_view);
+    viewport::set_external(config.larpvr_view);
+    if config.larpvr_view {
+        viper::log!("vr: larpvr_view = true: larp-vr turns the view by the head and moves it (6DoF, eyes); this camera keeps the body's heading");
+    }
+    viper::log!(
+        "vr: settings global_cam={} synced_eyes={}",
+        config.global_cam,
+        config.synced_eyes
+    );
     holster::configure(
         bool_setting(m, "holster", true),
         bool_setting(m, "holster_instant", true),

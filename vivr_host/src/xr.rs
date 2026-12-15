@@ -428,6 +428,7 @@ const VK_INSERT: i32 = 0x2D;
 const VK_MULTIPLY: i32 = 0x6A;
 const VK_ADD: i32 = 0x6B;
 const VK_SUBTRACT: i32 = 0x6D;
+const VK_NUMPAD0: i32 = 0x60;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -443,9 +444,10 @@ enum Action {
     PanelToggle,
     PanelBigger,
     PanelSmaller,
+    ReticleToggle,
 }
 
-const KEYS: [(i32, Action, bool); 12] = [
+const KEYS: [(i32, Action, bool); 13] = [
     (VK_PRIOR, Action::DelayUp, false),
     (VK_NEXT, Action::DelayDown, false),
     (VK_LEFT, Action::Smaller, true),
@@ -458,6 +460,8 @@ const KEYS: [(i32, Action, bool); 12] = [
     (VK_MULTIPLY, Action::PanelToggle, false),
     (VK_ADD, Action::PanelBigger, true),
     (VK_SUBTRACT, Action::PanelSmaller, true),
+    // The same chord as the HUD mod's reticle key: both hide it, both show it.
+    (VK_NUMPAD0, Action::ReticleToggle, false),
 ];
 
 struct Keys {
@@ -571,6 +575,8 @@ struct Stats {
     alternate_with_own: u32,
     /// (0.5.12) Of those, drawn as pure alternate eyes (each eye its own picture).
     alternate_pure: u32,
+    /// (0.5.19) Of those, with the other eye made by PureDark AFW.
+    puredark: u32,
     flat_for_no_depth: u32,
     depth_copies: u64,
     depth_submitted: u64,
@@ -621,6 +627,12 @@ struct Session<'a> {
     game_fov_deg: f32,
     pose_published: bool,
     last_head_seq: u32,
+    /// (0.5.18) The head pose given to the game, smoothed (`head_filter`).
+    head_filter: crate::headfilter::HeadFilter,
+    /// (0.5.18) `aim_eye`: how far the parallax has moved to the other eye now (-1 to 1, slewed),
+    /// and when it was last moved.
+    aim_shift: f32,
+    aim_at: Option<Instant>,
     frame_no: u32,
     /// Showing the picture around the head (else the flat screen), and for how many pictures in
     /// a row the mod has said otherwise.
@@ -816,6 +828,9 @@ impl<'a> Session<'a> {
             game_fov_deg: 0.0,
             pose_published: false,
             last_head_seq: 0,
+            head_filter: crate::headfilter::HeadFilter::default(),
+            aim_shift: 0.0,
+            aim_at: None,
             frame_no: 0,
             vr: false,
             streak: 0,
@@ -1142,7 +1157,7 @@ impl<'a> Session<'a> {
             fov = [-half_h, half_h, half_v, -half_v];
             flags |= shm::FLAG_FOV;
         }
-        let pose = head.unwrap_or(Pose::IDENTITY);
+        let mut pose = head.unwrap_or(Pose::IDENTITY);
         // Out of focus (headset off, the runtime's menu) or just after a recentre, the head's
         // position means nothing for the player: the orientation still goes, the position not
         // (0.5.5).
@@ -1173,6 +1188,16 @@ impl<'a> Session<'a> {
             if placed && !hold {
                 flags |= shm::FLAG_POSITION;
             }
+        }
+        // (0.5.18) The pose given to the game (and remembered for its pictures) smoothed; the
+        // picture is sent with it and the runtime turns it to the real head. Held or lost: the
+        // filter starts again.
+        if cfg.head_filter && head.is_some() && !hold {
+            pose = self
+                .head_filter
+                .step(pose, placed, cfg.head_dead_zone, Instant::now());
+        } else {
+            self.head_filter.reset();
         }
         self.frame_no = self.frame_no.wrapping_add(1);
         let seq = shm::publish_pose(&shm::PoseSample {
@@ -1273,6 +1298,13 @@ impl<'a> Session<'a> {
                         c.ui_width
                     );
                 }
+                Action::ReticleToggle => {
+                    let c = config::update(|c| c.ui_hide_reticle = !c.ui_hide_reticle);
+                    log!(
+                        "hotkey: ui_hide_reticle = {} (to keep it, write it in vivr_host.toml)",
+                        c.ui_hide_reticle
+                    );
+                }
                 Action::StereoMore | Action::StereoLess => {
                     let c = config::update(|c| {
                         c.stereo_strength += if action == Action::StereoMore {
@@ -1311,6 +1343,10 @@ impl<'a> Session<'a> {
         let mapped = touch.map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
         pad::set(Some(mapped.unwrap_or_default()));
         let (low, high) = pad::rumble();
+        // (0.5.18) `vibration_mix`: each hand also gets part of the other motor (idea from larp-vr's
+        // rumble mix, GPL-3.0, github.com/egaliTechnology/larp-vr, crates/larp-gpu/src/vr/mod.rs).
+        let m = cfg.vibration_mix;
+        let (low, high) = (low.max(high * m), high.max(low * m));
         let strength = if touch.is_some() {
             [low * cfg.vibration, high * cfg.vibration]
         } else {
@@ -1595,6 +1631,17 @@ impl<'a> Session<'a> {
             fill_blur_px: cfg.stereo_fill_blur,
             alternate: cfg.stereo_alternate,
             pure: cfg.stereo_alternate && cfg.stereo_alternate_pure,
+            aim: self.aim_shift,
+            // (0.5.19) PureDark AFW: the cameras as far apart as the eyes (or as set).
+            afw_baseline: if cfg.puredark && cfg.stereo_alternate && cfg.stereo_alternate_pure {
+                if cfg.puredark_baseline > 0.0 {
+                    cfg.puredark_baseline
+                } else {
+                    self.ipd
+                }
+            } else {
+                0.0
+            },
         }
     }
 
@@ -1867,6 +1914,11 @@ impl<'a> Session<'a> {
         let look = UiLook {
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,
+            hide_center: if cfg.ui_hide_reticle {
+                cfg.ui_reticle_size
+            } else {
+                0.0
+            },
         };
         let ui_index = ui_handle.map(|_| (indices[handles.len() - 1], look));
         // (The frame taken may be newer than the one looked at above, and without an interface.)
@@ -1894,7 +1946,7 @@ impl<'a> Session<'a> {
                         }
                     }
                 }
-                self.renderer.draw_stereo(
+                let r = self.renderer.draw_stereo(
                     [indices[0], indices[1]],
                     frame,
                     other.as_ref(),
@@ -1902,7 +1954,13 @@ impl<'a> Session<'a> {
                     ui_index,
                     fence,
                     *value,
-                )
+                );
+                if self.renderer.warped() {
+                    // (0.5.19) PureDark made the other eye from this frame: both eyes have its pose.
+                    pure_pair = None;
+                    self.stats.puredark += 1;
+                }
+                r
             }
             Some((frame, fence, value)) => self
                 .renderer
@@ -2004,6 +2062,7 @@ impl<'a> Session<'a> {
             "xrWaitFrame",
             (api.wait_frame)(self.handle, std::ptr::null(), &mut state),
         )?;
+        crate::pace::set_period(state.predicted_display_period.as_nanos());
         check(
             "xrBeginFrame",
             (api.begin_frame)(self.handle, std::ptr::null()),
@@ -2062,6 +2121,22 @@ impl<'a> Session<'a> {
             self.ipd = ipd;
         }
         self.publish(&cfg, head, placed, eyes);
+        // (0.5.18) `aim_eye`: while aiming the parallax goes to the other eye over 120 ms (idea from
+        // larp-vr's aiming eye, GPL-3.0, github.com/egaliTechnology/larp-vr, vrstereo.hlsl).
+        {
+            let target = if cfg.aim_eye != 0 && crate::pad::aiming() {
+                cfg.aim_eye.signum() as f32
+            } else {
+                0.0
+            };
+            let dt = self
+                .aim_at
+                .map_or(0.0, |t| now.duration_since(t).as_secs_f32())
+                .min(0.1);
+            self.aim_at = Some(now);
+            let step = dt / 0.12;
+            self.aim_shift += (target - self.aim_shift).clamp(-step, step);
+        }
         self.hotkeys(&cfg);
         let cfg = config::get();
         let touch = self.read_controllers(&cfg)?;
@@ -2378,6 +2453,15 @@ impl<'a> Session<'a> {
                         f.map_or(0, |f| f.eye)
                     );
                 }
+            }
+            if cfg.puredark {
+                log!(
+                    "stats: puredark: {:.1} pictures/s with the other eye made from the same frame; plugin so far: {} made, {} reused, {} not made",
+                    s.puredark as f32 / secs,
+                    crate::afw::MADE.load(Ordering::Relaxed),
+                    crate::afw::REUSED.load(Ordering::Relaxed),
+                    crate::afw::REFUSED.load(Ordering::Relaxed)
+                );
             }
             if let Some((composites, left_out)) = larpui::counters() {
                 log!(

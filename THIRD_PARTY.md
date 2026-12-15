@@ -11,16 +11,29 @@
 | [VIper](https://github.com/viper-community/viper) (`viper-layout`, the mod link-block layout used by the loader) | GPL-3.0-or-later | `vivr_host` |
 | [windows](https://crates.io/crates/windows) | MIT OR Apache-2.0 | `vivr_host` |
 | [openxr-sys](https://crates.io/crates/openxr-sys) | MIT OR Apache-2.0 | `vivr_host` |
+| [blake3](https://crates.io/crates/blake3) | CC0-1.0 OR Apache-2.0 | `vivr_host` (HUD shader hashes) |
+| [cc](https://crates.io/crates/cc) (build only) | MIT OR Apache-2.0 | `vivr_host` |
+
+## Code copied from other projects
+
+| Code | From | Licence |
+|------|------|---------|
+| `vivr_host/cpp/pd.cpp`, `pd_list.inl`, `pd_prepare.inl` (bridge to PureDark's AFW plugin, changes listed at the top of `pd.cpp`) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.8, `crates/larp-gpu/src/vr/` | GPL-3.0 |
+
+PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
+releases: players who want it download it themselves; the host only loads the build with the
+SHA-256 pinned in `pd.cpp`.
 
 The host DLL runs inside the Xbox Series emulator [larp](https://github.com/larpcity/larp) (GPL-3.0),
 but does not link to it or include any of its code.
 
-## Projects we learned from (no code copied so far)
+## Projects we learned from
 
 | Project | Licence | Notes |
 |---------|---------|-------|
 | [Cyberpunk 2077 VR port](https://github.com/dariulone/cyberpunk-vr-port) | MIT | Frame/pose labelling, depth-based stereo (OSR). Code may be reused with its MIT notice. |
 | [FRIK, Fallout 4 VR Body](https://github.com/rollingrock/Fallout-4-VR-Body) | GPL-3.0 | Body placement, head hiding, smoothing. Compatible with this repo's licence; keep its notices if code is reused. |
+| [larp-vr](https://github.com/egaliTechnology/larp-vr) | GPL-3.0 | Moving the game's global camera with the eye (hair drawn from the right place), motion vectors for AFW. |
 | OFXR-Bridge, HIGGS, PLANCK | GPL-3.0 | Ideas only so far. |
 | VRIK (Skyrim VR), AFW | Closed source | Inspiration only. Never copy or decompile. |
 
