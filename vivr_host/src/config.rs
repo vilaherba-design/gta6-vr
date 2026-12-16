@@ -60,6 +60,11 @@ pub(crate) struct Config {
     /// (0.5.17) The game's presents held to 1/N of the headset's refresh (0: off; 2: half,
     /// 3: a third). pace.rs.
     pub fps_lock: u32,
+    /// (0.5.22) The lock counts the headset's own frames (xrWaitFrame) instead of a clock.
+    pub fps_lock_sync: bool,
+    /// (0.5.22) Texture samplers that already filter anisotropically are raised to 16x (sharper
+    /// roads and walls at an angle; read at start). hooks.rs.
+    pub aniso16: bool,
     /// (0.5.17) The picture fades to black over this part of its size at the edges (0: off,
     /// up to 0.1). render.rs.
     pub edge_fade: f32,
@@ -185,6 +190,8 @@ impl Config {
         dead_zone: 0.12,
         vibration: 1.0,
         fps_lock: 0,
+        fps_lock_sync: true,
+        aniso16: true,
         edge_fade: 0.0,
         head_filter: true,
         head_dead_zone: 0.01,
@@ -401,6 +408,10 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 }
                 _ => false,
             },
+            "fps_lock_sync" | "bloqueo_fps_casco" => {
+                parse_bool(v).map(|x| c.fps_lock_sync = x).is_some()
+            }
+            "aniso16" | "anisotropico16" => parse_bool(v).map(|x| c.aniso16 = x).is_some(),
             "right_grip" | "agarre_derecho" => parse_bool(v).map(|x| c.right_grip = x).is_some(),
             "left_grip" | "agarre_izquierdo" => parse_bool(v).map(|x| c.left_grip = x).is_some(),
             "b_bullet_time" | "b_tiempo_bala" => {

@@ -1,9 +1,9 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.145 · host 0.5.21 · HUD 0.2.2 · game build 1.0.2.1 only.
+Mod 0.9.149 · host 0.5.22 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 ### Install
 
-1. Download `gta6-vr-v0.9.145.zip` below.
+1. Download `gta6-vr-v0.9.149.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -13,7 +13,14 @@ Mod 0.9.145 · host 0.5.21 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-### New since 0.9.138
+### New since 0.9.145
+
+- **No more camera jerk when you pull a trigger on foot**: the game's own aim turn (about 15 degrees) is kept off the view (`aim_hold` in `vivr.toml`).
+- **Steadier frame pacing**: with `fps_lock`, the game is held to the headset's own frames instead of a clock (`fps_lock_sync`, on by default).
+- **Sharper roads and walls at an angle**: 16x anisotropic filtering (`aniso16`, on by default).
+- Experimental: vivr's body and arms inside larp-vr, with larp-vr showing the picture (`larpvr/` in the source: a bridge build of the host and a larp-vr patch). Not in the zip.
+
+### New in 0.9.145
 
 - **Sharper, steadier picture**: better scaling filter and light sharpening (`sharpen`, 0 to 1), steadier 3D edges, and the head position given to the game is smoothed when your head is still (`head_filter`), while the picture still turns with your real head.
 - **Hair and clothes drawn in the right place** with the headset's movement (`global_cam` in `vivr.toml`).

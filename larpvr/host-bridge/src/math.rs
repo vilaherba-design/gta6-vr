@@ -1,0 +1,334 @@
+//! Small pose maths in OpenXR's axes (+X right, +Y up, -Z ahead; quaternions x, y, z, w).
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pose {
+    pub q: [f32; 4],
+    pub p: [f32; 3],
+}
+
+impl Pose {
+    pub(crate) const IDENTITY: Pose = Pose {
+        q: [0.0, 0.0, 0.0, 1.0],
+        p: [0.0; 3],
+    };
+}
+
+/// `q` rotates `v`.
+pub(crate) fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    // v + 2w(u x v) + 2 u x (u x v), with u = (x, y, z)
+    let c1 = [
+        y * v[2] - z * v[1],
+        z * v[0] - x * v[2],
+        x * v[1] - y * v[0],
+    ];
+    let c2 = [
+        y * c1[2] - z * c1[1],
+        z * c1[0] - x * c1[2],
+        x * c1[1] - y * c1[0],
+    ];
+    [
+        v[0] + 2.0 * (w * c1[0] + c2[0]),
+        v[1] + 2.0 * (w * c1[1] + c2[1]),
+        v[2] + 2.0 * (w * c1[2] + c2[2]),
+    ]
+}
+
+/// The heading of `q` about +Y (radians, 0 = looking down -Z, positive to the left).
+pub(crate) fn yaw_of(q: [f32; 4]) -> f32 {
+    let f = rotate(q, [0.0, 0.0, -1.0]);
+    if f[0].abs() < 1e-6 && f[2].abs() < 1e-6 {
+        return 0.0; // looking straight up or down
+    }
+    (-f[0]).atan2(-f[2])
+}
+
+/// The heading of `q`'s forward (-Z) about +Y as [`yaw_of`] counts it, or `None` when that
+/// forward points nearly straight up or down (|y| > 0.9: its heading means nothing then).
+pub(crate) fn flat_yaw(q: [f32; 4]) -> Option<f32> {
+    let f = rotate(q, [0.0, 0.0, -1.0]);
+    let n = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+    if !n.is_finite() || n < 1e-6 || (f[1] / n).abs() > 0.9 {
+        return None;
+    }
+    Some((-f[0]).atan2(-f[2]))
+}
+
+/// The rotation by `yaw` about +Y.
+pub(crate) fn from_yaw(yaw: f32) -> [f32; 4] {
+    let (s, c) = (yaw * 0.5).sin_cos();
+    [0.0, s, 0.0, c]
+}
+
+pub(crate) fn is_unit(q: [f32; 4]) -> bool {
+    let n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    n.is_finite() && (n - 1.0).abs() < 0.01
+}
+
+/// The yaw-only pose a flat screen is hung from: where the head is, turned to where it looks.
+pub(crate) fn anchor_of(head: Pose) -> Pose {
+    Pose {
+        q: from_yaw(yaw_of(head.q)),
+        p: head.p,
+    }
+}
+
+/// The centre of a flat screen `distance` metres in front of `anchor`, facing it.
+pub(crate) fn screen_pose(anchor: Pose, distance: f32) -> Pose {
+    let ahead = rotate(anchor.q, [0.0, 0.0, -distance]);
+    Pose {
+        q: anchor.q,
+        p: [
+            anchor.p[0] + ahead[0],
+            anchor.p[1] + ahead[1],
+            anchor.p[2] + ahead[2],
+        ],
+    }
+}
+
+/// Tangents of the half angles (horizontal, vertical) a picture of `width` x `height` drawn with
+/// the field of view `fov_deg` (vertical, or horizontal with `horizontal`) covers, times `scale`.
+pub(crate) fn fov_tangents(
+    fov_deg: f32,
+    width: u32,
+    height: u32,
+    horizontal: bool,
+    scale: f32,
+) -> (f32, f32) {
+    let aspect = if width > 0 && height > 0 {
+        width as f32 / height as f32
+    } else {
+        16.0 / 9.0
+    };
+    let t = (fov_deg.clamp(10.0, 170.0).to_radians() * 0.5).tan();
+    let (th, tv) = if horizontal {
+        (t, t / aspect)
+    } else {
+        (t * aspect, t)
+    };
+    (th * scale, tv * scale)
+}
+
+/// How far sideways (as a part of the picture's width) one eye sees something at depth 1 (the
+/// near plane, `near` metres away) moved, in a picture whose half width is `th` (a tangent), with
+/// the eyes `ipd` metres apart. Something `z` metres away has the title's inverted depth
+/// `near / z`, and moves by that depth times this.
+///
+/// (One eye is `ipd / 2` to the side; at `z` that is `ipd / (2 z th)` of the half width, so
+/// `ipd / (4 z th)` of the width.)
+pub(crate) fn stereo_shift(ipd: f32, near: f32, th: f32) -> f32 {
+    if !(ipd > 0.0 && near > 0.0 && th > 0.0) {
+        return 0.0;
+    }
+    ipd / (4.0 * near * th)
+}
+
+/// `width` x `height` made to fit in `max_w` x `max_h`, keeping its shape.
+pub(crate) fn fit(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if width == 0 || height == 0 || max_w == 0 || max_h == 0 || (width <= max_w && height <= max_h)
+    {
+        return (width.max(1), height.max(1));
+    }
+    let k = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
+    (
+        ((width as f64 * k) as u32).max(1),
+        ((height as f64 * k) as u32).max(1),
+    )
+}
+
+/// DXGI formats the headset's swapchain may have, best first: R8G8B8A8_UNORM_SRGB,
+/// B8G8R8A8_UNORM_SRGB, R8G8B8A8_UNORM, B8G8R8A8_UNORM.
+pub(crate) const TARGET_FORMATS: [i64; 4] = [29, 91, 28, 87];
+
+pub(crate) fn choose_format(offered: &[i64]) -> Option<i64> {
+    TARGET_FORMATS.iter().copied().find(|f| offered.contains(f))
+}
+
+/// `a` then `b` applied first: the rotation `a * b`.
+pub(crate) fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+}
+
+/// Where `q` looks: heading about +Y (as `yaw_of`) and pitch (radians, positive up).
+pub(crate) fn look_of(q: [f32; 4]) -> (f32, f32) {
+    let f = rotate(q, [0.0, 0.0, -1.0]);
+    (yaw_of(q), f[1].clamp(-1.0, 1.0).asin())
+}
+
+/// The smallest signed difference `a - b` of two angles (radians).
+pub(crate) fn angle_diff(a: f32, b: f32) -> f32 {
+    let mut d = (a - b) % std::f32::consts::TAU;
+    if d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    } else if d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    d
+}
+
+/// A panel that floats in front of the head without being stuck to it: it keeps its direction
+/// (heading, pitch) until the head looks more than `follow` radians away from it, then glides
+/// back in front (`dt`: seconds since the last call). `follow` 0: always in front.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LazyFollow {
+    pub dir: Option<(f32, f32)>,
+    pub gliding: bool,
+}
+
+impl LazyFollow {
+    pub(crate) fn step(&mut self, head: (f32, f32), follow: f32, dt: f32) -> (f32, f32) {
+        let Some((yaw, pitch)) = self.dir else {
+            self.dir = Some(head);
+            return head;
+        };
+        if follow <= 0.0 {
+            self.dir = Some(head);
+            return head;
+        }
+        let dy = angle_diff(head.0, yaw);
+        let dp = head.1 - pitch;
+        if !self.gliding && (dy.abs() > follow || dp.abs() > follow * 0.75) {
+            self.gliding = true;
+        }
+        let out = if self.gliding {
+            // About a quarter of a second to get most of the way.
+            let k = 1.0 - (-dt.clamp(0.0, 0.2) / 0.12).exp();
+            let next = (yaw + dy * k, pitch + dp * k);
+            if dy.abs() < 1.5f32.to_radians() && dp.abs() < 1.5f32.to_radians() {
+                self.gliding = false;
+            }
+            next
+        } else {
+            (yaw, pitch)
+        };
+        self.dir = Some(out);
+        out
+    }
+}
+
+/// The centre of a panel `distance` metres from `eye` towards `dir` (heading, pitch), facing the
+/// eye, `up` metres above that line (along the panel's own up).
+pub(crate) fn panel_pose(eye: [f32; 3], dir: (f32, f32), distance: f32, up: f32) -> Pose {
+    let (s, c) = (dir.1 * 0.5).sin_cos();
+    let q = qmul(from_yaw(dir.0), [s, 0.0, 0.0, c]);
+    let o = rotate(q, [0.0, up, -distance]);
+    Pose {
+        q,
+        p: [eye[0] + o[0], eye[1] + o[1], eye[2] + o[2]],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    #[test]
+    fn yaw_turns_left() {
+        let q = from_yaw(std::f32::consts::FRAC_PI_2);
+        assert!(
+            close(rotate(q, [0.0, 0.0, -1.0]), [-1.0, 0.0, 0.0]),
+            "90 degrees left of -Z is -X"
+        );
+        assert!((yaw_of(q) - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!(yaw_of(Pose::IDENTITY.q).abs() < 1e-6);
+    }
+
+    #[test]
+    fn yaw_ignores_pitch() {
+        // 30 degrees up about +X, then 40 degrees left about +Y: q = yaw * pitch.
+        let (sp, cp) = (15f32.to_radians().sin(), 15f32.to_radians().cos());
+        let pitch = [sp, 0.0, 0.0, cp];
+        let yaw = from_yaw(40f32.to_radians());
+        let q = mul(yaw, pitch);
+        assert!((yaw_of(q) - 40f32.to_radians()).abs() < 1e-4);
+        assert!(is_unit(q));
+    }
+
+    #[test]
+    fn screen_hangs_in_front_of_where_the_head_looks() {
+        // Looking 90 degrees left (towards -X), tilted: the screen is 2 m towards -X, upright.
+        let tilt = mul(
+            from_yaw(std::f32::consts::FRAC_PI_2),
+            [0.2f32.sin(), 0.0, 0.0, 0.2f32.cos()],
+        );
+        let anchor = anchor_of(Pose {
+            q: tilt,
+            p: [1.0, 1.5, 0.0],
+        });
+        let s = screen_pose(anchor, 2.0);
+        assert!(close(s.p, [-1.0, 1.5, 0.0]), "{:?}", s.p);
+        assert!(close(rotate(s.q, [0.0, 1.0, 0.0]), [0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn tangents_follow_the_shape() {
+        let (th, tv) = fov_tangents(90.0, 1920, 1080, false, 1.0);
+        assert!((tv - 1.0).abs() < 1e-5 && (th - 16.0 / 9.0).abs() < 1e-4);
+        let (th, tv) = fov_tangents(90.0, 1920, 1080, true, 2.0);
+        assert!((th - 2.0).abs() < 1e-5 && (tv - 2.0 * 9.0 / 16.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stereo_shift_is_half_the_eyes_apart_over_the_width_seen() {
+        // 64 mm between the eyes, a picture 2 m wide at 1 m (th = 1): something 1 m away moves
+        // 32 mm of 2 m = 0.016 for one eye; with the near plane at 0.1 m its depth is 0.1.
+        let k = stereo_shift(0.064, 0.1, 1.0);
+        assert!((k * 0.1 - 0.016).abs() < 1e-6, "{k}");
+        assert_eq!(stereo_shift(0.0, 0.1, 1.0), 0.0);
+    }
+
+    #[test]
+    fn fits_and_formats() {
+        assert_eq!(fit(1920, 1080, 4096, 4096), (1920, 1080));
+        assert_eq!(fit(3840, 2160, 1920, 4096), (1920, 1080));
+        assert_eq!(choose_format(&[87, 28, 10]), Some(28));
+        assert_eq!(choose_format(&[10, 91]), Some(91));
+        assert_eq!(choose_format(&[10]), None);
+    }
+
+    fn mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+        let [ax, ay, az, aw] = a;
+        let [bx, by, bz, bw] = b;
+        [
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz,
+        ]
+    }
+
+    #[test]
+    fn panel_looks_where_asked() {
+        let q = qmul(from_yaw(0.5), [0.2f32.sin(), 0.0, 0.0, 0.2f32.cos()]);
+        let (y, p) = look_of(q);
+        assert!((y - 0.5).abs() < 1e-4 && (p - 0.4).abs() < 1e-4, "{y} {p}");
+        let pose = panel_pose([0.0, 1.0, 0.0], (0.0, 0.0), 2.0, 0.0);
+        assert!(close(pose.p, [0.0, 1.0, -2.0]));
+        assert!((angle_diff(3.0, -3.0) - (6.0 - std::f32::consts::TAU)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn panel_waits_then_glides() {
+        let mut f = LazyFollow::default();
+        assert_eq!(f.step((0.0, 0.0), 0.35, 0.011), (0.0, 0.0));
+        // A small look aside: the panel stays.
+        assert_eq!(f.step((0.2, 0.0), 0.35, 0.011), (0.0, 0.0));
+        // Past the limit: it glides, and ends in front.
+        let mut d = (0.0, 0.0);
+        for _ in 0..200 {
+            d = f.step((0.6, 0.0), 0.35, 0.011);
+        }
+        assert!((d.0 - 0.6).abs() < 0.03 && !f.gliding, "{d:?}");
+    }
+}

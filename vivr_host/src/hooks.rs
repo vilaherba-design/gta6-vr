@@ -313,9 +313,90 @@ unsafe fn on_swap_chain(chain: *mut c_void, device: *mut c_void) {
     if queue.GetDevice(&mut dev).is_ok() {
         if let Some(dev) = &dev {
             crate::titleui::host_device(dev);
+            if crate::config::get().aniso16 {
+                patch_method(
+                    dev.as_raw(),
+                    SLOT_CREATE_SAMPLER,
+                    hook_create_sampler as *const () as usize,
+                    "ID3D12Device::CreateSampler (16x anisotropic)",
+                );
+            }
         }
     }
     crate::capture::swap_chain_made(chain1, queue);
+}
+
+// --- (0.5.22) 16x anisotropic filtering ------------------------------------------------------------------
+//
+// Samplers made after the swap chain (the world's textures are loaded later) that already filter
+// anisotropically get MaxAnisotropy 16: sharper roads and walls seen at an angle in the headset.
+// Left as made: comparison and min/max samplers, flat LOD ranges and every other filter (a
+// changed filter on 3D/compute samplers can hang the GPU). Idea from larp-vr v0.9.13
+// (crates/larp-gpu/src/mip_bias.rs, GPL-3.0); this code is our own.
+
+/// `ID3D12Device::CreateSampler`.
+const SLOT_CREATE_SAMPLER: usize = 22;
+type CreateSampler = unsafe extern "system" fn(*mut c_void, *const SamplerDesc, usize);
+static ANISO_RAISED: AtomicUsize = AtomicUsize::new(0);
+static ANISO_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// `D3D12_SAMPLER_DESC`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct SamplerDesc {
+    filter: u32,
+    address: [u32; 3],
+    mip_lod_bias: f32,
+    max_anisotropy: u32,
+    comparison: u32,
+    border: [f32; 4],
+    min_lod: f32,
+    max_lod: f32,
+}
+
+/// The sampler with 16x, or None when it is kept as made.
+pub(crate) fn raise_aniso(d: &SamplerDesc) -> Option<SamplerDesc> {
+    let reduction = (d.filter >> 7) & 3;
+    // D3D12_COMPARISON_FUNC_NEVER is 1 (0 = none, accepted by newer runtimes).
+    let compares = d.comparison > 1;
+    if reduction != 0
+        || compares
+        || d.min_lod >= d.max_lod
+        || d.filter & 0x40 == 0
+        || d.max_anisotropy >= 16
+    {
+        return None;
+    }
+    Some(SamplerDesc {
+        max_anisotropy: 16,
+        ..*d
+    })
+}
+
+unsafe extern "system" fn hook_create_sampler(
+    this: *mut c_void,
+    desc: *const SamplerDesc,
+    at: usize,
+) {
+    let table = *(this as *const usize);
+    let Some(orig) =
+        original(table, SLOT_CREATE_SAMPLER).or_else(|| any_original(SLOT_CREATE_SAMPLER))
+    else {
+        return;
+    };
+    let orig: CreateSampler = std::mem::transmute(orig);
+    if !desc.is_null() {
+        let seen = ANISO_SEEN.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(up) = raise_aniso(&*desc) {
+            let n = ANISO_RAISED.fetch_add(1, Ordering::Relaxed) + 1;
+            if n == 1 || n % 5000 == 0 {
+                log!("aniso16: {n} samplers raised to 16x of {seen} made");
+            }
+            orig(this, &up, at);
+            return;
+        }
+    }
+    orig(this, desc, at)
 }
 
 thread_local! {
@@ -383,4 +464,41 @@ unsafe extern "system" fn hook_execute_command_lists(
     }
     let orig: ExecuteCommandLists = std::mem::transmute(orig);
     orig(this, count, lists)
+}
+
+#[cfg(test)]
+mod aniso_tests {
+    use super::{raise_aniso, SamplerDesc};
+
+    fn d(filter: u32, cmp: u32, aniso: u32) -> SamplerDesc {
+        SamplerDesc {
+            filter,
+            address: [1; 3],
+            mip_lod_bias: 0.0,
+            max_anisotropy: aniso,
+            comparison: cmp,
+            border: [0.0; 4],
+            min_lod: 0.0,
+            max_lod: 1000.0,
+        }
+    }
+
+    #[test]
+    fn only_plain_anisotropic_samplers_are_raised() {
+        assert_eq!(
+            raise_aniso(&d(0x55, 1, 4)).map(|x| x.max_anisotropy),
+            Some(16)
+        );
+        assert_eq!(
+            raise_aniso(&d(0x55, 0, 8)).map(|x| x.max_anisotropy),
+            Some(16)
+        );
+        assert!(raise_aniso(&d(0x15, 1, 1)).is_none()); // linear
+        assert!(raise_aniso(&d(0xd5, 5, 4)).is_none()); // comparison anisotropic
+        assert!(raise_aniso(&d(0x155, 1, 4)).is_none()); // minimum reduction
+        assert!(raise_aniso(&d(0x55, 1, 16)).is_none());
+        let mut flat = d(0x55, 1, 4);
+        flat.max_lod = 0.0;
+        assert!(raise_aniso(&flat).is_none());
+    }
 }

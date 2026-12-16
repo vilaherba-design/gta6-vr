@@ -846,7 +846,9 @@ pub(crate) fn on_hook_call(now_us: u64) {
     let open = OPEN.load(Ordering::Relaxed);
     let mut h = Held::default();
     if let Some((b, stick)) = controllers() {
-        h.combo = b[0] & BTN_STICK != 0 && b[1] & BTN_STICK != 0;
+        h.combo = b[0] & BTN_STICK != 0
+            && b[1] & BTN_STICK != 0
+            && (open || OWN_MENU.load(Ordering::Relaxed));
         if open {
             h.select = b[1] & BTN_FACE_LOW != 0;
             h.back = b[1] & BTN_FACE_HIGH != 0;
@@ -1554,10 +1556,107 @@ impl Menu {
         }
         self.calibration_done(g);
         self.render(g);
+        if !OWN_MENU.load(Ordering::Relaxed) {
+            self.follow_larpvr_arms(g);
+        }
+    }
+
+    /// (0.9.148) Inside larp-vr (`own_menu = false`): its F10 row "6DoF Motion Controls" chooses
+    /// whose arms move: 2 = vivr's (ours on), 0 or 1 = none or larp-vr's own (ours off). Read
+    /// from larp-vr's `%LOCALAPPDATA%\larp\vr_settings.ini` (`skeletal_ik`, saved at each change)
+    /// about every 1.5 s; an older larp-vr without the vivr choice leaves ours as set.
+    fn follow_larpvr_arms(&mut self, g: &Game<'_>) {
+        let n = ARMS_POLL.fetch_add(1, Ordering::Relaxed);
+        if n % 90 != 0 {
+            return;
+        }
+        let Some(dir) = local_app_data() else { return };
+        let Some(text) = read_text(&alloc::format!("{dir}\\larp\\vr_settings.ini")) else {
+            return;
+        };
+        let Some(v) = text.lines().find_map(|l| line_value(l, "skeletal_ik")) else {
+            return;
+        };
+        let want = v.trim() == "2";
+        if self.shared.borrow().config.arms != want {
+            self.shared.borrow_mut().config.arms = want;
+            let _ = FRAME.with(|f| f.config.arms = want);
+            viper::log!(
+                "vr arms: larp-vr's 6DoF Motion Controls = {} -> our arms {}",
+                v.trim(),
+                if want { "on" } else { "off" }
+            );
+        }
+        // (0.9.149) VR on by itself when the choice becomes vivr (and off when it leaves vivr),
+        // without Numpad0; only when the choice changes, so Numpad0 still works by hand. Until it
+        // has worked the choice is not taken as seen, so it is tried again at the next check.
+        let seen = if want { 2 } else { 1 };
+        if LARP_ARMS_SEEN.load(Ordering::Relaxed) == seen {
+            return;
+        }
+        let (on, pending_off) = {
+            let st = self.shared.borrow();
+            (st.enabled, st.pending_off)
+        };
+        if on == want {
+            LARP_ARMS_SEEN.store(seen, Ordering::Relaxed);
+            return;
+        }
+        // Turning on: never over a cutscene or a mission's/shop's camera (a second try would
+        // force it off), nor while the last turn-off finishes or the player is not in the world.
+        if want
+            && (pending_off
+                || g.cutscene_active()
+                || g.cameras_rendering()
+                || !g
+                    .player()
+                    .is_ok_and(|p| !p.death_state().is_ok_and(|d| d.is_dead())))
+        {
+            return;
+        }
+        match crate::toggle(g, &self.shared) {
+            Ok(()) => {
+                LARP_ARMS_SEEN.store(seen, Ordering::Relaxed);
+                viper::log!(
+                    "vr: VR {} by larp-vr's 6DoF Motion Controls",
+                    if want { "on" } else { "off" }
+                );
+            }
+            Err(e) => {
+                viper::log!("vr: VR on/off by larp-vr's choice: {e} (tried again in a moment)")
+            }
+        }
     }
 }
 
+/// (0.9.148) Ticks of the larp-vr arms check.
+static ARMS_POLL: AtomicU32 = AtomicU32::new(0);
+/// (0.9.149) What the arms check last saw (0 nothing yet, 1 not vivr, 2 vivr).
+static LARP_ARMS_SEEN: AtomicU32 = AtomicU32::new(0);
+
+type GetEnvironmentVariableW = unsafe extern "system" fn(*const u16, *mut u16, u32) -> u32;
+
+/// `%LOCALAPPDATA%`.
+fn local_app_data() -> Option<String> {
+    let get: GetEnvironmentVariableW = api!("GetEnvironmentVariableW" as GetEnvironmentVariableW);
+    let mut buf = [0u16; 520];
+    let n = unsafe {
+        get(
+            wide("LOCALAPPDATA").as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..n]))
+}
+
 static TOGGLE_KEY: AtomicBool = AtomicBool::new(false);
+/// (0.9.147) `own_menu = false`: this menu never opens (inside larp-vr its own F10 menu is used;
+/// both sticks pressed are left to the game).
+static OWN_MENU: AtomicBool = AtomicBool::new(true);
 
 /// Registers the menu's key and its timer.
 pub(crate) fn register(m: &mut Mod, shared: Shared) {
@@ -1578,7 +1677,17 @@ pub(crate) fn register(m: &mut Mod, shared: Shared) {
         };
         MENU_SIZE.store(v.to_bits(), Ordering::Relaxed);
     }
+    if let Some(v) = m.setting("own_menu") {
+        let off = matches!(
+            v.trim().trim_matches('"').to_ascii_lowercase().as_str(),
+            "false" | "no" | "0" | "off"
+        );
+        OWN_MENU.store(!off, Ordering::Relaxed);
+    }
     m.action("vr_menu", Chord::new(Key::M).ctrl().alt(), |_| {
+        if !OWN_MENU.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         TOGGLE_KEY.store(true, Ordering::Relaxed);
         Ok(())
     });

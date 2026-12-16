@@ -6,7 +6,7 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: early and experimental (mod 0.9.145, host 0.5.21, HUD 0.2.2).**
+> **Status: early and experimental (mod 0.9.149, host 0.5.22, HUD 0.2.2).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
@@ -41,6 +41,9 @@ the folder `<game>\mods\viper_vr\` to `vivr\` to keep the settings saved from th
 (calibration).
 
 **How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md).
+
+**larp-vr**: vivr's body and arms can also run inside [larp-vr](https://github.com/egaliTechnology/larp-vr),
+with larp-vr showing the picture. Experimental; see [`larpvr/`](larpvr/README.md).
 
 ## How it works
 

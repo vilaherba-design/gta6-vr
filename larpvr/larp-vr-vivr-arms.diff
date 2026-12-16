@@ -1,0 +1,200 @@
+diff --git a/apps/larp/src/hooks.rs b/apps/larp/src/hooks.rs
+index 85b49b8..f125ebe 100644
+--- a/apps/larp/src/hooks.rs
++++ b/apps/larp/src/hooks.rs
+@@ -3542,7 +3542,7 @@ extern "system" fn render_attachment(entity:usize,out:*mut [[f32;4];4],flag:u8)-
+     let original:extern "system" fn(usize,*mut [[f32;4];4],u8)->u8=
+         unsafe{std::mem::transmute(PROP_MATRIX.load(Ordering::Acquire))};
+     let result=original(entity,out,flag);
+-    if result!=0 && larp_gpu::vr::tracked_hands()!=0 {
++    if result!=0 && larp_gpu::vr::larp_arms() {
+         let lookup:extern "system" fn(u32)->usize =
+             unsafe{std::mem::transmute(PROP_LOOKUP.load(Ordering::Acquire))};
+         unsafe{larp_hle::arm_ik::attached(entity,out,lookup)};
+diff --git a/crates/larp-gpu/src/vr/comfort.rs b/crates/larp-gpu/src/vr/comfort.rs
+index f8ec0af..0290f7e 100644
+--- a/crates/larp-gpu/src/vr/comfort.rs
++++ b/crates/larp-gpu/src/vr/comfort.rs
+@@ -18,7 +18,17 @@ option!(PACING_TRACE, pacing_trace, set_pacing_trace, 1);
+ option!(HUD_FOLLOW, hud_follow, set_hud_follow, 2);
+ option!(AFW_NEAR, afw_near, set_afw_near, 5);
+ option!(HYBRID_FILL, hybrid_fill, set_hybrid_fill, 1);
+-option!(TRACKED_HANDS, tracked_hands, set_tracked_hands, 1);
++option!(TRACKED_HANDS, tracked_hands, set_tracked_hands, 2);
++/// `6DoF Motion Controls` = 1: larp-vr's own arm IK (first person).
++pub fn larp_arms() -> bool {
++    tracked_hands() == 1
++}
++/// `6DoF Motion Controls` = 2: an external body mod (vivr) moves the arms; larp-vr's arm IK and
++/// motion aim stay off and the camera mode is left alone. Saved as `skeletal_ik = 2` in
++/// vr_settings.ini, which the mod reads.
++pub fn external_arms() -> bool {
++    tracked_hands() == 2
++}
+ static TIER: AtomicU32 = AtomicU32::new(0);
+ pub fn adaptive_tier() -> u32 {
+     TIER.load(Relaxed).min(limit(adaptive_lod()))
+diff --git a/crates/larp-gpu/src/vr/mod.rs b/crates/larp-gpu/src/vr/mod.rs
+index 31215ae..345cc46 100644
+--- a/crates/larp-gpu/src/vr/mod.rs
++++ b/crates/larp-gpu/src/vr/mod.rs
+@@ -16,7 +16,7 @@ mod stereo;
+ mod prediction;
+ pub use prediction::{camera_prediction,set_camera_prediction,observe_camera};
+ mod comfort;
+-pub use comfort::{adaptive_tier, adaptive_lod, set_adaptive_lod, pacing_trace, set_pacing_trace, hud_follow, set_hud_follow, afw_near, set_afw_near, hybrid_fill, set_hybrid_fill, tracked_hands, set_tracked_hands};
++pub use comfort::{larp_arms, external_arms, adaptive_tier, adaptive_lod, set_adaptive_lod, pacing_trace, set_pacing_trace, hud_follow, set_hud_follow, afw_near, set_afw_near, hybrid_fill, set_hybrid_fill, tracked_hands, set_tracked_hands};
+ mod pd;
+ mod ahead;
+ pub(crate) mod cadence;
+@@ -3015,7 +3015,7 @@ fn vr_worker_thread(device: ID3D12Device, mailbox: Arc<VrMailbox>, src_max_dim:
+             ref_pos = Some(head_pos);
+             hold_pos = head_pos;
+         }
+-        if tracked_hands()!=0 || IK_LIVE.load(Ordering::Relaxed) {
++        if larp_arms() || IK_LIVE.load(Ordering::Relaxed) {
+             update_grips(&cs,raw_head_pos,head_q,head_on && frame.position_valid && frame.orientation_valid && cs.active);
+         }
+         let period_ns = DISPLAY_PERIOD_NS.load(Ordering::Relaxed);
+@@ -3030,7 +3030,7 @@ fn vr_worker_thread(device: ID3D12Device, mailbox: Arc<VrMailbox>, src_max_dim:
+             let gain = head_gain();
+             let in_veh = in_vehicle();
+             // Motion aim only while LT (left trigger) is held.
+-            let gun_aiming = !in_veh && motion_controls() && cs.right_aim_valid && cs.left_trigger > 0.15;
++            let gun_aiming = !in_veh && motion_controls() && !external_arms() && cs.right_aim_valid && cs.left_trigger > 0.15;
+             let mut dy_head = 0.0f32;
+             let mut dp_head = 0.0f32;
+             if let Some((ly, lp)) = last_ypr {
+@@ -3084,7 +3084,7 @@ fn vr_worker_thread(device: ID3D12Device, mailbox: Arc<VrMailbox>, src_max_dim:
+                         hand[1] + dir[1] * AIM_DIST_M,
+                         hand[2] + dir[2] * AIM_DIST_M,
+                     ];
+-                    let axis = if tracked_hands()!=0 && !third_person_active() && cs.active {
++                    let axis = if larp_arms() && !third_person_active() && cs.active {
+                         attachment_axis()
+                     } else { None };
+                     if let Some([want_r,want_u]) = look_target(axis,target) {
+@@ -3760,7 +3760,7 @@ fn vr_worker_thread(device: ID3D12Device, mailbox: Arc<VrMailbox>, src_max_dim:
+             // as the image. Preserve the measured position during camera movement.
+             let show = head_on && !overlay_open && !in_veh_now && motion_controls();
+             let sampled = AIM_RETICLE_ACTIVE.load(Ordering::Acquire);
+-            let attached = tracked_hands() != 0 && !third_person_active() && cs.active
++            let attached = larp_arms() && !third_person_active() && cs.active
+                 && attachment_axis().is_some();
+             flags |= marker_flags(show,sampled,attached);
+             let (reticle_tx,reticle_ty) = if flags & F_RETICLE != 0 {
+@@ -4505,7 +4505,7 @@ fn wrist_tilt() -> XrQuaternionf {
+ }
+ 
+ fn update_grips(cs:&VrControllerState,center:[f32;3],head:XrQuaternionf,live:bool){
+-    let active=live && tracked_hands()!=0 && !in_vehicle() && !third_person_active();
++    let active=live && larp_arms() && !in_vehicle() && !third_person_active();
+     let inv=q_conj(q_norm(q_mul(head,q_from_z_roll(-quat_to_ypr(head).2))));
+     let hands=cs.grips.map(|pose|{
+         let pose=pose?;
+diff --git a/crates/larp-hle/src/arm_ik.rs b/crates/larp-hle/src/arm_ik.rs
+index d58648f..d4cdc7a 100644
+--- a/crates/larp-hle/src/arm_ik.rs
++++ b/crates/larp-hle/src/arm_ik.rs
+@@ -120,16 +120,16 @@ pub fn camera(cam: Matrix) {
+     if base == 0 {
+         return;
+     }
+-    if vr::tracked_hands() == 0 && INSTANCE.load(Relaxed) == 0 {
++    if !vr::larp_arms() && INSTANCE.load(Relaxed) == 0 {
+         return;
+     }
+-    let frame = if vr::tracked_hands() != 0 && crate::firstperson::on() && !vr::in_vehicle() {
++    let frame = if vr::larp_arms() && crate::firstperson::on() && !vr::in_vehicle() {
+         capture(base, cam)
+     } else {
+         None
+     };
+     static SAMPLES: AtomicUsize = AtomicUsize::new(0);
+-    if vr::tracked_hands() != 0 && SAMPLES.fetch_add(1, Relaxed) % 180 == 0 {
++    if vr::larp_arms() && SAMPLES.fetch_add(1, Relaxed) % 180 == 0 {
+         vr::log_msg(&format!(
+             "vr: IK camera first_person={} on_foot={} tracking={} targets={:?} matched={} rendered={}",
+             crate::firstperson::on(),
+@@ -781,7 +781,7 @@ fn primary(instance: usize, out: usize) -> bool {
+ /// Called only for a live title palette build. The returned guard must remain
+ /// on this thread until that build completes, then be dropped immediately.
+ pub unsafe fn before(s: usize, out: usize) -> Option<Restore> {
+-    if vr::tracked_hands() == 0 || s < 65536 {
++    if !vr::larp_arms() || s < 65536 {
+         return None;
+     }
+     let instance = INSTANCE.load(Acquire);
+@@ -1581,7 +1581,7 @@ impl Wrist {
+ /// Called on the title's attachment thread with its verified record lookup,
+ /// a live entity, and a successfully populated world transform.
+ pub unsafe fn attached(entity: usize, out: *mut Matrix, lookup: extern "system" fn(u32) -> usize) {
+-    if vr::tracked_hands() == 0
++    if !vr::larp_arms()
+         || entity < 65536
+         || out.is_null()
+         || !crate::firstperson::on()
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+index 4704ae6..5537289 100644
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -258,9 +258,9 @@ fn vr_choices(s: &State, r: VrRow) -> Vec<String> {
+         VrRow::WristPitch => (-18..=18).map(|i| match i {
+             0 => "Auto (0 deg)".into(), _ => format!("{:+} deg", i*5)
+         }).collect(),
+-        VrRow::TrackedHands => vec!["Off".into(), if larp_gpu::vr::tracked_hands()!=0 && !crate::firstperson::on() {
++        VrRow::TrackedHands => vec!["Off".into(), if larp_gpu::vr::larp_arms() && !crate::firstperson::on() {
+             "Paused (third person)".into()
+-        } else { "On (first person)".into() }],
++        } else { "On (first person)".into() }, "vivr (body mod arms)".into()],
+         VrRow::FgHalfLock => {
+             // Live from the headset: Quest 3 runs 72/80/90/96/100/120/144 Hz.
+             let at = |div: f32| match larp_gpu::vr::display_hz() {
+@@ -446,6 +446,18 @@ fn vr_apply(s: &mut State, r: VrRow, idx: usize) {
+         VrRow::HybridFill => vr::set_hybrid_fill(idx as u32),
+         VrRow::WristPitch => vr::set_wrist_pitch_deg(idx.min(36) as i32*5-90),
+         VrRow::TrackedHands => {
++            if idx == 2 {
++                // vivr's arms need First Person (the camera at the head), as larp-vr's own do.
++                if let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson) {
++                    change(s,o,Some(1));
++                }
++                // vivr: its arms, its aim with the gun in the hand; larp-vr's IK and motion aim off.
++                vr::set_motion_controls(false);
++                vr::set_tracked_hands(2);
++                s.menu.note = Some("vivr moves the arms (needs vivr in mods). First Person on, Motion Controls off.".into());
++                vr::save_settings();
++                return;
++            }
+             if idx != 0 {
+                 if let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson) {
+                     change(s,o,Some(1));
+@@ -549,7 +561,7 @@ fn vr_row_meta(r: VrRow) -> (&'static str, &'static str) {
+         VrRow::AfwNear => ("Disable AFW up close", "PureDark AFW with or without DLSS FG. Keep the real eye image inside this distance. Reduces hand trails but may add judder."),
+         VrRow::HybridFill => ("Hybrid edge fill (experimental)", "Native AFW fallback only. Look for background at stereo edges using both eyes. PureDark output is unchanged."),
+         VrRow::WristPitch => ("Wrist Pitch", "Adjust both hands relative to the OpenXR pointing pose. Negative tilts down, positive tilts up. Only affects skeletal IK and its visible attachments."),
+-        VrRow::TrackedHands => ("6DoF Motion Controls", "Enables First Person and tracks both arms on foot. Third Person pauses tracking. Controller aiming is separate."),
++        VrRow::TrackedHands => ("6DoF Motion Controls", "On: larp-vr's arms (First Person, both arms on foot; Third Person pauses tracking). vivr: the vivr mod's body, arms, guns in the hands and hand aim (larp-vr's arm IK and Motion Controls off)."),
+         VrRow::FgHalfLock => ("FPS Lock (Refresh Divider)", "Caps the game's real FPS to the headset's live refresh divided by 2 or 3, read from OpenXR at any rate (72/80/90/96/100/120/144 Hz). 1/2 suits 2x frame generation or ASW; 1/3 suits 3x frame generation (e.g. OFXR Bridge). The game's own Frame-rate cap (60) still applies above it."),
+         VrRow::FoveatedDlss => ("CheekyFoveated DLSS", "Runs NGX DLSS/DLAA only on the eye-tracked/center fovea subrect for large GPU savings."),
+         VrRow::DlssNr => ("Cheeky DLSS-NR", "Optional NGX Neural Rendering sharpening/denoising pass inside the fovea."),
+@@ -2103,7 +2115,7 @@ mod tests {
+             (VrRow::CameraPrediction,"camera_prediction",1),
+             (VrRow::AfwNear,"afw_near",5),
+             (VrRow::HybridFill,"hybrid_fill",1),
+-            (VrRow::TrackedHands,"skeletal_ik",1),
++            (VrRow::TrackedHands,"skeletal_ik",2),
+         ] {
+             assert_eq!(vr_current_idx(s,row),0);
+             assert_eq!(vr_choices(s,row).len(),max+1);
+@@ -2113,6 +2125,10 @@ mod tests {
+                 let saved=std::fs::read_to_string(root.join("larp/vr_settings.ini")).unwrap();
+                 assert!(saved.contains(&format!("{key} = {i}\n")));
+                 assert_eq!(vr::stereo_mode(),2);
++                if key == "skeletal_ik" && i == 2 {
++                    assert!(crate::firstperson::on());
++                    assert!(!vr::motion_controls());
++                }
+             }
+         }
+         vr_apply(s, VrRow::HandMarkers, 1);

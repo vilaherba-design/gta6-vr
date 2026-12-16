@@ -191,6 +191,15 @@ const SHOT_HOLD_US: u64 = 1_500_000;
 /// bits, and when (us).
 static HAND_YAW: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static HAND_US: AtomicU64 = AtomicU64::new(0);
+/// 0.9.146 (`aim_hold`): how long after a trigger goes down the game's own camera turn is kept
+/// off the view (us), a trigger counting as down from this far, the right stick at rest below
+/// this push and for this long (us), and a larger turn in one call taken as a jump of another
+/// kind (radians), left alone.
+const AIM_HOLD_US: u64 = 1_000_000;
+const AIM_TRIGGER_ON: f32 = 0.5;
+const AIM_STICK_REST: f32 = 0.15;
+const AIM_STICK_QUIET_US: u64 = 300_000;
+const AIM_MAX_STEP: f32 = 1.2;
 static EASE_US: AtomicU64 = AtomicU64::new(0);
 /// How fast the body comes round: the time constant of the easing (s).
 const TORSO_TAU_S: f32 = 0.18;
@@ -1400,6 +1409,10 @@ struct Config {
     /// Sitting down, the view comes round with the body at most this fast (degrees a second;
     /// 0 = only as the head turns).
     veh_sit_turn: f32,
+    /// 0.9.146: on foot, the game's own turn of its camera right after a trigger is pressed (its
+    /// aim, about 15 degrees) is kept off the view (the view stays; it comes round as the head
+    /// turns, as after getting out of a vehicle). false = as before.
+    aim_hold: bool,
 }
 
 fn f32_setting(m: &Mod, key: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -1500,6 +1513,7 @@ impl Config {
         veh_keep_view: true,
         veh_turn_gain: 0.15,
         veh_sit_turn: 90.0,
+        aim_hold: true,
         hand_turn: true,
         fingers: true,
         finger_flip: false,
@@ -1662,6 +1676,7 @@ impl Config {
             veh_keep_view: bool_setting(m, "veh_keep_view", true),
             veh_turn_gain: f32_setting(m, "veh_turn_gain", 0.15, 0.0, 0.4),
             veh_sit_turn: f32_setting(m, "veh_sit_turn", 90.0, 0.0, 360.0),
+            aim_hold: bool_setting(m, "aim_hold", true),
         }
     }
 
@@ -2190,6 +2205,14 @@ struct Frame {
     aligning_since: u64,
     prev_gp: Option<f32>,
     car_turn_us: u64,
+    /// 0.9.146 (`aim_hold`): a trigger held at the last call, when one last went down (us; 0
+    /// never), when the right stick was last pushed (us), the game camera's heading at the last
+    /// call, and the turn kept off the view since the trigger went down (radians).
+    aim_trig: bool,
+    aim_down_us: u64,
+    aim_stick_us: u64,
+    aim_prev_gp: Option<f32>,
+    aim_kept: f32,
 }
 
 /// See [`Frame::mv`].
@@ -2367,6 +2390,11 @@ impl Frame {
             aligning_since: 0,
             prev_gp: None,
             car_turn_us: 0,
+            aim_trig: false,
+            aim_down_us: 0,
+            aim_stick_us: 0,
+            aim_prev_gp: None,
+            aim_kept: 0.0,
         }
     }
 
@@ -2531,6 +2559,61 @@ impl Frame {
         Some(true)
     }
 
+    /// 0.9.146 (`aim_hold`): on foot with the headset, for [`AIM_HOLD_US`] after a trigger goes
+    /// down and with the right stick at rest (and not just let go), a turn of the game's camera
+    /// is the game's own aim, not the player's: it goes into `car_off`, so the view stays where
+    /// it looked (the offset then comes off as the head turns, `car::gain`).
+    fn aim_hold_tick(&mut self, now_us: u64, gp_yaw: f32, can: bool) {
+        let now_ms = now_us / 1000;
+        let trig = self.hands.read(now_ms).is_some_and(|h| {
+            h.buttons
+                .iter()
+                .any(|b| b.is_some_and(|b| b.trigger > AIM_TRIGGER_ON))
+        });
+        if trig && !self.aim_trig {
+            self.aim_down_us = now_us.max(1);
+            self.aim_kept = 0.0;
+        }
+        self.aim_trig = trig;
+        if self
+            .hands
+            .right_stick(now_ms)
+            .is_some_and(|x| x.abs() > AIM_STICK_REST)
+        {
+            self.aim_stick_us = now_us;
+        }
+        let open = self.aim_down_us != 0 && now_us.saturating_sub(self.aim_down_us) < AIM_HOLD_US;
+        if !open && self.aim_down_us != 0 {
+            if self.aim_kept.abs() > 0.01 {
+                viper::log!(
+                    "vr aim hold: the game's camera turned {:.1} deg by itself after the trigger; kept off the view ({:.1} deg left to come round as the head turns)",
+                    self.aim_kept.to_degrees(),
+                    self.car_off.to_degrees()
+                );
+            }
+            self.aim_down_us = 0;
+            self.aim_kept = 0.0;
+        }
+        let on_foot = self.target.is_some_and(|t| t.on_foot);
+        let quiet = now_us.saturating_sub(self.aim_stick_us) > AIM_STICK_QUIET_US;
+        if let Some(p) = self.aim_prev_gp {
+            let d = wrap_angle(gp_yaw - p);
+            if self.config.aim_hold
+                && open
+                && can
+                && on_foot
+                && quiet
+                && self.aligning_since == 0
+                && d.is_finite()
+                && d.abs() < AIM_MAX_STEP
+            {
+                self.car_off = wrap_angle(self.car_off - d);
+                self.aim_kept += d;
+            }
+        }
+        self.aim_prev_gp = gp_yaw.is_finite().then_some(gp_yaw);
+    }
+
     /// Turns the camera: body from the gameplay camera (`gp`: the mouse), head on top.
     fn update(&mut self, now_us: u64, gp: Rotation) {
         let Some(cam) = self.cam else { return };
@@ -2627,6 +2710,11 @@ impl Frame {
             self.car_off = car::gain(self.car_off, wrap_angle(a - b), cfg.veh_turn_gain);
         }
         self.prev_head_yaw = head_yaw;
+        self.aim_hold_tick(
+            now_us,
+            body_yaw,
+            head.is_some() && stick_x.is_none() && veh_frame.is_none(),
+        );
         // Sitting down, the view comes round with the body as it turns to the seat: never
         // further from the vehicle's front than the body is, and no faster than `veh_sit_turn`.
         let call_dt = if self.car_turn_us == 0 {
@@ -4674,6 +4762,7 @@ fn register(m: &mut Mod) {
         config.veh_turn_gain,
         config.veh_sit_turn
     );
+    viper::log!("vr aim hold: aim_hold={}", config.aim_hold);
     DOT_ON.store(config.aim_dot.is_some(), Ordering::Relaxed);
     DOT_SCALE.store(config.aim_dot_scale.to_bits(), Ordering::Relaxed);
     DOT_FAR.store(config.aim_dot_far.to_bits(), Ordering::Relaxed);
