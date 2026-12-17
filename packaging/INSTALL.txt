@@ -28,6 +28,7 @@ You need:
    Ctrl+Alt+M (or hold both thumbsticks in) = VR menu.
 
 How to play (controls, VR menu, settings): GUIDE.md
+Linux (VODKA under Proton, WiVRn instead of Virtual Desktop): LINUX.md and play_vr_vodka.sh.
 
 Uninstall: delete those files from bin\mods\.
 Logs for bug reports: <larp>\bin\mods\vivr_host.log and vivr.log (in bin\mods\ or <game>\mods\).
