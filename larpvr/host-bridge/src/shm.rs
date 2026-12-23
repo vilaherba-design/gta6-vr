@@ -70,6 +70,9 @@ pub(crate) const GAME_ROOM_STEP: u32 = 1 << 7;
 /// VRG1 flag (mod 0.9.127, car.rs): VR is on, the player sits in a vehicle and the mod's menu is
 /// closed: the controllers drive with the left stick, the right hand aims and shoots (pad.rs).
 pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
+/// VRG1 flag (mod 0.9.150, fist.rs): on foot with empty hands, VR on, the arms on and the mod's
+/// menu closed: the triggers make fists, a fast swing of a closed hand is a punch (RT).
+pub(crate) const GAME_FISTS: u32 = 1 << 9;
 
 static POSE: AtomicUsize = AtomicUsize::new(0);
 static GAME: AtomicUsize = AtomicUsize::new(0);

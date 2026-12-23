@@ -27,6 +27,7 @@ mod config;
 mod cuts;
 mod depth;
 mod dump;
+mod fist;
 mod headfilter;
 mod holster;
 mod hooks;

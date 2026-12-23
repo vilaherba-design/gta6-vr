@@ -60,6 +60,8 @@ gun shoots where it points in your hand.
   hand on a pistol). It takes hold by itself and lets go when you move it away.
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
   back under the gun.
+- **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
+  (`fists = false` in `vivr.toml` turns it off). New in 0.9.150, not tested in the headset yet.
 - **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu:
   Game > "Aim dot").
 
@@ -86,7 +88,8 @@ gun shoots where it points in your hand.
 | Ctrl+Alt+Num1 | HUD for the headset on / off (HUD mod) |
 | Ctrl+Alt+Num2 / Num3 | HUD smaller / bigger |
 | Ctrl+Alt+Num8 / Num5 | HUD up / down |
-| Ctrl+Alt+Num4 | Centre reticle on / off |
+| Ctrl+Alt+Num0 | Centre reticle on / off |
+| Ctrl+Alt+Num4 / Num6 | HUD left / right |
 
 The other Ctrl/Shift + numpad keys are developer tests: avoid them while playing.
 
@@ -120,6 +123,7 @@ hand only for things the menu doesn't have (each line is explained in the file):
 | Problem | Try this |
 |---------|----------|
 | Nothing in the headset | Connect Virtual Desktop before starting the game; check `vivr_host.dll` is in `bin\mods`. |
+| The Quest controllers do nothing (VODKA) | VODKA is reading pads through `SDL3.dll`. Start it with `play_vr_vodka.cmd`, or set the environment variable `LARP_SDL=0` (VODKA 0.7.7 or newer), or move `SDL3.dll` out of the VODKA folder. |
 | The picture shakes or doubles | Frame generation off in larp (F10). |
 | The world feels too big or zoomed | Menu > Picture: turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
 | Hands or body don't fit you | Menu > Body > Calibrate, then fine-tune Body > Arm length with a tape measure. |

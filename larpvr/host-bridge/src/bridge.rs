@@ -56,6 +56,8 @@ static REAL_GET_VEC2: AtomicUsize = AtomicUsize::new(0);
 static REAL_LOCATE_VIEWS: AtomicUsize = AtomicUsize::new(0);
 static REAL_LOCATE_SPACE: AtomicUsize = AtomicUsize::new(0);
 static REAL_SYNC: AtomicUsize = AtomicUsize::new(0);
+static REAL_APPLY_HAPTIC: AtomicUsize = AtomicUsize::new(0);
+static REAL_STOP_HAPTIC: AtomicUsize = AtomicUsize::new(0);
 
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -234,6 +236,11 @@ unsafe extern "system" fn hook_gipa(
         b"xrGetActionStateVector2f" => swap(&REAL_GET_VEC2, hook_get_vec2 as *const () as usize),
         b"xrLocateViews" => swap(&REAL_LOCATE_VIEWS, hook_locate_views as *const () as usize),
         b"xrSyncActions" => swap(&REAL_SYNC, hook_sync as *const () as usize),
+        // (puente.3) The punches' buzz on top of larp-vr's rumble (fist.rs).
+        b"xrApplyHapticFeedback" => {
+            swap(&REAL_APPLY_HAPTIC, hook_apply_haptic as *const () as usize)
+        }
+        b"xrStopHapticFeedback" => swap(&REAL_STOP_HAPTIC, hook_stop_haptic as *const () as usize),
         // Not wrapped: kept to locate the grips ourselves.
         b"xrLocateSpace" => REAL_LOCATE_SPACE.store(f as usize, Ordering::SeqCst),
         _ => {}
@@ -553,6 +560,13 @@ unsafe fn publish(v: &[xr::View], view_flags: u64, space: xr::Space, time: xr::T
     let right_stick = sticks.get("right_stick").copied();
     let left_stick = sticks.get("left_stick").copied();
     shm::publish_hands(&hands, right_stick, left_stick, true, t, seq, frame);
+    // (puente.3) Fists: a fast swing of a closed hand is a punch (fist.rs).
+    let placed = |h: &shm::Hand| (h.flags & shm::HAND_POSITION != 0).then_some(h.pos);
+    crate::fist::frame(
+        (flags & shm::FLAG_POSITION != 0).then_some(pos),
+        [placed(&hands[0]), placed(&hands[1])],
+        [hands[0].trigger, hands[1].trigger],
+    );
     // For walking where the left hand points (`move_dir = hand`).
     let head_yaw = if flags & shm::FLAG_ORIENTATION != 0 {
         crate::math::flat_yaw(orient)
@@ -611,8 +625,100 @@ unsafe extern "system" fn hook_sync(
     let r = real(session, info);
     if r.into_raw() >= 0 {
         crate::guarded("the bridge's pad", || after_sync(session));
+        crate::guarded("the bridge's punch buzz", || punch_buzz(session));
     }
     r
+}
+
+// --- The punches' buzz (puente.3, fist.rs) -----------------------------------------------------------
+
+/// Which hand (0 left, 1 right) a haptic action of larp-vr's is, by its name.
+fn haptic_hand(action: xr::Action) -> Option<usize> {
+    with_seen(
+        |s| match s.actions.get(&action.into_raw()).map(String::as_str) {
+            Some("left_haptic") => Some(0),
+            Some("right_haptic") => Some(1),
+            _ => None,
+        },
+    )
+}
+
+/// Starts a new punch's buzz in its controller (larp-vr's haptic action for that hand).
+unsafe fn punch_buzz(session: xr::Session) {
+    let (new, dur) = crate::fist::take_new_buzz();
+    let apply = REAL_APPLY_HAPTIC.load(Ordering::SeqCst);
+    if !new.iter().any(|b| *b) || apply == 0 {
+        return;
+    }
+    let apply: pfn::ApplyHapticFeedback = std::mem::transmute(apply);
+    for (k, name) in ["left_haptic", "right_haptic"].iter().enumerate() {
+        let Some(action) = new[k]
+            .then(|| with_seen(|s| s.by_name.get(*name).copied()))
+            .flatten()
+        else {
+            continue;
+        };
+        let info = xr::HapticActionInfo {
+            ty: xr::StructureType::HAPTIC_ACTION_INFO,
+            next: std::ptr::null(),
+            action: xr::Action::from_raw(action),
+            subaction_path: xr::Path::NULL,
+        };
+        let vib = xr::HapticVibration {
+            ty: xr::StructureType::HAPTIC_VIBRATION,
+            next: std::ptr::null(),
+            duration: xr::Duration::from_nanos(dur.as_nanos() as i64),
+            frequency: xr::FREQUENCY_UNSPECIFIED,
+            amplitude: crate::fist::BUZZ,
+        };
+        let r = apply(session, &info, (&vib as *const xr::HapticVibration).cast());
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            log!(
+                "puente larp-vr: first punch buzz ({} hand, result {})",
+                if k == 0 { "left" } else { "right" },
+                r.into_raw()
+            );
+        }
+    }
+}
+
+/// larp-vr's rumble: while a punch buzzes in that controller, at least the punch's strength.
+unsafe extern "system" fn hook_apply_haptic(
+    session: xr::Session,
+    info: *const xr::HapticActionInfo,
+    feedback: *const xr::HapticBaseHeader,
+) -> xr::Result {
+    let real: pfn::ApplyHapticFeedback =
+        std::mem::transmute(REAL_APPLY_HAPTIC.load(Ordering::SeqCst));
+    if !info.is_null()
+        && !feedback.is_null()
+        && (*feedback).ty == xr::StructureType::HAPTIC_VIBRATION
+    {
+        if let Some(k) = haptic_hand((*info).action) {
+            if crate::fist::buzzing()[k] {
+                let mut v = *(feedback as *const xr::HapticVibration);
+                if v.amplitude < crate::fist::BUZZ {
+                    v.amplitude = crate::fist::BUZZ;
+                    return real(session, info, (&v as *const xr::HapticVibration).cast());
+                }
+            }
+        }
+    }
+    real(session, info, feedback)
+}
+
+/// larp-vr stopping its rumble does not cut a punch's buzz short.
+unsafe extern "system" fn hook_stop_haptic(
+    session: xr::Session,
+    info: *const xr::HapticActionInfo,
+) -> xr::Result {
+    let real: pfn::StopHapticFeedback =
+        std::mem::transmute(REAL_STOP_HAPTIC.load(Ordering::SeqCst));
+    if !info.is_null() && haptic_hand((*info).action).is_some_and(|k| crate::fist::buzzing()[k]) {
+        return xr::Result::SUCCESS;
+    }
+    real(session, info)
 }
 
 /// Reads every control larp-vr uses (straight from the runtime), and works out what larp-vr is
@@ -813,6 +919,10 @@ fn game_pad(quest: Pad) -> Pad {
     }
     if strafe && !menu {
         out.lt = u8::MAX;
+    }
+    // (puente.3) Fists (the mod's `GAME_FISTS`): the trigger is the fist, RT only for a punch.
+    if !driving && !menu {
+        out.rt = crate::fist::game_rt(out.rt);
     }
     if let Some(rx) = turn_rx.filter(|_| !menu) {
         out.rx = rx;

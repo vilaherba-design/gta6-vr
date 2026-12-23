@@ -29,7 +29,10 @@ You need:
 
 How to play (controls, VR menu, settings): GUIDE.md
 
-Uninstall: delete those files from bin\mods\.
+VODKA: if the Quest controllers do nothing, VODKA is using SDL3.dll. play_vr_vodka.cmd avoids it;
+otherwise set LARP_SDL=0 or move SDL3.dll out of the VODKA folder.
+
+Uninstall: delete those files from bin\mods\ (with VODKA: mods\).
 Logs for bug reports: <larp>\bin\mods\vivr_host.log and vivr.log (in bin\mods\ or <game>\mods\).
 Source, help and bug reports: https://github.com/vilaherba-design/gta6-vr
 License: GPL-3.0-or-later (LICENSE). Not affiliated with Rockstar Games or Take-Two Interactive.

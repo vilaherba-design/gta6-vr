@@ -6,12 +6,12 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: early and experimental (mod 0.9.149, host 0.5.22, HUD 0.2.2).**
+> **Status: early and experimental (mod 0.9.150, host 0.5.23, HUD 0.2.2).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
 > and steps in the room, shots from the gun in your hand with an aim dot, two-handed weapons,
-> holsters on the body, reloading by hand, snap turn, first person in cars, an in-game VR settings
+> holsters on the body, reloading by hand, punching with your fists (new, untested in the headset), snap turn, first person in cars, an in-game VR settings
 > menu (Ctrl+Alt+M or both thumbsticks held), and the HUD on its own sharp panel in front of you.
 > Not yet: long sleeves that always follow the moved arm. Expect crashes.
 

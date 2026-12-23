@@ -1355,7 +1355,7 @@ impl<'a> Session<'a> {
         input.vibrate(
             api,
             self.handle,
-            crate::holster::with_buzz(strength),
+            crate::fist::with_buzz(crate::holster::with_buzz(strength)),
             &mut self.buzz,
         );
         Ok(touch)
@@ -1405,6 +1405,13 @@ impl<'a> Session<'a> {
             );
             self.hands_published = any;
         }
+        // (0.5.23) Fists: a fast swing of a closed hand is a punch (fist.rs).
+        let placed = |h: &shm::Hand| (h.flags & shm::HAND_POSITION != 0).then_some(h.pos);
+        crate::fist::frame(
+            self.head.filter(|_| touch.is_some()).map(|h| h.p),
+            [placed(&hands[0]), placed(&hands[1])],
+            [hands[0].trigger, hands[1].trigger],
+        );
         self.stats.hands[0] += u32::from(hands[0].flags & shm::HAND_POSITION != 0);
         self.stats.hands[1] += u32::from(hands[1].flags & shm::HAND_POSITION != 0);
         self.hand_turn(touch.is_some().then_some(hands[0]));

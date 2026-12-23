@@ -17,6 +17,8 @@ if exist "%VODKA_DIR%\dlss" set "LARP_DLSS_PATH=%VODKA_DIR%\dlss"
 set "LARP_FRAME_RATE=60"
 set "LARP_DS_TRIGGERS=1"
 set "LARP_PROMPTS=xbox"
+rem Pads through XInput: with SDL3.dll the Quest controllers do nothing (VODKA 0.7.7 or newer).
+set "LARP_SDL=0"
 set "LARP_TRAINER=1"
 rem No generated frames in VR.
 set "LARP_FRAME_GENERATION=off"

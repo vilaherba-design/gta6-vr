@@ -19,6 +19,7 @@
 | Code | From | Licence |
 |------|------|---------|
 | `vivr_host/cpp/pd.cpp`, `pd_list.inl`, `pd_prepare.inl` (bridge to PureDark's AFW plugin, changes listed at the top of `pd.cpp`) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.8, `crates/larp-gpu/src/vr/` | GPL-3.0 |
+| Punch detection in `vivr_host/src/fist.rs` (follows `SwingMelee`: speeds, times and rumble) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.14 to v0.9.16, `crates/larp-gpu/src/vr/mod.rs` | GPL-3.0 |
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
 releases: players who want it download it themselves; the host only loads the build with the

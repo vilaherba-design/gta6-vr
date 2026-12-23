@@ -159,6 +159,8 @@ static HANDS: [Seq<Hand>; 2] = [Seq::new(Hand::NONE), Seq::new(Hand::NONE)];
 static ON: AtomicU32 = AtomicU32::new(1);
 static FLIP: AtomicU32 = AtomicU32::new(0);
 static ARMED: AtomicU32 = AtomicU32::new(0);
+/// (0.9.150) Empty hands on foot with `fists`: the triggers close the hands into fists.
+static FISTS: AtomicU32 = AtomicU32::new(0);
 static IN_US: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static IN_TRIGGER: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static IN_GRIP: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -197,6 +199,29 @@ static MOST_CURL: [[AtomicU32; FINGERS]; 2] = [const { [const { AtomicU32::new(0
 
 pub fn set_on(on: bool) {
     ON.store(u32::from(on), Ordering::Relaxed);
+}
+
+/// (0.9.150) Whether the triggers close the hands into fists now (empty hands on foot, `fists`).
+pub fn set_fists(on: bool) {
+    FISTS.store(u32::from(on), Ordering::Relaxed);
+}
+
+/// How far a trigger closes the hand into a fist (0 to 1): a light touch does nothing.
+pub fn fist_level(trigger: f32) -> f32 {
+    const FROM: f32 = 0.08;
+    if !trigger.is_finite() || trigger <= FROM {
+        0.0
+    } else {
+        ((trigger - FROM) / (1.0 - FROM)).clamp(0.0, 1.0)
+    }
+}
+
+/// The fist: the four fingers closed tight, the thumb folded over them (not across the palm).
+pub fn fist_want() -> Want {
+    Want {
+        curl: [0.6, 1.0, 1.0, 1.0, 1.0],
+        weight: [1.0; FINGERS],
+    }
 }
 
 pub fn set_flip(flip: bool) {
@@ -674,6 +699,15 @@ pub unsafe fn pose_hand(
             }
         }
     };
+    // 0.9.150: empty hands on foot, the trigger closes the hand into a fist.
+    if !gun && FISTS.load(Ordering::Relaxed) != 0 {
+        if let Some((t, _, _)) = input {
+            let f = fist_level(t);
+            if f > 0.0 {
+                want = blend(want, fist_want(), f);
+            }
+        }
+    }
     if support > 0.0 {
         want = blend(want, support_want(), support);
         SUPPORT_SEEN[k].fetch_add(1, Ordering::Relaxed);
@@ -959,6 +993,19 @@ pub fn reset_counts() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trigger_makes_a_fist() {
+        assert_eq!(fist_level(0.0), 0.0);
+        assert_eq!(fist_level(0.05), 0.0);
+        assert!((fist_level(1.0) - 1.0).abs() < 1e-6);
+        assert!(fist_level(0.54) > 0.45 && fist_level(0.54) < 0.55);
+        let open = want_of(0.0, 0.0, Some(0), false);
+        let fist = blend(open, fist_want(), fist_level(1.0));
+        assert!(fist.curl[1..].iter().all(|c| (*c - 1.0).abs() < 1e-6));
+        assert!(fist.curl[0] > 0.5);
+        assert_eq!(blend(open, fist_want(), fist_level(0.0)), open);
+    }
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1.0e-4

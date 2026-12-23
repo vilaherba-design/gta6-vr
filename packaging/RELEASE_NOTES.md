@@ -1,9 +1,9 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.149 · host 0.5.22 · HUD 0.2.2 · game build 1.0.2.1 only.
+Mod 0.9.150 · host 0.5.23 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 ### Install
 
-1. Download `gta6-vr-v0.9.149.zip` below.
+1. Download `gta6-vr-v0.9.150.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -13,7 +13,13 @@ Mod 0.9.149 · host 0.5.22 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-### New since 0.9.145
+### New since 0.9.149
+
+- **Fists**: on foot with empty hands, a trigger closes that hand and a fast swing is a punch (`fists` in `vivr.toml`, on by default). Not tested in the headset yet.
+- `play_vr_vodka.cmd` makes VODKA read pads through XInput (`LARP_SDL=0`), so the Quest controllers work with VODKA 0.7.7 or newer. Not tested on VODKA 0.9.0 yet.
+- Play guide: the HUD reticle key is Ctrl+Alt+Num0.
+
+### New in 0.9.149
 
 - **No more camera jerk when you pull a trigger on foot**: the game's own aim turn (about 15 degrees) is kept off the view (`aim_hold` in `vivr.toml`).
 - **Steadier frame pacing**: with `fps_lock`, the game is held to the headset's own frames instead of a clock (`fps_lock_sync`, on by default).

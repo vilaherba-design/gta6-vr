@@ -1,0 +1,322 @@
+//! (0.5.23) Fists: on foot with empty hands (the mod's `GAME_FISTS`, vivr 0.9.150), a trigger
+//! closes that hand into a fist (the mod's fingers) and a fast swing of a closed hand is a punch:
+//! the game gets RT (its melee attack with empty hands) for a moment and that controller buzzes.
+//! The controllers' own RT is not given to the game meanwhile (the trigger is the fist); LT goes
+//! as ever (talk, pick up a body, loot, aim at someone).
+//!
+//! The swing is measured from the head (so walking in the room never punches), as larp-vr 0.9.14
+//! to 0.9.16 does it (GPL-3.0, github.com/egaliTechnology/larp-vr, `SwingMelee` in
+//! `crates/larp-gpu/src/vr/mod.rs`): a hand moving at 1.75 m/s or more (not over 15 m/s, a
+//! tracking jump) with its trigger at least 0.45 pulled punches; 90 ms of RT, 380 ms before the
+//! next punch, a buzz of 0.55 for 75 ms.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::{log, shm};
+
+const SPEED_MIN: f32 = 1.75;
+const SPEED_MAX: f32 = 15.0;
+const TRIGGER_HELD: f32 = 0.45;
+const PULSE: Duration = Duration::from_millis(90);
+const COOLDOWN: Duration = Duration::from_millis(380);
+const BUZZ_FOR: Duration = Duration::from_millis(75);
+pub(crate) const BUZZ: f32 = 0.55;
+/// The mod's word counts while its hook calls go on (as in pad.rs).
+const STALE: Duration = Duration::from_millis(300);
+
+/// The swing detector: where each hand was from the head on the last headset frame.
+#[derive(Default)]
+struct Swing {
+    prev: [Option<[f32; 3]>; 2],
+    prev_at: Option<Instant>,
+    cooldown_until: Option<Instant>,
+}
+
+impl Swing {
+    /// One headset frame: the head, the hands (`None`: not placed) and which hands may punch
+    /// (closed, fists on). Returns the hand that punched now, if any.
+    fn step(
+        &mut self,
+        now: Instant,
+        head: [f32; 3],
+        hands: [Option<[f32; 3]>; 2],
+        armed: [bool; 2],
+    ) -> Option<usize> {
+        let dt = self.prev_at.map(|t| now.saturating_duration_since(t));
+        self.prev_at = Some(now);
+        let valid_dt =
+            dt.is_some_and(|d| d >= Duration::from_millis(4) && d <= Duration::from_millis(60));
+        let secs = dt.map_or(0.0, |d| d.as_secs_f32());
+        let ready = !self.cooldown_until.is_some_and(|t| now < t);
+        let mut best: Option<(usize, f32)> = None;
+        for (k, hand) in hands.into_iter().enumerate() {
+            let Some(p) = hand else {
+                self.prev[k] = None;
+                continue;
+            };
+            let rel = [p[0] - head[0], p[1] - head[1], p[2] - head[2]];
+            if let Some(o) = self.prev[k] {
+                if armed[k] && valid_dt && ready {
+                    let d = [rel[0] - o[0], rel[1] - o[1], rel[2] - o[2]];
+                    let speed = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / secs;
+                    if (SPEED_MIN..=SPEED_MAX).contains(&speed)
+                        && best.is_none_or(|(_, s)| speed > s)
+                    {
+                        best = Some((k, speed));
+                    }
+                }
+            }
+            self.prev[k] = Some(rel);
+        }
+        let (k, _) = best?;
+        self.cooldown_until = Some(now + COOLDOWN);
+        Some(k)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    swing: Swing,
+    /// The mod's count of hook calls as last seen, and when it last moved.
+    calls: u32,
+    calls_at: Option<Instant>,
+    /// RT is pressed for the game until then.
+    pulse_until: Option<Instant>,
+    /// Each controller buzzes until then.
+    buzz_until: [Option<Instant>; 2],
+    /// A punch's buzz not yet started by the bridge (puente: larp-vr owns the haptics).
+    buzz_new: [bool; 2],
+    /// For the log.
+    on: bool,
+    punches: u32,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(State::default))
+}
+
+/// Whether the mod asks for fists now (its flag, its hook calls going on).
+pub(crate) fn wanted() -> bool {
+    let Some(g) = shm::game_state() else {
+        return false;
+    };
+    let now = Instant::now();
+    with(|s| {
+        if g.calls != s.calls {
+            s.calls = g.calls;
+            s.calls_at = Some(now);
+        }
+        s.calls_at.is_some_and(|t| now.duration_since(t) < STALE) && g.flags & shm::GAME_FISTS != 0
+    })
+}
+
+/// Every headset frame: the head's place and the hands' (the same space), and the triggers.
+pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], triggers: [f32; 2]) {
+    let on = wanted();
+    let now = Instant::now();
+    with(|s| {
+        if on != s.on {
+            s.on = on;
+            log!(
+                "fists: {} (punches so far: {})",
+                if on {
+                    "on (empty hands on foot: the triggers make fists, a fast swing is RT for the game)"
+                } else {
+                    "off"
+                },
+                s.punches
+            );
+        }
+        let Some(head) = head.filter(|h| h.iter().all(|v| v.is_finite())) else {
+            s.swing.prev = [None; 2];
+            return;
+        };
+        let armed = [0, 1].map(|k| on && triggers[k].is_finite() && triggers[k] >= TRIGGER_HELD);
+        if let Some(k) = s.swing.step(now, head, hands, armed) {
+            s.pulse_until = Some(now + PULSE);
+            s.buzz_until[k] = Some(now + BUZZ_FOR);
+            s.buzz_new[k] = true;
+            s.punches += 1;
+            if s.punches <= 3 || s.punches % 25 == 0 {
+                log!(
+                    "fists: punch {} with the {} hand",
+                    s.punches,
+                    if k == 0 { "left" } else { "right" }
+                );
+            }
+        }
+    });
+}
+
+/// In the pad: the RT the game gets from the controllers (`quest_rt`) with fists on.
+pub(crate) fn game_rt(quest_rt: u8) -> u8 {
+    if !wanted() {
+        return quest_rt;
+    }
+    let now = Instant::now();
+    if with(|s| s.pulse_until.is_some_and(|t| now < t)) {
+        u8::MAX
+    } else {
+        0
+    }
+}
+
+/// The controllers' rumble (left, right) with a punch's buzz added.
+#[allow(dead_code)] // only the VODKA host vibrates the controllers itself
+pub(crate) fn with_buzz(strength: [f32; 2]) -> [f32; 2] {
+    let b = buzzing();
+    [0, 1].map(|k| {
+        if b[k] {
+            strength[k].max(BUZZ)
+        } else {
+            strength[k]
+        }
+    })
+}
+
+/// The punches' buzzes to start now (each once), and for how long.
+#[allow(dead_code)] // only the bridge (puente) starts the buzz itself
+pub(crate) fn take_new_buzz() -> ([bool; 2], Duration) {
+    (with(|s| std::mem::take(&mut s.buzz_new)), BUZZ_FOR)
+}
+
+/// Which controllers buzz for a punch now.
+pub(crate) fn buzzing() -> [bool; 2] {
+    let now = Instant::now();
+    with(|s| s.buzz_until.map(|t| t.is_some_and(|t| now < t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn a_fast_closed_hand_punches_once() {
+        let (mut s, t0) = (Swing::default(), Instant::now());
+        let head = [0.0, 1.6, 0.0];
+        assert_eq!(
+            s.step(t0, head, [None, Some([0.2, 1.3, -0.2])], [false, true]),
+            None
+        );
+        // 3 cm in 11 ms: 2.7 m/s.
+        assert_eq!(
+            s.step(
+                at(t0, 11),
+                head,
+                [None, Some([0.2, 1.3, -0.23])],
+                [false, true]
+            ),
+            Some(1)
+        );
+        // Still fast, but within the cooldown.
+        assert_eq!(
+            s.step(
+                at(t0, 22),
+                head,
+                [None, Some([0.2, 1.3, -0.26])],
+                [false, true]
+            ),
+            None
+        );
+        assert_eq!(
+            s.step(
+                at(t0, 400),
+                head,
+                [None, Some([0.2, 1.3, -0.26])],
+                [false, true]
+            ),
+            None
+        );
+        assert_eq!(
+            s.step(
+                at(t0, 411),
+                head,
+                [None, Some([0.2, 1.3, -0.30])],
+                [false, true]
+            ),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn an_open_hand_or_a_slow_one_does_not() {
+        let (mut s, t0) = (Swing::default(), Instant::now());
+        let head = [0.0, 1.6, 0.0];
+        s.step(t0, head, [Some([-0.2, 1.3, -0.2]), None], [false, false]);
+        assert_eq!(
+            s.step(
+                at(t0, 11),
+                head,
+                [Some([-0.2, 1.3, -0.25]), None],
+                [false, false]
+            ),
+            None
+        );
+        // 0.5 cm in 11 ms: 0.45 m/s.
+        assert_eq!(
+            s.step(
+                at(t0, 22),
+                head,
+                [Some([-0.2, 1.3, -0.255]), None],
+                [true, false]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn walking_with_the_head_does_not() {
+        let (mut s, t0) = (Swing::default(), Instant::now());
+        s.step(
+            t0,
+            [0.0, 1.6, 0.0],
+            [Some([0.2, 1.3, -0.2]), Some([-0.2, 1.3, -0.2])],
+            [true; 2],
+        );
+        // Head and hands 3 cm ahead together.
+        assert_eq!(
+            s.step(
+                at(t0, 11),
+                [0.0, 1.6, -0.03],
+                [Some([0.2, 1.3, -0.23]), Some([-0.2, 1.3, -0.23])],
+                [true; 2]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_tracking_jump_or_a_long_gap_does_not() {
+        let (mut s, t0) = (Swing::default(), Instant::now());
+        let head = [0.0, 1.6, 0.0];
+        s.step(t0, head, [None, Some([0.2, 1.3, -0.2])], [false, true]);
+        // 30 cm in 11 ms: 27 m/s.
+        assert_eq!(
+            s.step(
+                at(t0, 11),
+                head,
+                [None, Some([0.2, 1.3, -0.5])],
+                [false, true]
+            ),
+            None
+        );
+        // 200 ms without a frame.
+        assert_eq!(
+            s.step(
+                at(t0, 211),
+                head,
+                [None, Some([0.2, 1.3, -0.6])],
+                [false, true]
+            ),
+            None
+        );
+    }
+}

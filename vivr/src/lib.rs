@@ -677,6 +677,13 @@ const GAME_FADE: u32 = 1 << 6;
 /// left stick the push at offsets 44 (x, right) and 48 (y, ahead), i32 -32767..32767, while the
 /// controllers' own left stick is at rest.
 const GAME_ROOM_STEP: u32 = 1 << 7;
+/// 0.9.150 (host 0.5.23 / puente.3): VR is on, the player is on foot with empty hands (no weapon,
+/// not even a melee one), the arms follow the controllers and the VR menu is closed: the host
+/// gives the game no RT from the controllers' triggers (they close the hands into fists here,
+/// fingers.rs) and presses RT for a moment when a hand with its trigger held swings fast (a
+/// punch), with a buzz in that controller. LT goes to the game as ever (talk, pick up, aim).
+/// (Bit 8 is the host's `GAME_IN_VEHICLE`.)
+const GAME_FISTS: u32 = 1 << 9;
 const FILE_MAP_WRITE: u32 = 0x0002;
 
 /// What this mod did with the pose, for the host (which makes the block): written on every call
@@ -790,10 +797,13 @@ impl GameLink {
         strafe: bool,
         turn_rx: Option<i16>,
         on_foot: bool,
+        fists: bool,
     ) {
         self.try_open(now);
         self.calls = self.calls.wrapping_add(1);
-        let strafe = if strafe { GAME_STRAFE } else { 0 } | if on_foot { GAME_ON_FOOT } else { 0 };
+        let strafe = if strafe { GAME_STRAFE } else { 0 }
+            | if on_foot { GAME_ON_FOOT } else { 0 }
+            | if on_foot && fists { GAME_FISTS } else { 0 };
         let snap = if turn_rx.is_some() { GAME_SNAP } else { 0 };
         let rx = turn_rx.unwrap_or(0);
         let strafe = strafe | holster::flags(viper_rt::sys::now_us());
@@ -1252,6 +1262,11 @@ struct Config {
     /// over by hand (`finger_flip`) if they close the wrong way.
     fingers: bool,
     finger_flip: bool,
+    /// (0.9.150) Fists (`fists`, idea from larp-vr 0.9.14-0.9.16, GPL-3.0,
+    /// github.com/egaliTechnology/larp-vr): on foot with empty hands, a trigger closes that hand
+    /// into a fist and the host (`GAME_FISTS`) turns a fast swing of it into a punch (the pad's
+    /// RT for a moment) with a buzz; the triggers' own RT is not given to the game then, LT is.
+    fists: bool,
     hand_back: f32,
     hand_depth: f32,
     hand_tune: [f32; 3],
@@ -1517,6 +1532,7 @@ impl Config {
         hand_turn: true,
         fingers: true,
         finger_flip: false,
+        fists: true,
         hand_back: DEFAULT_HAND_BACK,
         hand_depth: DEFAULT_HAND_DEPTH,
         hand_tune: [0.0; 3],
@@ -1585,6 +1601,7 @@ impl Config {
             hand_turn: bool_setting(m, "hand_turn", true),
             fingers: bool_setting(m, "fingers", true),
             finger_flip: bool_setting(m, "finger_flip", false),
+            fists: bool_setting(m, "fists", true),
             hand_back: f32_setting(m, "hand_back", DEFAULT_HAND_BACK, 0.0, 0.2),
             hand_depth: f32_setting(m, "hand_depth", DEFAULT_HAND_DEPTH, -0.1, 0.1),
             hand_tune: ["hand_roll", "hand_side", "hand_bend"]
@@ -3086,6 +3103,9 @@ impl Frame {
         let driven = pose.is_some() && head.is_some() && turned;
         // On foot with the VR menu closed: the host may turn the left stick to the left hand.
         let on_foot = me.is_some() && !vrmenu::is_open();
+        // 0.9.150: empty hands with the arms on: the triggers make fists, a swing punches.
+        let fists = cfg.fists && cfg.arms && me.is_some_and(|t| !t.armed);
+        fingers::set_fists(fists && on_foot);
         self.game.turned(
             now_us / 1000,
             driven,
@@ -3094,6 +3114,7 @@ impl Frame {
             self.strafing,
             self.turn_rx,
             on_foot,
+            fists,
         );
         if core::mem::take(&mut self.game.just_opened) {
             self.events |= EV_GAME_OPENED;
@@ -4777,6 +4798,10 @@ fn register(m: &mut Mod) {
     pose::set_hinge(config.arm_hinge);
     fingers::set_on(config.fingers);
     fingers::set_flip(config.finger_flip);
+    viper::log!(
+        "vr: fists={} (empty hands on foot: the triggers make fists, a fast swing punches; host 0.5.23 or puente.3)",
+        config.fists
+    );
     pose::set_game_solver(config.arm_game_solver);
     pose::set_game_idles(config.arm_game_idles);
     pose::set_model_mode(
