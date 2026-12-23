@@ -28,6 +28,7 @@ You need:
    Ctrl+Alt+M (or hold both thumbsticks in) = VR menu.
 
 How to play (controls, VR menu, settings): GUIDE.md
+Linux (VODKA under Proton, WiVRn instead of Virtual Desktop): LINUX.md and play_vr_vodka.sh.
 
 VODKA: if the Quest controllers do nothing, VODKA is using SDL3.dll. play_vr_vodka.cmd avoids it;
 otherwise set LARP_SDL=0 or move SDL3.dll out of the VODKA folder.

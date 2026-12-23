@@ -42,6 +42,8 @@ the folder `<game>\mods\viper_vr\` to `vivr\` to keep the settings saved from th
 
 **How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md).
 
+**Linux** (VODKA under Proton, WiVRn instead of Virtual Desktop): [Linux setup](docs/LINUX.md).
+
 **larp-vr**: vivr's body and arms can also run inside [larp-vr](https://github.com/egaliTechnology/larp-vr),
 with larp-vr showing the picture. Experimental; see [`larpvr/`](larpvr/README.md).
 
@@ -67,7 +69,7 @@ in the code are for game build **1.0.2.1** only.
 - A legally obtained copy of GTA VI (build 1.0.2.1) playable with larp. **This repository does
   not and will not contain any game files, game dumps, keys, or emulator binaries.**
 - Windows 10/11, a D3D12 GPU, Meta Quest 3 + Virtual Desktop (with VDXR set as the active OpenXR
-  runtime).
+  runtime). Linux (experimental): VODKA's Linux build and WiVRn, see [docs/LINUX.md](docs/LINUX.md).
 - To build: [Rust](https://rustup.rs) (stable, 1.85 or newer) with the MSVC toolchain
   (Visual Studio Build Tools, "Desktop development with C++").
 
