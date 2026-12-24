@@ -28,6 +28,11 @@ use libm::{cosf, sinf, sqrtf};
 /// gives the legs back to the game's walk while walking.
 static WALKING: AtomicBool = AtomicBool::new(false);
 
+/// The same for follow.rs, which does the walking with `room_follow`.
+pub fn set_walking(on: bool) {
+    WALKING.store(on, Ordering::Relaxed);
+}
+
 /// Whether the character walks for the room now (any thread).
 pub fn walking_now() -> bool {
     WALKING.load(Ordering::Relaxed)
@@ -572,8 +577,11 @@ pub fn stick_towards(flat: [f32; 2], gap: f32, cam_yaw: f32, tune: &Tune) -> [f3
     let x = flat[0] * c + flat[1] * sn;
     let y = -flat[0] * sn + flat[1] * c;
     let n = len2([x, y]).max(1e-6);
-    let m = (tune.push_min + PUSH_PER_M * (gap - tune.stop).max(0.0))
-        .clamp(tune.push_min, tune.push_max);
+    let m = crate::within(
+        tune.push_min + PUSH_PER_M * (gap - tune.stop).max(0.0),
+        tune.push_min,
+        tune.push_max,
+    );
     [x / n * m, y / n * m]
 }
 

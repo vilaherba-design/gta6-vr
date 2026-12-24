@@ -78,6 +78,8 @@ pub(crate) struct Config {
     /// (0.5.18) Each controller also gets this part of the other motor's rumble (0: as before,
     /// left = low motor, right = high motor).
     pub vibration_mix: f32,
+    /// (0.5.28) A rumble the game never takes back is silenced (rumble.rs).
+    pub vibration_limit: bool,
     /// (0.5.18) Depth stereo: the nearest depth of the 2 x 2 around each point (steadier edges
     /// with the game's jittered depth). render.rs.
     pub stereo_depth_nearest: bool,
@@ -106,6 +108,8 @@ pub(crate) struct Config {
     pub left_grip: bool,
     /// On foot the controllers' B is the game's L3+R3 (bullet time) instead of B (crouch).
     pub b_bullet_time: bool,
+    /// With the phone out the controllers' right stick is the direction pad and B is B (back).
+    pub phone_stick: bool,
     /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
     /// aims (LB), the right trigger shoots (RB) and the left trigger is the handbrake (RB).
     pub stick_drive: bool,
@@ -130,6 +134,10 @@ pub(crate) struct Config {
     /// (0.5.24) With PureDark, what is nearer than this (metres; 0: off) is not made from the other
     /// eye's frame: it comes from this eye's own last picture (larp-vr's "Disable AFW up close").
     pub puredark_near: f32,
+    /// (0.5.30) On foot, while a hand moves fast, `puredark_near` is left alone and the near things
+    /// come from the other eye's fresh frame too: both eyes see the hand in the same place (this
+    /// eye's last picture has it a frame behind).
+    pub puredark_fast_hand: bool,
     /// The black bar the game leaves at each side of its picture, as a part of the picture's
     /// width (the depth covers only what lies between the two). It was 49 of 3840 pixels under
     /// larp 1.2.6; under VODKA 0.9.2 there is none (checked with the near depth painted red).
@@ -202,6 +210,7 @@ impl Config {
         head_filter: true,
         head_dead_zone: 0.01,
         vibration_mix: 0.65,
+        vibration_limit: true,
         stereo_depth_nearest: true,
         fine_filter: true,
         sharpen: 0.3,
@@ -212,6 +221,7 @@ impl Config {
         right_grip: true,
         left_grip: true,
         b_bullet_time: true,
+        phone_stick: true,
         stick_drive: true,
         move_dir: MoveDir::Hand,
         stereo: false,
@@ -222,6 +232,7 @@ impl Config {
         stereo_width: 2880,
         stereo_show_depth: false,
         puredark_near: 0.75,
+        puredark_fast_hand: true,
         stereo_bars: 0.0,
         stereo_fill: 1.0,
         stereo_fill_margin: 0.0,
@@ -370,6 +381,9 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "head_dead_zone" | "zona_muerta_cabeza" => parse_f32(v, 0.0, 0.05)
                 .map(|x| c.head_dead_zone = x)
                 .is_some(),
+            "vibration_limit" | "limite_vibracion" => {
+                parse_bool(v).map(|x| c.vibration_limit = x).is_some()
+            }
             "vibration_mix" | "mezcla_vibracion" => parse_f32(v, 0.0, 1.0)
                 .map(|x| c.vibration_mix = x)
                 .is_some(),
@@ -428,6 +442,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "b_bullet_time" | "b_tiempo_bala" => {
                 parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
             }
+            "phone_stick" | "palanca_movil" => parse_bool(v).map(|x| c.phone_stick = x).is_some(),
             "stick_drive" | "conducir_palanca" => {
                 parse_bool(v).map(|x| c.stick_drive = x).is_some()
             }
@@ -460,6 +475,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 .ok()
                 .map(|x| c.stereo_width = if x == 0 { 0 } else { x.clamp(640, 8192) })
                 .is_some(),
+            "puredark_fast_hand" => parse_bool(v).map(|x| c.puredark_fast_hand = x).is_some(),
             "puredark_near" => parse_f32(v, 0.0, 1.5)
                 .map(|x| c.puredark_near = x)
                 .is_some(),
@@ -563,7 +579,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} phone_stick={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
         if stamp.is_some() { "vivr_host.toml" } else { "defaults, no vivr_host.toml" },
         c.enabled,
         c.mode,
@@ -583,6 +599,7 @@ pub(crate) fn load(first: bool) {
         c.right_grip,
         c.left_grip,
         c.b_bullet_time,
+        c.phone_stick,
         c.stick_drive,
         c.move_dir,
         c.stereo,
@@ -611,11 +628,7 @@ pub(crate) fn load(first: bool) {
         c.ui_reticle_size,
         if runtime.is_empty() { "(the system's)" } else { runtime.as_str() }
     );
-    crate::log!(
-        "settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD)",
-        c.puredark,
-        c.puredark_baseline
-    );
+    crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
 }
 
 #[cfg(test)]

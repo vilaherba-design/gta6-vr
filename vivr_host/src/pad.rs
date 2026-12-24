@@ -82,6 +82,12 @@ pub(crate) fn aiming() -> bool {
 struct Shared {
     /// B on foot is bullet time now (logged when it starts).
     focused: bool,
+    /// The phone is out, and the direction the right stick gives it.
+    phone: bool,
+    phone_dpad: u16,
+    /// B with the phone out; and one held on as the phone goes: the game sees no more of it.
+    phone_b: crate::phoneb::PhoneB,
+    b_eaten: bool,
     /// In a vehicle the controllers drive with the left stick (logged when it changes).
     driving: bool,
     /// The controllers are in use (the headset session runs and they have been seen).
@@ -243,6 +249,10 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     hand_walk: false,
     hand_walk_logged: None,
     focused: false,
+    phone: false,
+    phone_dpad: 0,
+    phone_b: crate::phoneb::PhoneB::NEW,
+    b_eaten: false,
     driving: false,
 });
 
@@ -371,13 +381,52 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         if let Some(d) = s.walk_turn(on_foot, menu_now) {
             (quest.lx, quest.ly) = crate::padmap::turn_stick(quest.lx, quest.ly, d);
         }
+        // (0.5.32) With the phone out the right stick is the direction pad, all the phone listens to.
+        let phone =
+            s.active && !menu_now && crate::config::get().phone_stick && crate::fist::phone_out();
+        if phone != s.phone {
+            s.phone = phone;
+            s.phone_dpad = 0;
+            log!(
+                "pad: {}",
+                if phone {
+                    "the phone is out: the right stick = direction pad, B = back"
+                } else {
+                    "the phone is put away"
+                }
+            );
+        }
+        if phone {
+            s.phone_dpad = crate::padmap::stick_dpad(quest.rx, quest.ry, s.phone_dpad);
+            quest.buttons |= s.phone_dpad;
+            (quest.rx, quest.ry) = (0, 0);
+        }
+        // (0.5.36) B while the phone goes away would crouch the player (phoneb.rs).
+        let b = quest.buttons & crate::padmap::B != 0;
+        let calling = phone && on_foot;
+        s.b_eaten = b && s.active && !menu_now && (s.b_eaten || calling);
+        if calling {
+            if s.phone_b
+                .step(b, !crate::fist::no_b(), std::time::Instant::now())
+            {
+                quest.buttons |= crate::padmap::B;
+            } else {
+                quest.buttons &= !crate::padmap::B;
+            }
+        } else if s.b_eaten {
+            quest.buttons &= !crate::padmap::B;
+            quest.focus = false;
+        }
         let mut merged = if s.active { real.merged(quest) } else { real };
         // A grip pressed with the hand in one of the mod's holsters is not LB/RB for the game
         // (holster.rs); a real pad's own LB/RB are left alone.
         if s.active {
             let mut keep = crate::holster::keep_from_game(s.pad.buttons);
             // `right_grip = false`: the right grip is RB (take cover) for no one but the mod.
-            if !crate::config::get().right_grip {
+            // (0.5.33) But RB dives in the water and eats what is in the hand, and (0.5.34) while
+            // the player uses something the buttons are the game's own.
+            let using = crate::fist::using();
+            if !crate::config::get().right_grip && !using && !crate::fist::wants_rb() {
                 keep |= crate::padmap::RIGHT_SHOULDER;
             }
             // `left_grip = false`: the left grip is LB (weapon) for no one but the mod.
@@ -389,7 +438,12 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // alone is the game's Focus / Special, L3+R3 (bullet time), not B (crouch: in VR
             // the body crouches). In a car, in the mod's menu, with the shift or with a real
             // pad's B, B stays B.
-            let focus = s.pad.focus && on_foot && !menu_now && crate::config::get().b_bullet_time;
+            let focus = quest.focus
+                && on_foot
+                && !menu_now
+                && !phone
+                && !using
+                && crate::config::get().b_bullet_time;
             if focus && real.buttons & crate::padmap::B == 0 {
                 merged.buttons = (merged.buttons & !crate::padmap::B)
                     | crate::padmap::LEFT_THUMB
@@ -402,7 +456,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                 }
             }
             // `stick_drive` (default): in a vehicle the controllers' left stick drives (ahead
-            // gas, back brake), the right grip aims, the right trigger shoots, the left trigger
+            // gas, back brake), the left grip takes the gun, the left trigger shoots, the right one
             // is the handbrake.
             let driving = !on_foot && !menu_now && crate::config::get().stick_drive && s.seated();
             if driving {
@@ -423,7 +477,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                 log!(
                     "pad: {}",
                     if driving {
-                        "in a vehicle: the left stick drives (ahead gas, back brake), right grip = LB (aim), right trigger = RB (shoot), left trigger = RB (handbrake)"
+                        "in a vehicle: the left stick drives (ahead gas, back brake), left grip = the gun (the mod), left trigger = RB (shoot), right trigger = A (handbrake)"
                     } else {
                         "out of the vehicle: the triggers and grips are as on foot again"
                     }
@@ -463,7 +517,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             merged.lt = u8::MAX;
         }
         // The snap turn only takes the controllers' stick: a real pad alone stays as it is.
-        if let Some(rx) = turn_rx.filter(|_| s.active && !menu) {
+        if let Some(rx) = turn_rx.filter(|_| s.active && !menu && !phone) {
             if !s.snapped {
                 s.snapped = true;
                 log!("pad: the right stick turns the view in steps (the mod's snap turn): the game sees the mod's push sideways");

@@ -132,6 +132,9 @@ struct Hand {
     thumb: usize,
     /// The rest turns of the chains' bones (below their parents).
     rest: [[[f32; 4]; JOINTS]; FINGERS],
+    /// (0.9.169) The same bones' rest places below their parents, and those of `extra`.
+    place: [[[f32; 3]; JOINTS]; FINGERS],
+    extra_place: [[f32; 3]; MAX_EXTRA],
     /// Other bones below the chains, parents before children, and their parents.
     n_extra: usize,
     extra: [u16; MAX_EXTRA],
@@ -147,6 +150,8 @@ impl Hand {
         len: [0; FINGERS],
         thumb: FINGERS,
         rest: [[[0.0, 0.0, 0.0, 1.0]; JOINTS]; FINGERS],
+        place: [[[f32::NAN; 3]; JOINTS]; FINGERS],
+        extra_place: [[f32::NAN; 3]; MAX_EXTRA],
         n_extra: 0,
         extra: [0; MAX_EXTRA],
         extra_parent: [0; MAX_EXTRA],
@@ -556,6 +561,7 @@ pub unsafe fn learn(
             let b = usize::from(chain[j]);
             let q = [0, 4, 8, 12].map(|o| rd::<f32>(bones_at + b * BONE_DATA_SIZE + o));
             let size: f32 = q.iter().map(|v| v * v).sum();
+            h.place[n][j] = [16, 20, 24].map(|o| rd::<f32>(bones_at + b * BONE_DATA_SIZE + o));
             h.rest[n][j] = if (0.9..1.1).contains(&size) {
                 q
             } else {
@@ -598,6 +604,8 @@ pub unsafe fn learn(
             if h.n_extra < MAX_EXTRA {
                 h.extra[h.n_extra] = *c as u16;
                 h.extra_parent[h.n_extra] = parent(*c) as u16;
+                h.extra_place[h.n_extra] =
+                    [16, 20, 24].map(|o| rd::<f32>(bones_at + c * BONE_DATA_SIZE + o));
                 h.n_extra += 1;
             } else {
                 more += 1;
@@ -625,6 +633,33 @@ pub unsafe fn learn(
             String::new()
         }
     )
+}
+
+/// 0.9.169: a finger's bone found this far (m) from its rest place below its parent is not where
+/// a finger's bone can be (a player's left hand, 24-12: three fingers drawn out along the forearm).
+const OFF_M: f32 = 0.02;
+static JOINT_OFF: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static JOINT_MOST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static EXTRA_OFF: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+fn far_off(t: Vec3, rest: [f32; 3]) -> bool {
+    let rest = Vec3::new(rest[0], rest[1], rest[2]);
+    // (No rest place known: nothing to tell by.)
+    rest.is_finite() && !((t - rest).length() <= OFF_M)
+}
+
+/// The bone's local with its place put back where it belongs if it is far off, and counted.
+fn in_place(k: usize, x: X, rest: [f32; 3]) -> X {
+    if !far_off(x.t, rest) {
+        return x;
+    }
+    let t = Vec3::new(rest[0], rest[1], rest[2]);
+    JOINT_OFF[k].fetch_add(1, Ordering::Relaxed);
+    let off = (x.t - t).length();
+    if off > f32::from_bits(JOINT_MOST[k].load(Ordering::Relaxed)) {
+        JOINT_MOST[k].store(off.to_bits(), Ordering::Relaxed);
+    }
+    X { q: x.q, t }
 }
 
 /// Bends hand `k`'s fingers as its controller says (from the end of `pose::pose_arms`'s arm loop,
@@ -866,7 +901,7 @@ pub unsafe fn pose_hand(
             t: Vec3::new(0.0, 0.0, 0.0),
         }; JOINTS];
         for j in 0..len {
-            let l = rd_x(local(h.chain[i][j]));
+            let l = in_place(k, rd_x(local(h.chain[i][j])), h.place[i][j]);
             open[j] = X {
                 q: qmul(parent.q, h.rest[i][j]),
                 t: parent.t + rotate(parent.q, l.t),
@@ -891,7 +926,15 @@ pub unsafe fn pose_hand(
         let mut parent = hx;
         for j in 0..len {
             let b = h.chain[i][j];
-            let l = rd_x(local(b));
+            let was = rd_x(local(b)).t;
+            let l = in_place(
+                k,
+                X {
+                    q: rd_x(local(b)).q,
+                    t: was,
+                },
+                h.place[i][j],
+            );
             let mut open_q = qmul(parent.q, h.rest[i][j]);
             if let (1, Some(g)) = (j, gather) {
                 open_q = qmul(g, open_q);
@@ -907,7 +950,7 @@ pub unsafe fn pose_hand(
             let lq = mix(l.q, target_local, w);
             let q = qmul(parent.q, lq);
             let t = parent.t + rotate(parent.q, l.t);
-            wr_x(local(b), lq, None);
+            wr_x(local(b), lq, (l.t != was).then_some(l.t));
             wr_x(object(b), q, Some(t));
             parent = X { q, t };
         }
@@ -916,6 +959,10 @@ pub unsafe fn pose_hand(
     for e in 0..h.n_extra {
         let (b, p) = (h.extra[e], h.extra_parent[e]);
         let (px, l) = (rd_x(object(p)), rd_x(local(b)));
+        // (A bone for something held is moved by the game: only counted.)
+        if far_off(l.t, h.extra_place[e]) {
+            EXTRA_OFF[k].fetch_add(1, Ordering::Relaxed);
+        }
         wr_x(object(b), qmul(px.q, l.q), Some(px.t + rotate(px.q, l.t)));
     }
     POSED[k].fetch_add(1, Ordering::Relaxed);
@@ -971,6 +1018,14 @@ pub fn note() -> String {
         l(&SUPPORT_SEEN[1]),
         f32::from_bits(l(&SUPPORT_MOST[1])),
         l(&SUPPORT_NONE_ARMED[1]),
+    ) + &format!(
+        "; finger bones out of place, put back L {} (most {:.2} m) R {} (most {:.2} m), hanging ones out of place L {} R {}",
+        l(&JOINT_OFF[0]),
+        f32::from_bits(l(&JOINT_MOST[0])),
+        l(&JOINT_OFF[1]),
+        f32::from_bits(l(&JOINT_MOST[1])),
+        l(&EXTRA_OFF[0]),
+        l(&EXTRA_OFF[1]),
     )
 }
 
@@ -998,6 +1053,24 @@ pub fn reset_counts() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finger_bone_far_from_its_place_is_put_back() {
+        let q = [0.0, 0.0, 0.0, 1.0];
+        let x = |t: Vec3| X { q, t };
+        let rest = [0.06, 0.0, 0.0];
+        assert_eq!(in_place(0, x(Vec3::new(0.055, 0.0, 0.0)), rest).t.x, 0.055);
+        assert_eq!(in_place(0, x(Vec3::new(-0.3, 0.1, 0.0)), rest).t.x, 0.06);
+        assert_eq!(
+            in_place(0, x(Vec3::new(f32::NAN, 0.0, 0.0)), rest).t.x,
+            0.06
+        );
+        // No rest place known: left as it is.
+        assert_eq!(
+            in_place(0, x(Vec3::new(0.5, 0.0, 0.0)), [f32::NAN; 3]).t.x,
+            0.5
+        );
+    }
 
     #[test]
     fn a_trigger_makes_a_fist() {

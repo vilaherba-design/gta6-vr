@@ -271,7 +271,7 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
 fn hold_place(l: &Laid, left_palm: Vec3) -> (Vec3, f32, bool) {
     if l.reach > LONG_M {
         let (lo, hi) = (-l.reach + HOLD_FROM_M, -HOLD_TO_M);
-        let at = (left_palm - l.muzzle).dot(l.dir).clamp(lo, hi);
+        let at = crate::within((left_palm - l.muzzle).dot(l.dir), lo, hi);
         (l.muzzle + l.dir * at + l.down * BELOW_M, at, true)
     } else {
         let to = unit(left_palm - l.palm).unwrap_or(l.down);
@@ -314,7 +314,7 @@ pub fn arrange(
         let place = if st.held && st.long && laid.reach > LONG_M {
             // Held: where it was taken (the hand does not slide along the barrel).
             laid.muzzle
-                + laid.dir * st.at.clamp(-laid.reach + HOLD_FROM_M, -HOLD_TO_M)
+                + laid.dir * crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M)
                 + laid.down * BELOW_M
         } else {
             hold_place(laid, *left_palm).0
@@ -377,7 +377,7 @@ pub fn arrange(
     };
     if st.long && laid.reach > LONG_M {
         // Where the left hand holds, as the right hand alone has the gun.
-        let at = st.at.clamp(-laid.reach + HOLD_FROM_M, -HOLD_TO_M);
+        let at = crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M);
         let hold = laid.muzzle + laid.dir * at + laid.down * BELOW_M;
         let (Some(from), Some(to)) = (unit(hold - laid.palm), unit(left_palm - laid.palm)) else {
             return (out, done);
@@ -435,7 +435,7 @@ pub fn test_hands(now_us: u64, gun: Option<Gun>, p: Palm) -> [(Vec3, (Vec3, Vec3
     let l_palm = match gun.and_then(|g| lay(&right, &g, p)) {
         Some((l, _)) if l.reach > LONG_M => {
             let side = unit(cross(l.dir, l.down)).unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-            let at = (-l.reach * 0.5).clamp(-l.reach + HOLD_FROM_M, -HOLD_TO_M);
+            let at = crate::within(-l.reach * 0.5, -l.reach + HOLD_FROM_M, -HOLD_TO_M);
             l.muzzle + l.dir * at + l.down * BELOW_M + side * (0.04 * c) + l.down * (0.04 * s)
         }
         Some((l, _)) => {

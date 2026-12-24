@@ -45,12 +45,17 @@ se dibujó, y pasa a pantalla plana cuando el mod no está girando la cámara co
 | 0      | u32      | magic        | `0x31475256` ("VRG1"), lo pone el host |
 | 4      | u32      | version      | 1 |
 | 8      | u32      | seq          | seqlock |
-| 12     | u32      | flags        | bit0: la cámara del mod está en pantalla y esta llamada la giró con una pose de las gafas; bit 1 (valor 2) GAME_STRAFE: a pie, con un arma en la mano y el stick de lado o hacia atrás; el host mantiene el gatillo izquierdo (apuntar) mientras esté puesto y las llamadas del mod sigan llegando (caduca a los 300 ms). bit 2 (valor 4) GAME_SNAP (mod 0.9.26, host 0.4.3): giro por pasos; mientras esté puesto (y las llamadas sigan llegando, 300 ms) el host no da al juego el empuje lateral de la palanca derecha de los mandos y le da `turn_rx` en su lugar. Bits 3 y 4 (valores 8 y 16) GAME_HOLSTER_L / GAME_HOLSTER_R (mod 0.9.61, host 0.5.1): la mano izquierda / derecha está en una funda del cuerpo (holster.rs); el host no da al juego ese agarre como LB/RB (retrasa 80 ms cada pulsación del agarre de los mandos para saberlo) y hace vibrar el mando al entrar. Bit 5 (valor 32) GAME_ON_FOOT (mod 0.9.87, host 0.5.4): VR encendido, el jugador va a pie (no en vehículo) y el menú VR está cerrado; con `move_dir = hand` en el host (y las llamadas del mod llegando, 300 ms) el host gira la palanca izquierda de los mandos Quest (no la de un mando de Xbox) por d = yaw de la mano izquierda - yaw de la cabeza (sobre +Y, positivo a la izquierda), para que empujar hacia delante lleve hacia donde apunta la mano izquierda. El mod lo quita en cualquier otro caso y al apagar VR. El menú VR no usa un bit: usa el contador del offset 60. |
+| 12     | u32      | flags        | bit0: la cámara del mod está en pantalla y esta llamada la giró con una pose de las gafas; bit 1 (valor 2) GAME_STRAFE: a pie, con un arma en la mano y el stick de lado o hacia atrás; el host mantiene el gatillo izquierdo (apuntar) mientras esté puesto y las llamadas del mod sigan llegando (caduca a los 300 ms). bit 2 (valor 4) GAME_SNAP (mod 0.9.26, host 0.4.3): giro por pasos; mientras esté puesto (y las llamadas sigan llegando, 300 ms) el host no da al juego el empuje lateral de la palanca derecha de los mandos y le da `turn_rx` en su lugar. Bits 3 y 4 (valores 8 y 16) GAME_HOLSTER_L / GAME_HOLSTER_R (mod 0.9.61, host 0.5.1): la mano izquierda / derecha está en una funda del cuerpo (holster.rs); el host no da al juego ese agarre como LB/RB (retrasa 80 ms cada pulsación del agarre de los mandos para saberlo) y hace vibrar el mando al entrar. Bit 5 (valor 32) GAME_ON_FOOT (mod 0.9.87, host 0.5.4): VR encendido, el jugador va a pie (no en vehículo) y el menú VR está cerrado; con `move_dir = hand` en el host (y las llamadas del mod llegando, 300 ms) el host gira la palanca izquierda de los mandos Quest (no la de un mando de Xbox) por d = yaw de la mano izquierda - yaw de la cabeza (sobre +Y, positivo a la izquierda), para que empujar hacia delante lleve hacia donde apunta la mano izquierda. El mod lo quita en cualquier otro caso y al apagar VR. El menú VR no usa un bit: usa el contador del offset 60. Bit 7 GAME_ROOM_STEP: el empuje de los offsets 44 y 48. Bit 8: en un vehículo. Bit 9 GAME_FISTS: a pie con las manos vacías. Bit 10 GAME_PHONE (mod 0.9.164, host 0.5.32): móvil fuera; la palanca derecha es la cruceta y B es B. Bit 11 GAME_RB (0.9.166, 0.5.33): nadando o con comida en la mano; el agarre derecho llega como RB aunque `right_grip = false`. Bit 12 GAME_USING (0.9.167, 0.5.34): a pie usando algo (un cajero); los botones son los del juego. Bit 13 GAME_NO_B (0.9.168, 0.5.36): el móvil está saliendo o guardándose; el juego no recibe B. |
 | 16     | u32      | applied_seq  | el `seq` de VRP1 de la pose aplicada (0: ninguna) |
 | 20     | u32      | calls        | cuenta las llamadas que giraron la cámara |
 | 24     | f32      | fov_deg      | FOV vertical puesto a la cámara, en grados |
 | 28     | i32      | turn_rx      | con GAME_SNAP: empuje lateral de la palanca derecha que debe ver el juego (-32767 izquierda a 32767 derecha) |
-| 32     | 32 bytes | reservado    | a cero |
+| 44     | i32      | paso x       | con el bit 7: empuje lateral de la palanca izquierda (-32767 a 32767) |
+| 48     | i32      | paso y       | con el bit 7: empuje hacia delante |
+| 56     | u32      | en pausa     | 1 con el menú o el mapa del juego abierto (mod 0.9.161, host 0.5.31) |
+| 60     | u32      | menú VR      | contador que cambia mientras el menú VR está abierto |
+
+Lo que no sale en la tabla está reservado.
 
 Si `calls` no cambia en 500 ms, el host considera que el mod no está girando la cámara.
 
@@ -85,3 +90,16 @@ mismo espacio LOCAL que la cabeza de VRP1 y para el mismo instante), `trigger` f
 Si `seq` no cambia en 500 ms, o a una mano le faltan los bits 0 y 1, el mod deja ese brazo a la
 animacion del juego. El mod usa la mano respecto a la cabeza (`pos` de la mano menos `pos` de
 VRP1), girada igual que gira la camara, y la pone a esa distancia de la camara del juego.
+
+## VRV1: qué enseñan las gafas (`Local\VivrView1`, 24 bytes)
+
+Lo **crea y escribe** el host (0.5.31 o posterior) en cada fotograma de las gafas y lo **lee** `vivr_hud`
+(0.2.3 o posterior), que solo encoge el HUD con la imagen alrededor de la cabeza.
+
+| Offset | Tipo | Campo   | Notas |
+|-------:|------|---------|-------|
+| 0      | u32  | magic   | `0x31565256` ("VRV1") |
+| 4      | u32  | version | 1 |
+| 8      | u32  | around  | 1 imagen alrededor de la cabeza, 0 pantalla plana |
+| 12     | u32  | reservado | a cero |
+| 16     | u64  | tick    | `GetTickCount64` del último fotograma de las gafas |

@@ -112,6 +112,20 @@ fn ok(base: usize) -> bool {
     }
 }
 
+/// Build 1.0.2.1: 1 while the game's own menu (its map too) is open. Found by comparing the game's
+/// data with the menu open and closed, three times each; the menu's code (0x40c6c6d) sets it.
+/// `USER_PAUSE_RVA` stays 0 there.
+const MENU_OPEN_RVA: usize = 0x099A_815A;
+
+/// Whether the game's menu or its map is open.
+pub fn game_paused() -> bool {
+    let at = viper_rt::hooks::game_base() + MENU_OPEN_RVA;
+    // SAFETY: the byte is checked readable first.
+    at != MENU_OPEN_RVA
+        && crate::memok::readable(at, 1)
+        && unsafe { core::ptr::read_volatile(at as *const u8) } == 1
+}
+
 unsafe fn paused(base: usize) -> bool {
     core::ptr::read_volatile((base + USER_PAUSE_RVA) as *const u8) != 0
 }

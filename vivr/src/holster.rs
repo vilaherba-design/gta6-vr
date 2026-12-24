@@ -408,6 +408,67 @@ pub fn flags(now_us: u64) -> u32 {
     f as u32 & (GAME_HOLSTER_L | GAME_HOLSTER_R)
 }
 
+// --- In a vehicle ---------------------------------------------------------------------------------
+
+/// `veh_draw`.
+static CAR_DRAW: AtomicBool = AtomicBool::new(false);
+/// What the left grip asks for in a vehicle: 0 nothing yet, 1 the gun in the hand, 2 put away.
+static CAR_WANT: AtomicU32 = AtomicU32::new(0);
+/// When the hooks last saw the left grip in a vehicle (us).
+static CAR_SEEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn configure_car(on: bool) {
+    CAR_DRAW.store(on, Ordering::Relaxed);
+}
+
+/// The grip held (`was`: before this look), with a gap so it does not flicker.
+pub fn car_held(was: bool, grip: f32) -> bool {
+    grip >= if was { GRIP_OFF } else { GRIP_ON }
+}
+
+/// On a hook call with the player in a vehicle: the left grip takes the sidearm in the hand and
+/// letting go puts it away. The body's holsters rest there (the hands are at the wheel).
+pub fn in_car(now_us: u64, grip: Option<f32>) {
+    clear();
+    if !CAR_DRAW.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(grip) = grip else { return };
+    let was = CAR_WANT.load(Ordering::Relaxed);
+    let held = car_held(was == 1, grip);
+    // A grip never pressed in this vehicle asks for nothing (a scene's own gun is left alone).
+    let want = if held {
+        1
+    } else if was == 1 {
+        2
+    } else {
+        was
+    };
+    CAR_WANT.store(want, Ordering::Relaxed);
+    CAR_SEEN.store(now_us, Ordering::Relaxed);
+}
+
+/// Whether the left grip holds the gun in a vehicle now.
+pub fn car_gun(now_us: u64) -> bool {
+    CAR_WANT.load(Ordering::Relaxed) == 1
+        && now_us.saturating_sub(CAR_SEEN.load(Ordering::Relaxed)) < STALE_US
+}
+
+/// The sidearm the grip takes in a vehicle: the right hip's, else the left hip's, else the first
+/// one carried.
+pub fn car_sidearm(slots: [u32; 5], carried: &[(u32, Class)]) -> Option<u32> {
+    let side = |h: u32| carried.iter().any(|(c, k)| *c == h && *k == Class::Side);
+    [slots[0], slots[1]]
+        .into_iter()
+        .find(|h| *h != 0 && side(*h))
+        .or_else(|| {
+            carried
+                .iter()
+                .find(|(_, k)| *k == Class::Side)
+                .map(|(h, _)| *h)
+        })
+}
+
 /// No hands (VR off, in a vehicle, ...): nothing is in a holster.
 pub fn clear() {
     FLAGS.store(0, Ordering::Relaxed);
@@ -465,6 +526,11 @@ struct Home {
     seen: u32,
     /// Draws and put-aways the game began itself (weapon wheel, scripts) made instant.
     cut: u32,
+    /// In a vehicle: draws tried since the grip was pressed, and when the next may be.
+    car_tries: u32,
+    car_next: u64,
+    /// Until when a gun the game brings out after the grip is let go is put away too.
+    car_away_us: u64,
 }
 
 static HOME: Cell<Home> = Cell::new(Home {
@@ -480,6 +546,9 @@ static HOME: Cell<Home> = Cell::new(Home {
     fallbacks: 0,
     seen: u32::MAX,
     cut: 0,
+    car_tries: 0,
+    car_next: 0,
+    car_away_us: 0,
 });
 
 /// For the diag line.
@@ -739,6 +808,9 @@ mod game {
     /// counts every 30 s while grabs come).
     pub fn run(g: &Game<'_>, now_us: u64) -> Option<String> {
         static REPORTED: AtomicU64 = AtomicU64::new(0);
+        if let Some(line) = run_car(g, now_us) {
+            return Some(line);
+        }
         if let Some(line) = run_grab(g, now_us) {
             return Some(line);
         }
@@ -749,6 +821,91 @@ mod game {
             return Some(alloc::format!("vr {}", describe()));
         }
         None
+    }
+
+    /// In a vehicle ([`in_car`]): the gun in the hand as the grip asks.
+    /// See `Home::car_away_us`.
+    const CAR_AWAY_US: u64 = 3_000_000;
+
+    fn run_car(g: &Game<'_>, now_us: u64) -> Option<String> {
+        let want = CAR_WANT.load(Ordering::Relaxed);
+        if !CAR_DRAW.load(Ordering::Relaxed) || want == 0 {
+            return None;
+        }
+        if now_us.saturating_sub(CAR_SEEN.load(Ordering::Relaxed)) > STALE_US {
+            // Out of the vehicle, or VR off: forgotten.
+            CAR_WANT.store(0, Ordering::Relaxed);
+            return None;
+        }
+        HOME.with(|h| {
+            // One try at a time, each checked a moment later.
+            if now_us < h.car_next {
+                return None;
+            }
+            let me = g.player().ok()?;
+            let ped = engine::local_ped();
+            if ped == 0 {
+                return None;
+            }
+            let held = me.weapon_in_hand().ok().flatten().map_or(0, |w| w.hash());
+            if want == 2 {
+                // Watched for a moment: the game may be changing guns right now (an empty clip),
+                // with nothing in the hand yet, and would bring the other one out.
+                h.car_tries = 0;
+                if h.car_away_us == 0 {
+                    h.car_away_us = now_us + CAR_AWAY_US;
+                }
+                if held == 0 {
+                    if now_us > h.car_away_us {
+                        h.car_away_us = 0;
+                        CAR_WANT.store(0, Ordering::Relaxed);
+                    }
+                    return None;
+                }
+                h.car_next = now_us + 1_000_000;
+                h.quiet_until = now_us + 2_500_000;
+                h.seen = 0;
+                let r = me.holster_weapon();
+                return Some(alloc::format!(
+                    "vr car gun: grip let go: {} put away -> {r:?}",
+                    name_of(h, held)
+                ));
+            }
+            h.car_away_us = 0;
+            if held != 0 {
+                if h.car_tries != 0 {
+                    let line = alloc::format!(
+                        "vr car gun: {} in the hand after {} tries",
+                        name_of(h, held),
+                        h.car_tries
+                    );
+                    h.car_tries = 0;
+                    return Some(line);
+                }
+                return None;
+            }
+            if h.car_tries >= 3 {
+                return None;
+            }
+            // SAFETY: the local player's ped, on the home thread.
+            let carried = unsafe { carried(h, ped, now_us, g) };
+            h.slots = assign(&carried, h.slots);
+            let Some(gun) = car_sidearm(h.slots, &carried) else {
+                h.car_tries = 3;
+                return Some(String::from("vr car gun: no sidearm carried"));
+            };
+            h.car_tries += 1;
+            h.car_next = now_us + 1_500_000;
+            h.quiet_until = now_us + 2_500_000;
+            h.seen = gun;
+            // The game's own way only: seated, the instant ones dropped the gun for good.
+            let r = me.select_weapon(Weapon::from_hash(gun));
+            Some(alloc::format!(
+                "vr car gun: grip: draw {} -> {r:?}",
+                name_of(h, gun)
+            ))
+        })
+        .flatten()
     }
 
     fn run_grab(g: &Game<'_>, now_us: u64) -> Option<String> {
@@ -1106,6 +1263,16 @@ mod tests {
             [0; 5],
         );
         assert_eq!(s, [9, 0, 7, 8, 0]);
+    }
+
+    #[test]
+    fn the_car_takes_the_sidearm() {
+        let c = [(9, Class::Long), (5, Class::Side), (6, Class::Side)];
+        assert_eq!(car_sidearm([6, 5, 9, 0, 0], &c), Some(6));
+        assert_eq!(car_sidearm([0; 5], &c), Some(5));
+        // A long gun that sits at a hip (no room at the shoulders) is not taken.
+        assert_eq!(car_sidearm([9, 0, 0, 0, 0], &c[..1]), None);
+        assert!(!car_held(false, 0.5) && car_held(true, 0.5) && !car_held(true, 0.3));
     }
 
     #[test]

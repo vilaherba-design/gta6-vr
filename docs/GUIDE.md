@@ -84,9 +84,16 @@ gun shoots where it points in your hand.
 ### In a car
 
 - The view is the car's cabin; lean to look out of the window.
-- Left stick drives (forward = accelerate, back = brake/reverse), left trigger = handbrake.
-- Right grip aims, right trigger shoots.
+- Left stick drives (forward = accelerate, back = brake/reverse), right trigger = handbrake.
+- **Hold the left grip** to draw your pistol, let go to put it away. It is in the left hand: point
+  with it and shoot with the **left trigger**. With the gun out the right stick drives too.
 - Getting in and out works as usual (the game's button for it).
+
+### Phone, food and water
+
+- **Phone:** right stick held in + left stick up takes it out (the d-pad's up). Then the right stick
+  moves through it, **A** chooses and **B** goes back.
+- **Eating, drinking and diving** are the game's RB: the right grip, only while they are possible.
 
 ### Your body in the room
 
@@ -133,6 +140,17 @@ hand only for things the menu doesn't have (each line is explained in the file):
   Saved changes apply at once, even with the game running.
 - `vivr.toml`: the mod (camera, body, arms, weapons, keys).
 - `vivr_hud.toml`: the HUD mod.
+
+## Known problems
+
+- Now and then the left hand's fingers come out stretched, seen once after a gun and a phone call.
+  Cause not found yet.
+- Crouched with a rifle, the shirt has once covered the view. Turning VR off and on is worth a try.
+- Ladders are barely tested: climbing works, but we have not checked that the character takes hold by
+  itself.
+- Looking straight down while crouched, a corner of the sleeve can still be cut.
+- The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it
+  again.
 
 ## If something goes wrong
 

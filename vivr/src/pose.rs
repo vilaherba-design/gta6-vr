@@ -1768,6 +1768,145 @@ fn reach_seen(k: usize, s: Vec3, e: Vec3, w: Vec3, goal: Vec3) {
     }
 }
 
+// --- The shoulder brought to a hand out of reach (0.9.170) ---------------------------------------
+//
+// In the game's crouch the head hangs some 20 cm further ahead of the shoulders than standing. The
+// camera is on the head, so a hand held as when standing is past the arm: it stopped 7-14 cm short,
+// a phone twice as near the eyes. The chest's turn and the shoulder's (body.rs) give a few
+// centimetres; the rest is the shoulder itself, moved towards the hand (out of sight in the first
+// person). Only while the ped is crouched by the game.
+
+/// The game's crouch: the kept head bone (the ped's axes) under this height (standing 0.45-0.57,
+/// crouched about 0).
+pub const CROUCHED_HEAD_M: f32 = 0.30;
+/// The shoulder moves at most this far, so fast, and leaves the arm this share of its length.
+const SLIDE_MAX_M: f32 = 0.30;
+const SLIDE_MPS: f32 = 0.9;
+const SLIDE_SOFT: f32 = 0.96;
+/// The bones beside the shoulder take at least this share of its move (the collarbone none).
+const SLIDE_NEAR: f32 = 0.85;
+
+static CROUCHED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Per arm: the move now (m), when, the local place written with it and the game's own there.
+static SLIDE: [[AtomicU32; 3]; 2] = [const { [const { AtomicU32::new(0) }; 3] }; 2];
+static SLIDE_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static SLIDE_WROTE: [[AtomicU32; 3]; 2] = [const { [const { AtomicU32::new(u32::MAX) }; 3] }; 2];
+static SLIDE_OWN: [[AtomicU32; 3]; 2] = [const { [const { AtomicU32::new(0) }; 3] }; 2];
+/// For the log: the shoulder from the head bone as the game has it, standing and crouched (m, the
+/// last pose of each), per arm.
+static SHOULDER_AT: [[[AtomicU32; 3]; 2]; 2] =
+    [const { [const { [const { AtomicU32::new(0) }; 3] }; 2] }; 2];
+/// For the log, per arm: poses with a move, and the most (mm).
+static SLIDE_N: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static SLIDE_MOST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+/// lib.rs, each step: whether the game has the ped crouched on foot.
+pub fn set_crouched(on: bool) {
+    CROUCHED.store(on, Ordering::Relaxed);
+}
+
+fn load3(a: &[AtomicU32; 3]) -> Vec3 {
+    let v = |i: usize| f32::from_bits(a[i].load(Ordering::Relaxed));
+    Vec3::new(v(0), v(1), v(2))
+}
+
+fn store3(a: &[AtomicU32; 3], v: Vec3) {
+    for (slot, x) in a.iter().zip([v.x, v.y, v.z]) {
+        slot.store(x.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Where the shoulder `k` stands from the head bone upright (the ped's axes; measured in game,
+/// evened out between the sides). Crouched with a gun the right one is beside the eyes instead:
+/// the picture cut the sleeve open there.
+fn shoulder_upright(k: usize) -> Vec3 {
+    Vec3::new(if k == 0 { -0.17 } else { 0.17 }, -0.04, -0.18)
+}
+
+/// The shoulder's move crouched: to its upright place from the head, at most [`SLIDE_MAX_M`],
+/// then as much further as the hand on `goal` still needs.
+pub fn slide_crouched(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32) -> Vec3 {
+    let to = head + shoulder_upright(k) - s;
+    let far = to.length();
+    if !far.is_finite() {
+        return Vec3::new(0.0, 0.0, 0.0);
+    }
+    let first = if far > SLIDE_MAX_M {
+        to * (SLIDE_MAX_M / far)
+    } else {
+        to
+    };
+    first + slide_wanted(s + first, goal, len)
+}
+
+/// How far the shoulder at `s` has to move for an arm of length `len` to put its wrist on `goal`.
+pub fn slide_wanted(s: Vec3, goal: Vec3, len: f32) -> Vec3 {
+    let to = goal - s;
+    let far = to.length();
+    let short = far - len * SLIDE_SOFT;
+    if !far.is_finite() || !short.is_finite() || short <= 0.0 || far < 1e-3 {
+        return Vec3::new(0.0, 0.0, 0.0);
+    }
+    to * (short.min(SLIDE_MAX_M) / far)
+}
+
+/// `now` a step of at most `step` (m) towards `want`.
+fn slide_towards(now: Vec3, want: Vec3, step: f32) -> Vec3 {
+    let d = want - now;
+    let far = d.length();
+    if !now.is_finite() || !far.is_finite() {
+        return Vec3::new(0.0, 0.0, 0.0);
+    }
+    if far <= step {
+        want
+    } else {
+        now + d * (step / far)
+    }
+}
+
+/// The shoulder's move for the arm `k` in this pose (the ped's axes).
+fn slide_step(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32, live: bool, now: u64) -> Vec3 {
+    let want = if live && CROUCHED.load(Ordering::Relaxed) {
+        slide_crouched(k, head, s, goal, len)
+    } else {
+        Vec3::new(0.0, 0.0, 0.0)
+    };
+    let dt = now
+        .saturating_sub(SLIDE_AT[k].swap(now, Ordering::Relaxed))
+        .min(100_000);
+    let v = slide_towards(load3(&SLIDE[k]), want, SLIDE_MPS * dt as f32 * 1.0e-6);
+    store3(&SLIDE[k], v);
+    let mm = (v.length() * 1000.0) as u32;
+    if mm > 0 {
+        SLIDE_N[k].fetch_add(1, Ordering::Relaxed);
+        SLIDE_MOST[k].fetch_max(mm, Ordering::Relaxed);
+    }
+    v
+}
+
+pub fn slide_note() -> String {
+    let c = |a: &AtomicU32| a.load(Ordering::Relaxed);
+    let at = |c: usize, k: usize| {
+        let v = load3(&SHOULDER_AT[c][k]);
+        format!("({:.2}, {:.2}, {:.2})", v.x, v.y, v.z)
+    };
+    let places = format!(
+        "; shoulders from the head bone: standing L {} R {}, crouched L {} R {}",
+        at(0, 0),
+        at(0, 1),
+        at(1, 0),
+        at(1, 1)
+    );
+    places + &format!(
+        "; crouched {}: the shoulder moved to a hand past the arm L in {} poses (most {} mm), R in {} (most {} mm)",
+        CROUCHED.load(Ordering::Relaxed),
+        c(&SLIDE_N[0]),
+        c(&SLIDE_MOST[0]),
+        c(&SLIDE_N[1]),
+        c(&SLIDE_MOST[1]),
+    )
+}
+
 /// The reach measure since the last call (the counts go back to 0), for the log.
 pub fn reach_note() -> String {
     let mut out = String::from("reach (shoulder to the wrist's goal, m)");
@@ -1817,7 +1956,7 @@ pub fn solve(s: Vec3, e: Vec3, w: Vec3, goal: Vec3, pole: Vec3) -> Option<Bend> 
     let to = goal - s;
     let dir = unit(to)?;
     let far = to.length();
-    let reach = far.clamp((l1 - l2).abs() + 0.01, (l1 + l2) * 0.999);
+    let reach = crate::within(far, (l1 - l2).abs() + 0.01, (l1 + l2) * 0.999);
     let cos = ((l1 * l1 + reach * reach - l2 * l2) / (2.0 * l1 * reach)).clamp(-1.0, 1.0);
     let sin = libm::sqrtf(1.0 - cos * cos);
     // The elbow's side: `pole` without its part along the arm's line (or any side, if it has none).
@@ -2162,6 +2301,8 @@ fn block_plan(want: bool, ours: usize, comp: usize) -> (bool, bool) {
 fn block_wanted(now: u64) -> bool {
     let wrote = WROTE_US.load(Ordering::Relaxed);
     BLOCK_ALLOW.load(Ordering::Relaxed) == 0
+        // 0.9.164: these solvers are what puts the phone in the hand (phone.rs).
+        && !crate::phone::out(now)
         && wrote != 0
         && now.saturating_sub(wrote) < BLOCK_ARMS_US
 }
@@ -2797,6 +2938,13 @@ pub fn early_note() -> String {
 }
 
 /// Whether arm `k` (0 left, 1 right) was posed here at the last pose call, not long before `now`.
+/// The hand the game holds the player's gun in: the right (1), in a vehicle the left (0).
+static GUN_HAND: AtomicUsize = AtomicUsize::new(1);
+
+pub fn set_gun_hand(k: usize) {
+    GUN_HAND.store(k.min(1), Ordering::Relaxed);
+}
+
 fn arm_posed(k: usize, now: u64) -> bool {
     FEED.read().is_some_and(|f| {
         f.on[k] != 0 && f.time_us != 0 && now.saturating_sub(f.time_us) < FEED_FRESH_US
@@ -3528,7 +3676,7 @@ unsafe extern "system" fn vector_detour(
     if mine {
         V_MINE.fetch_add(1, Ordering::Relaxed);
         if HAND_AIM.load(Ordering::Relaxed) != 0 {
-            if !arm_posed(1, viper_rt::sys::now_us()) {
+            if !arm_posed(GUN_HAND.load(Ordering::Relaxed), viper_rt::sys::now_us()) {
                 V_NO_ARM.fetch_add(1, Ordering::Relaxed);
             } else if rd::<u8>(ctx + SHOT_FLAGS) & SHOT_FROM_GUN != 0 {
                 V_ALREADY.fetch_add(1, Ordering::Relaxed);
@@ -4295,6 +4443,11 @@ unsafe fn body_pose(skel: usize) {
     if n == 0 || n > MAX_BONES || !plausible(buf) {
         return;
     }
+    let hand = RIG
+        .read()
+        .filter(|r| r.skel == skel && r.bones == n && r.arms[1].ok != 0)
+        .map_or(u32::MAX, |r| u32::from(r.arms[1].hand));
+    crate::body::set_wheel_bone(hand);
     crate::body::pose_body(skel, buf, n, viper_rt::sys::now_us());
 }
 
@@ -4397,7 +4550,11 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             continue;
         }
         // Over to this mod's arm, or back to the game's, by degrees (0.9.51).
-        let live = goals.on[k] != 0;
+        // (0.9.160) The right hand stays on the wheel while the body is held in the seat.
+        let wheel = (k == 1 && goals.on[1] == 0)
+            .then(crate::body::wheel_hand)
+            .flatten();
+        let live = goals.on[k] != 0 || wheel.is_some();
         live_seen(k, live, now);
         let fade = fade_step(k, live, now);
         if fade <= 0.0 {
@@ -4453,14 +4610,68 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         }
         let (s, e, w) = (uo.t, rd_x(object(arm.fore)).t, hand_game.t);
         let tw = crate::twohand::twist(k, now);
-        let given = live
-            .then(|| given_hand(&goals, k, now, head).map(|h| tw.wrist(h.wrist)))
-            .flatten();
+        let given = wheel.map(|x| x.t).or_else(|| {
+            live.then(|| given_hand(&goals, k, now, head).map(|h| tw.wrist(h.wrist)))
+                .flatten()
+        });
         let Some(goal) = fade_goal(k, given) else {
             continue;
         };
         // The elbow: down, a little out and back (the ped's axes: x right, y ahead, z up).
         let pole = Vec3::new(if k == 0 { -0.5 } else { 0.5 }, -0.4, -1.0);
+        // (0.9.170) Crouched, the shoulder goes to a hand past the arm. Where this pose still has
+        // the last move in it (the game did not pose it anew), only the difference is added.
+        let own_t = if [ul.t.x, ul.t.y, ul.t.z]
+            .iter()
+            .zip(&SLIDE_WROTE[k])
+            .all(|(v, a)| v.to_bits() == a.load(Ordering::Relaxed))
+        {
+            load3(&SLIDE_OWN[k])
+        } else {
+            ul.t
+        };
+        let own_s = po.t + rotate(po.q, own_t);
+        let slide = slide_step(
+            k,
+            head,
+            own_s,
+            goal,
+            (e - s).length() + (w - e).length(),
+            given.is_some() && wheel.is_none() && (goal - own_s).length() < MAX_GOAL_M,
+            now,
+        );
+        store3(
+            &SHOULDER_AT[usize::from(CROUCHED.load(Ordering::Relaxed))][k],
+            own_s - head,
+        );
+        let push = own_s + slide - s;
+        let (s, e, w) = if push.is_finite() && push.length() > 1e-4 && push.length() < 0.5 {
+            let near = arm.near.iter().take(usize::from(arm.n_near).min(MAX_NEAR));
+            for d in near.filter(|d| u32::from(**d) < n) {
+                let x = rd_x(object(*d));
+                // (0.9.171) They go with it: left behind, the top of the sleeve stayed beside
+                // the eyes, where the picture cuts what is too near.
+                let part = shoulder_weight(x.t, s, e, po.t).max(SLIDE_NEAR);
+                wr_t(object(*d), x.t + push * part);
+            }
+            for d in arm
+                .below_upper
+                .iter()
+                .take(usize::from(arm.n_upper).min(MAX_DESC))
+                .chain(&ex[0][..nx[0]])
+                .filter(|d| u32::from(**d) < n)
+            {
+                let x = rd_x(object(*d));
+                wr_t(object(*d), x.t + push);
+            }
+            let to = rotate(conj(po.q), s + push - po.t);
+            wr_t(local(arm.upper), to);
+            store3(&SLIDE_OWN[k], own_t);
+            store3(&SLIDE_WROTE[k], to);
+            (s + push, e + push, w + push)
+        } else {
+            (s, e, w)
+        };
         let bend = match solve(s, e, w, goal, pole) {
             Some(b) if (goal - s).length() < MAX_GOAL_M => b,
             _ => {
@@ -4478,7 +4689,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                 arm.upper_parent,
                 goal,
                 len,
-                (goal - s).length(),
+                (goal - own_s).length(),
                 now,
             );
         }
@@ -4622,6 +4833,16 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         let want = given_hand(&goals, k, now, head)
             .and_then(|h| h.turn)
             .map(|t| tw.turn(t));
+        let want = match wheel {
+            Some(x) => (arm.rest_axes_ok != 0).then(|| {
+                let a = arm.rest_axes;
+                (
+                    rotate(x.q, Vec3::new(a[0], a[1], a[2])),
+                    rotate(x.q, Vec3::new(a[3], a[4], a[5])),
+                )
+            }),
+            None => want,
+        };
         let want = fade_turn(k, live, want.filter(|_| live));
         if let Some((along, thumb)) = want {
             let mut roots = [Vec3::new(0.0, 0.0, 0.0); MAX_ROOTS];
@@ -4705,6 +4926,9 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         if let Some(gr) = grip
             .as_ref()
             .filter(|g| g.ok[k] != 0 && u32::from(g.bone[k]) < n && u32::from(g.parent[k]) < n)
+            .filter(|_| wheel.is_none())
+            // 0.9.164: the phone stays in the hand as the game has it (phone.rs).
+            .filter(|_| k != 1 || !crate::phone::out(now))
         {
             let (b, pb) = (gr.bone[k], gr.parent[k]);
             let hx = rd_x(object(arm.hand));
@@ -4738,16 +4962,18 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             }
         }
         // The fingers as the controller's trigger, grip and buttons say (fingers.rs).
-        crate::fingers::pose_hand(
-            k,
-            skel,
-            buf,
-            n,
-            fade,
-            goals.mode == SIM,
-            now,
-            (kept.axes_ok[k] != 0).then_some(kept.axes[k]),
-        );
+        if wheel.is_none() && (k != 1 || !crate::phone::out(now)) {
+            crate::fingers::pose_hand(
+                k,
+                skel,
+                buf,
+                n,
+                fade,
+                goals.mode == SIM,
+                now,
+                (kept.axes_ok[k] != 0).then_some(kept.axes[k]),
+            );
+        }
         // The grip check (read only): fingers and the weapon's bone as they are now.
         gc_hand(
             k,
@@ -4774,7 +5000,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             let q = rd_x(local(b)).q;
             unit_q(q).unwrap_or(q)
         });
-        if k == 1 {
+        if k == GUN_HAND.load(Ordering::Relaxed) {
             // For the shots' detour: the hand that holds the gun, the game's and this one.
             let flat = |x: Xform| [x.q[0], x.q[1], x.q[2], x.q[3], x.t.x, x.t.y, x.t.z];
             HANDS.write(Hands {
@@ -4991,7 +5217,32 @@ unsafe fn clothes_bind(
     {
         return String::from("; clothes' bones: the bone buffer cannot be read");
     }
-    let place = |i: usize| rd_x(buf + (n + 1 + i) * nm::TRANSFORM_V_SIZE).t;
+    // (0.9.169) The parents by the skeleton's own table, and the places in the rest pose: learnt
+    // again (VR off and on) the pose already has this module's arms, with the elbow bent. Its
+    // locals no longer told the upper arm's clothes, and the nearest bone was the forearm's:
+    // the sleeve went with the forearm, drawn out along it down to the hand.
+    let table = rest_locals(skel, n);
+    let rest = table.as_ref().map(|(l, p)| objects_from(l, p));
+    let place = |i: usize| {
+        rest.as_ref()
+            .and_then(|r| r[i])
+            .map_or_else(|| rd_x(buf + (n + 1 + i) * nm::TRANSFORM_V_SIZE).t, |x| x.t)
+    };
+    // A bone's parent by the table, then what the pose says.
+    let parents_of = |i: usize| {
+        let (pose, k, _) = parents_by_local(buf, n, i);
+        let mut found = [0u16; 5];
+        let mut count = 0;
+        if let Some(p) = table.as_ref().map(|(_, p)| p[i]).filter(|p| *p >= 0) {
+            found[0] = p as u16;
+            count = 1;
+        }
+        for b in &pose[..k.min(pose.len())] {
+            found[count] = *b;
+            count += 1;
+        }
+        (found, count)
+    };
     // How a bone of the body turns: 0 not with an arm; else 1 + 3 * arm + (0 with the upper
     // arm, 1 with the forearm too, 2 with the hand too).
     let lists = *arms;
@@ -5020,7 +5271,7 @@ unsafe fn clothes_bind(
         }
         // By their parents.
         for i in start..start + count {
-            let (found, k, _) = parents_by_local(buf, n, i);
+            let (found, k) = parents_of(i);
             goes[i - first] = found[..k.min(found.len())]
                 .iter()
                 .map(|b| code_of(*b))
@@ -5040,7 +5291,7 @@ unsafe fn clothes_bind(
             let Some((_, j)) = near else { continue };
             let code = goes[j - first];
             goes[i - first] = code | 0x80;
-            let (found, k, _) = parents_by_local(buf, n, i);
+            let (found, k) = parents_of(i);
             for b in found[..k.min(found.len())]
                 .iter()
                 .filter(|b| usize::from(**b) < first && code_of(**b) == 0)
@@ -10105,6 +10356,34 @@ pub fn ge_off_note() -> String {
 #[cfg(test)]
 mod agarre10_tests {
     use super::*;
+
+    #[test]
+    fn the_shoulder_goes_only_as_far_as_the_hand_needs() {
+        let s = Vec3::new(0.1, 0.0, 0.0);
+        // Within reach: stays.
+        assert!(slide_wanted(s, Vec3::new(0.1, 0.45, 0.0), 0.54).length() < 1e-6);
+        // Past the arm: ahead, and then the hand is within the arm.
+        let goal = Vec3::new(0.1, 0.66, -0.1);
+        let v = slide_wanted(s, goal, 0.54);
+        assert!(v.y > 0.1 && (goal - (s + v)).length() < 0.54);
+        // Crouched: to its upright place from the head, whatever the hand does.
+        let head = Vec3::new(0.0, 0.1, 0.0);
+        let v = slide_crouched(
+            1,
+            head,
+            Vec3::new(0.10, -0.08, -0.05),
+            Vec3::new(0.1, 0.4, -0.2),
+            0.54,
+        );
+        assert!((Vec3::new(0.10, -0.08, -0.05) + v - (head + shoulder_upright(1))).length() < 1e-5);
+        // Never past the most, nor in a jump.
+        assert!(slide_wanted(s, Vec3::new(0.1, 1.5, 0.0), 0.54).length() < SLIDE_MAX_M + 1e-4);
+        assert!((slide_towards(s, s + v, 0.01) - s).length() < 0.011);
+        assert_eq!(
+            slide_wanted(s, Vec3::new(f32::NAN, 0.0, 0.0), 0.54).length(),
+            0.0
+        );
+    }
 
     #[test]
     fn a_stray_length_is_not_taken() {

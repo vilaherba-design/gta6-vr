@@ -334,12 +334,20 @@ pub struct Plan {
     pub head: Vec3,
 }
 
+/// A thigh or a calf shorter than this is no leg (m).
+const MIN_LEG_BONE_M: f32 = 0.05;
+
 /// The knee for a hip moved to `hip`, the foot staying: in the plane the leg had.
 pub fn knee_for(leg: Leg, hip: Vec3) -> Option<Vec3> {
     let a = (leg.knee - leg.hip).length();
     let b = (leg.foot - leg.knee).length();
+    // (0.9.162) A skeleton the game is changing (an arrest, seen) can have the knee and the foot
+    // in one place: no leg to bend.
+    if !(a > MIN_LEG_BONE_M && b > MIN_LEG_BONE_M) {
+        return None;
+    }
     let to_foot = leg.foot - hip;
-    let c = to_foot.length().clamp((a - b).abs() + 1e-3, a + b - 1e-4);
+    let c = crate::within(to_foot.length(), (a - b).abs() + 1e-3, a + b - 1e-4);
     let dir = normalized(to_foot)?;
     let line = normalized(leg.foot - leg.hip)?;
     let bent = leg.knee - leg.hip;
@@ -491,7 +499,7 @@ pub fn plan_with(j: &Joints, goal: Vec3, lo: f32, hi: f32, tip_share: f32) -> Pl
     // The crouch: what is still above where the headset says.
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     let mut drop = if goal.z.is_finite() {
-        (head.z - goal.z).clamp(lo, hi)
+        crate::within(head.z - goal.z, lo, hi)
     } else {
         0.0
     };
@@ -1332,6 +1340,38 @@ static N_STARTS: AtomicU32 = AtomicU32::new(0);
 static N_REUSED: AtomicU32 = AtomicU32::new(0);
 static N_WAITED: AtomicU32 = AtomicU32::new(0);
 static N_TIPPED: AtomicU32 = AtomicU32::new(0);
+/// 0.9.169: the last poses that looked taken away by the game, for the report: the frame's
+/// pelvis from the kept one, how far it is tipped, the frame's root, the pose's own pelvis from
+/// the kept one, whether the root was the estimate, standing still, and this module's values.
+const AWAY_N: usize = 8;
+static AWAY: [[AtomicU32; 12]; AWAY_N] = [const { [const { AtomicU32::new(0) }; 12] }; AWAY_N];
+static AWAY_COUNT: AtomicU32 = AtomicU32::new(0);
+
+fn away_note() -> String {
+    let n = AWAY_COUNT.load(Ordering::Acquire);
+    let mut s = String::from("; away poses (pelvis off the kept; tipped; root; the pose's pelvis off; estimated/still/fed; took/lost):");
+    for k in n.saturating_sub(AWAY_N as u32)..n {
+        let u = |i: usize| AWAY[k as usize % AWAY_N][i].load(Ordering::Relaxed);
+        let f = |i: usize| f32::from_bits(u(i));
+        s.push_str(&format!(
+            " ({:.2},{:.2},{:.2}) {:.0} ({:.2},{:.2},{:.2}) ({:.2},{:.2},{:.2}) {:03b} {}/{};",
+            f(0),
+            f(1),
+            f(2),
+            f(3).to_degrees(),
+            f(4),
+            f(5),
+            f(6),
+            f(7),
+            f(8),
+            f(9),
+            u(10),
+            u(11) & 0xffff,
+            u(11) >> 16,
+        ));
+    }
+    s
+}
 static N_AWAY: AtomicU32 = AtomicU32::new(0);
 static N_FIGHTS: AtomicU32 = AtomicU32::new(0);
 /// Poses of the game's own that were no stance (the body lying or falling).
@@ -1604,6 +1644,10 @@ struct Follow {
     /// base is the kept stance now (0: the frame's pose, 1: the stance).
     stance: [Xform; N_STANCE],
     stance_ok: bool,
+    /// (0.9.169) The root's place in that pose (none: its local did not read as its object).
+    root: Option<Vec3>,
+    /// (0.9.169) The height of its lowest foot.
+    foot: Option<f32>,
     walking: bool,
     still_w: f32,
     /// (0.9.109) Since when the frame's pelvis is far below or above the kept one (0: it is
@@ -1636,6 +1680,8 @@ impl Follow {
         shaped: false,
         stance: [Xform::IDENTITY; N_STANCE],
         stance_ok: false,
+        root: None,
+        foot: None,
         walking: true,
         still_w: 0.0,
         stance_off_us: 0,
@@ -2193,6 +2239,43 @@ const ON_FOOT_US: u64 = 2_000_000;
 pub fn on_foot_lately(now_us: u64) -> bool {
     let at = ON_FOOT_AT.load(Ordering::Relaxed);
     at != 0 && now_us.saturating_sub(at) < ON_FOOT_US
+}
+
+/// (0.9.160) Seated in a vehicle with the gun out: the game's shot moves the pelvis half a metre
+/// to the window. That is not a fall: the body stays held (none of the checks that give it back).
+static SEATED: AtomicBool = AtomicBool::new(false);
+
+/// From the hook, with the lean: whether the body is held in the seat ([`SEATED`]).
+pub fn set_seated(on: bool) {
+    SEATED.store(on, Ordering::Relaxed);
+}
+
+/// The right hand's bone, from pose.rs (`u32::MAX`: not known).
+static WHEEL_BONE: AtomicU32 = AtomicU32::new(u32::MAX);
+/// Where the game had the right hand (the turn and the place, the ped's axes) in the pose the
+/// stance was taken from: on the wheel, in a seat.
+static WHEEL_HAND: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
+static WHEEL_OK: AtomicBool = AtomicBool::new(false);
+
+/// From pose.rs, before the body is posed: which bone the right hand is.
+pub fn set_wheel_bone(bone: u32) {
+    WHEEL_BONE.store(bone, Ordering::Relaxed);
+}
+
+/// While the body is held in the seat: where the right hand was on the wheel. The held chest
+/// takes the arm away from it.
+pub fn wheel_hand() -> Option<Xform> {
+    if !SEATED.load(Ordering::Relaxed)
+        || NOW_STATE.load(Ordering::Relaxed) == 0
+        || !WHEEL_OK.load(Ordering::Acquire)
+    {
+        return None;
+    }
+    let v = |k: usize| f32::from_bits(WHEEL_HAND[k].load(Ordering::Relaxed));
+    Some(Xform {
+        q: [v(0), v(1), v(2), v(3)],
+        t: Vec3::new(v(4), v(5), v(6)),
+    })
 }
 
 /// (0.9.109) From the hook, with the lean: the ped's speed (m/s), or none (not known). While
@@ -2842,7 +2925,23 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
                         st.spine_q[k] = l.q;
                         st.spine_n = k + 1;
                     }
+                    // (0.9.160) And the right hand (on the wheel, in a seat).
+                    let hand = WHEEL_BONE.load(Ordering::Relaxed);
+                    let x = (hand < n).then(|| rd_x(object(hand as usize)));
+                    let x = x.filter(|x| x.t.is_finite() && x.q.iter().all(|v| v.is_finite()));
+                    if let Some(x) = x {
+                        let v = [x.q[0], x.q[1], x.q[2], x.q[3], x.t.x, x.t.y, x.t.z];
+                        for (w, v) in WHEEL_HAND.iter().zip(v) {
+                            w.store(v.to_bits(), Ordering::Relaxed);
+                        }
+                    }
+                    WHEEL_OK.store(x.is_some(), Ordering::Release);
                     // (0.9.109) And the stance's bones as they are in it.
+                    st.root = (root < primary)
+                        .then(|| (rd_x(local(root)).t, rd_x(object(root)).t))
+                        .filter(|(l, o)| o.is_finite() && (*l - *o).length() < 0.01)
+                        .map(|(_, o)| o);
+                    st.foot = lowest_foot(|b| rd_x(object(b)).t, primary);
                     st.stance_ok = true;
                     for s in 0..N_STANCE {
                         if let Some(b) = stance_bone(s, ns).filter(|b| *b < primary) {
@@ -2862,6 +2961,10 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
                     if posed_dz != 0.0 {
                         st.head.z += posed_dz;
                         st.pelvis.t.z += posed_dz;
+                        if let Some(r) = st.root.as_mut() {
+                            r.z += posed_dz;
+                        }
+                        st.foot = st.foot.map(|z| z + posed_dz);
                         for x in st.stance.iter_mut() {
                             x.t.z += posed_dz;
                         }
@@ -3192,10 +3295,30 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     };
     let was_foot = lowest_foot(|b| base[b].t, primary);
     let mut estimated = false;
-    if root_fits && !est_off && ref_ok && root_dirty(now_us) {
-        if let Some(fz) = was_foot {
-            let r = |k: usize| f32::from_bits(ROOT_REF[k].load(Ordering::Relaxed));
-            let shift = Vec3::new(r(0) - base[root].t.x, r(1) - base[root].t.y, r(2) - fz);
+    // (0.9.169) With that estimate off, the root's place is the one of the kept stance: the
+    // place found in the frame wanders off (0.5 m in seconds with the phone out), and it was
+    // taken for "the game took the body away" and put back into the frame: the body showed for a
+    // moment half a metre ahead of the view, about once every 2 s.
+    let shift = if !root_fits || !root_dirty(now_us) {
+        None
+    } else if est_off {
+        // (Its height goes by the lowest foot, as the game's own crouch lowers the root; only
+        // while the ped stands still: a walking one lifts them.)
+        let up = match (st.foot, was_foot) {
+            (Some(kept), Some(now)) => (kept - now) * st.still_w,
+            _ => 0.0,
+        };
+        st.root
+            .filter(|_| st.kept)
+            .map(|r| Vec3::new(r.x - base[root].t.x, r.y - base[root].t.y, up))
+    } else if ref_ok {
+        let r = |k: usize| f32::from_bits(ROOT_REF[k].load(Ordering::Relaxed));
+        was_foot.map(|fz| Vec3::new(r(0) - base[root].t.x, r(1) - base[root].t.y, r(2) - fz))
+    } else {
+        None
+    };
+    {
+        if let Some(shift) = shift {
             if shift.is_finite() {
                 let under = &mut *core::ptr::addr_of_mut!(UNDER);
                 under[..primary].fill(false);
@@ -3311,7 +3434,8 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     }
     // The game took the body somewhere else (a fall, a climb, a seat): it is the game's for a
     // while, and the stance is taken again after.
-    if st.kept && !stop_now {
+    let seated = SEATED.load(Ordering::Relaxed);
+    if st.kept && !stop_now && !seated {
         // (0.9.109: read from the frame's pose, the game's own: standing still the pelvis in
         // the pose is this module's, the kept one.)
         let d = frame_pelvis.t - st.pelvis.t;
@@ -3319,6 +3443,20 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
         let away = libm::sqrtf(d.x * d.x + d.y * d.y) > AWAY_SIDE_M || d.z > AWAY_UP_M;
         if tipped || away {
             (if tipped { &N_TIPPED } else { &N_AWAY }).fetch_add(1, Ordering::Relaxed);
+            let k = AWAY_COUNT.load(Ordering::Relaxed);
+            let rt = if root < primary { base[root].t } else { nan3 };
+            let o = old[pelvis].t - st.pelvis.t;
+            let t = tilt(qmul(frame_pelvis.q, conj(st.pelvis.q)));
+            let v = [d.x, d.y, d.z, t, rt.x, rt.y, rt.z, o.x, o.y, o.z];
+            for (w, v) in AWAY[k as usize % AWAY_N].iter().zip(v) {
+                w.store(v.to_bits(), Ordering::Relaxed);
+            }
+            AWAY[k as usize % AWAY_N][10].store(
+                (u32::from(estimated) << 2) | (u32::from(stood_us.is_some()) << 1) | u32::from(fed),
+                Ordering::Relaxed,
+            );
+            AWAY[k as usize % AWAY_N][11].store(took | (lost << 16), Ordering::Relaxed);
+            AWAY_COUNT.store(k.wrapping_add(1), Ordering::Release);
             PAUSE_UNTIL.store(now_us + PAUSE_US, Ordering::Relaxed);
             st.kept = false;
             stop_now = true;
@@ -3329,7 +3467,7 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     // the stance is taken again from the new pose (where it is one to keep). Lower only counts
     // while this module has not lowered the pelvis itself for a while: its own crouch may come
     // back in the frame.
-    if st.kept && !stop_now {
+    if st.kept && !stop_now && !seated {
         if !(st.own_drop < STANCE_OWN_M) {
             st.lowered_us = now_us;
         }
@@ -3353,7 +3491,7 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     // The pose keeps coming back far from where the head was written to be: something else
     // moves what this module writes. The body is the game's for a while; again and again within
     // a short time, for good.
-    if fed && took > 0 && st.has_goal && !stop_now {
+    if fed && took > 0 && st.has_goal && !stop_now && !seated {
         let off = (old[head].t - st.goal).length();
         if off.is_finite() && off > f32::from_bits(MAX_POSE_OFF.load(Ordering::Relaxed)) {
             MAX_POSE_OFF.store(off.to_bits(), Ordering::Relaxed);
@@ -4429,7 +4567,8 @@ pub fn note() -> String {
         f(&MAX_GAME_OFF),
         f(&MAX_GAME_LOW),
         f(&MAX_POSE_OFF),
-    ) + &feed_note()
+    ) + &away_note()
+        + &feed_note()
         + &trace_note()
         + &reach_help_note()
 }

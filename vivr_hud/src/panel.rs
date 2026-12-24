@@ -30,15 +30,20 @@ fn now_ms() -> u64 {
 }
 
 fn block(now: u64) -> usize {
-    let at = AT.load(Ordering::Relaxed);
+    open(now, &AT, &TRIED_MS, b"Local\\LarpVrUi", SIZE)
+}
+
+/// Opens a shared block by name (kept once found; looked for every 2 s until then).
+fn open(now: u64, kept: &AtomicUsize, tried: &AtomicU64, name: &[u8], size: usize) -> usize {
+    let at = kept.load(Ordering::Relaxed);
     if at != 0 {
         return at;
     }
     // The block appears when larp (or the host) makes it: looked for every 2 s.
-    if now.saturating_sub(TRIED_MS.load(Ordering::Relaxed)) < 2000 {
+    if now.saturating_sub(tried.load(Ordering::Relaxed)) < 2000 {
         return 0;
     }
-    TRIED_MS.store(now, Ordering::Relaxed);
+    tried.store(now, Ordering::Relaxed);
     // SAFETY: lookups of the system's functions.
     let (Some(open), Some(map)) = (
         unsafe { viper_rt::win32::resolve_proc("kernel32.dll", "OpenFileMappingW") },
@@ -46,24 +51,22 @@ fn block(now: u64) -> usize {
     ) else {
         return 0;
     };
-    let name: [u16; 15] = {
-        let mut n = [0u16; 15];
-        for (i, b) in b"Local\\LarpVrUi".iter().enumerate() {
-            n[i] = u16::from(*b);
-        }
-        n
-    };
+    // Room for the longest name used here and its ending zero.
+    let mut wide = [0u16; 32];
+    for (w, b) in wide.iter_mut().take(31).zip(name) {
+        *w = u16::from(*b);
+    }
     // SAFETY: the system's functions; the view is kept for the life of the process.
     let at = unsafe {
         let open: OpenFileMappingW = core::mem::transmute(open);
         let map: MapViewOfFile = core::mem::transmute(map);
-        let h = open(FILE_MAP_READ, 0, name.as_ptr());
+        let h = open(FILE_MAP_READ, 0, wide.as_ptr());
         if h.is_null() {
             return 0;
         }
-        map(h, FILE_MAP_READ, 0, 0, SIZE) as usize
+        map(h, FILE_MAP_READ, 0, 0, size) as usize
     };
-    AT.store(at, Ordering::Relaxed);
+    kept.store(at, Ordering::Relaxed);
     at
 }
 
@@ -81,5 +84,38 @@ pub fn shown() -> bool {
         }
         let shown = (*((at + 48) as *const AtomicU64)).load(Ordering::Relaxed);
         shown != 0 && now.saturating_sub(shown) < 500
+    }
+}
+
+const VIEW_MAGIC: u32 = u32::from_le_bytes(*b"VRV1");
+const VIEW_SIZE: usize = 24;
+
+static VIEW_AT: AtomicUsize = AtomicUsize::new(0);
+static VIEW_TRIED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// (0.2.3) The headset shows the flat screen now (pause menu, map, scenes, VR off), so the
+/// interface has to be as big as the game draws it. The host (0.5.31) says so in
+/// `Local\VivrView1`: magic "VRV1", version, around the head (0/1), 0, and GetTickCount64 of the
+/// last headset frame (u64 at 16). False without that block or with an old stamp.
+pub fn flat() -> bool {
+    let now = now_ms();
+    let at = open(
+        now,
+        &VIEW_AT,
+        &VIEW_TRIED_MS,
+        b"Local\\VivrView1",
+        VIEW_SIZE,
+    );
+    if at == 0 {
+        return false;
+    }
+    // SAFETY: inside the mapped block, which lives for the process.
+    unsafe {
+        if core::ptr::read_volatile(at as *const u32) != VIEW_MAGIC {
+            return false;
+        }
+        let stamp = (*((at + 16) as *const AtomicU64)).load(Ordering::Acquire);
+        let around = core::ptr::read_volatile((at + 8) as *const u32);
+        around == 0 && stamp != 0 && now.saturating_sub(stamp) < 1000
     }
 }

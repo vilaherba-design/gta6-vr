@@ -224,6 +224,19 @@ pub fn set_game_block(base: usize) {
     GAME_BLOCK.store(base, Ordering::Release);
 }
 
+/// VRG1 offset 56 (0.9.161, host 0.5.31): 1 while the game's menu or map is open. The camera is
+/// not turned then, so it does not go with the flags: the mod's timer writes it, one u32 on its
+/// own. The host leaves the middle of the interface alone meanwhile (the map's mark is there).
+const GAME_PAUSED: usize = 56;
+
+pub fn set_paused(paused: bool) {
+    let base = GAME_BLOCK.load(Ordering::Acquire);
+    if base != 0 {
+        // SAFETY: inside the host's block (64 bytes), mapped for the life of the process.
+        unsafe { core::ptr::write_volatile((base + GAME_PAUSED) as *mut u32, u32::from(paused)) }
+    }
+}
+
 /// The headset pose the camera was last turned with (0: none).
 pub fn set_applied_seq(seq: u32) {
     APPLIED_SEQ.store(seq, Ordering::Release);

@@ -1,5 +1,5 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.157 · host 0.5.27 · HUD 0.2.2 · launcher 0.2.0 · game build 1.0.2.1 only.
+Mod 0.9.173 · host 0.5.36 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.157 · host 0.5.27 · HUD 0.2.2 · launcher 0.2.0 · game build 1.0.2.1 
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.157.zip` below.
+1. Download `gta6-vr-v0.9.173.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,7 +17,31 @@ Mod 0.9.157 · host 0.5.27 · HUD 0.2.2 · launcher 0.2.0 · game build 1.0.2.1 
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-### New since 0.9.156
+> **How this was tested:** most of this version has only been tried in the game (VODKA 0.9.2) with a **simulated headset**, not a real one. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+
+### New since 0.9.157
+
+- **Fixed: the game closed** when leaving the map (about one time in five) and when being arrested.
+- **Moving in the room**: the character now stays under you as you move, without the delay (`room_follow`), and stops at walls.
+- **A gun while driving**: hold the left grip to draw your pistol, point with your left hand and shoot with the left trigger. The right trigger is now the handbrake.
+- **The phone works in VR**: it faces you, the right stick moves through it and B goes back. Putting it away no longer leaves you crouched.
+- **Diving, eating and drinking** work with the right grip, and B leaves a cash machine.
+- **Vibration no longer gets stuck**, in a car or on foot (`vibration_limit`).
+- **Steadier view**: scripts of the game no longer flash their own camera (`keep_screen`), the body turns smoothly (`turn_smooth`), and sudden camera turns after shooting are kept off the view.
+- **Your body**: it no longer stays half crouched after taking the headset off and on. **Numpad5** also takes your height again.
+- **Crouching**: the arms reach where your hands are, and the sleeves are hardly cut any more.
+- **Swimming and falling**: you no longer see your own back when you start to swim, and after a high fall the view no longer goes under the ground.
+- **Menu and map** are full size on the flat screen, without a black circle in the middle.
+- With PureDark's add-on, a hand that moves fast is in the same place for both eyes (`puredark_fast_hand`).
+
+### Known problems
+
+- Now and then the left hand's fingers come out stretched. We have not found the cause.
+- Crouched with a rifle, the shirt has once covered the view.
+- Ladders are barely tested: we do not know yet whether the character takes hold by itself.
+- The game sometimes closes about 5 seconds after starting. In our tests it also did so without any mod: start it again.
+
+### New in 0.9.157
 
 - **Launcher** (`GTA6-VR.exe`, for VODKA): finds VODKA, the game and the headset, sets what VR needs and starts the game without changing anything in VODKA. In English or Spanish.
 - **Choose the 3D in the launcher**: normal (one picture and its depth) or alternate eyes (the game draws each eye in turn, for truer depth; experimental). By hand it is `alternate_eyes` in `vivr.toml`.

@@ -11,6 +11,7 @@
 //! tracking jump) with its trigger at least 0.45 pulled punches; 90 ms of X, 380 ms before the
 //! next punch, a buzz of 0.55 for 75 ms.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -76,9 +77,55 @@ impl Swing {
     }
 }
 
+/// (0.5.30) A hand counts as fast from this speed (m/s, from the head), measured over about
+/// `FAST_OVER`, and until `FAST_KEEP` after it was last so (the game's picture comes later).
+const FAST_SPEED: f32 = 0.35;
+const FAST_OVER: Duration = Duration::from_millis(40);
+const FAST_KEEP: Duration = Duration::from_millis(250);
+
+/// Whether a hand moves fast (afw.rs asks from the drawing thread).
+static HAND_FAST: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn hand_fast() -> bool {
+    HAND_FAST.load(Ordering::Relaxed)
+}
+
+/// Where the hands were from the head when last looked at, and when one was last fast.
+#[derive(Default)]
+struct Fast {
+    prev: [Option<[f32; 3]>; 2],
+    at: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Fast {
+    fn step(&mut self, now: Instant, head: [f32; 3], hands: [Option<[f32; 3]>; 2]) -> bool {
+        let dt = self.at.map(|t| now.saturating_duration_since(t));
+        if dt.is_none_or(|d| d >= FAST_OVER) {
+            // Longer than that, the headset frames had stopped: only a new start.
+            let secs = dt.filter(|d| *d < FAST_OVER * 4).map(|d| d.as_secs_f32());
+            for (k, hand) in hands.into_iter().enumerate() {
+                let rel = hand.map(|p| [p[0] - head[0], p[1] - head[1], p[2] - head[2]]);
+                if let (Some(a), Some(b), Some(secs)) = (self.prev[k], rel, secs) {
+                    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let speed = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / secs;
+                    if (FAST_SPEED..=SPEED_MAX).contains(&speed) {
+                        self.last = Some(now);
+                    }
+                }
+                self.prev[k] = rel;
+            }
+            self.at = Some(now);
+        }
+        self.last
+            .is_some_and(|t| now.saturating_duration_since(t) < FAST_KEEP)
+    }
+}
+
 #[derive(Default)]
 struct State {
     swing: Swing,
+    fast: Fast,
     /// The mod's count of hook calls as last seen, and when it last moved.
     calls: u32,
     calls_at: Option<Instant>,
@@ -102,6 +149,30 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 /// Whether the mod asks for fists now (its flag, its hook calls going on).
 pub(crate) fn wanted() -> bool {
+    told(shm::GAME_FISTS)
+}
+
+/// Whether the mod says the phone is out now.
+pub(crate) fn phone_out() -> bool {
+    told(shm::GAME_PHONE)
+}
+
+/// Whether the mod says RB does something other than cover now (dive, eat).
+pub(crate) fn wants_rb() -> bool {
+    told(shm::GAME_RB)
+}
+
+/// Whether the mod says B must not reach the game now (the phone coming out or going away).
+pub(crate) fn no_b() -> bool {
+    told(shm::GAME_NO_B)
+}
+
+/// Whether the mod says the player is using something (a cash machine...).
+pub(crate) fn using() -> bool {
+    told(shm::GAME_USING)
+}
+
+fn told(flag: u32) -> bool {
     let Some(g) = shm::game_state() else {
         return false;
     };
@@ -111,7 +182,7 @@ pub(crate) fn wanted() -> bool {
             s.calls = g.calls;
             s.calls_at = Some(now);
         }
-        s.calls_at.is_some_and(|t| now.duration_since(t) < STALE) && g.flags & shm::GAME_FISTS != 0
+        s.calls_at.is_some_and(|t| now.duration_since(t) < STALE) && g.flags & flag != 0
     })
 }
 
@@ -123,7 +194,7 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
         if on != s.on {
             s.on = on;
             log!(
-                "fists: {} (punches so far: {})",
+                "puños: {} (punches so far: {})",
                 if on {
                     "on (empty hands on foot: the triggers make fists, a fast swing is X for the game)"
                 } else {
@@ -134,8 +205,11 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
         }
         let Some(head) = head.filter(|h| h.iter().all(|v| v.is_finite())) else {
             s.swing.prev = [None; 2];
+            s.fast = Fast::default();
+            HAND_FAST.store(false, Ordering::Relaxed);
             return;
         };
+        HAND_FAST.store(s.fast.step(now, head, hands), Ordering::Relaxed);
         let armed = [0, 1].map(|k| on && triggers[k].is_finite() && triggers[k] >= TRIGGER_HELD);
         if let Some(k) = s.swing.step(now, head, hands, armed) {
             s.pulse_until = Some(now + PULSE);
@@ -144,7 +218,7 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
             s.punches += 1;
             if s.punches <= 3 || s.punches % 25 == 0 {
                 log!(
-                    "fists: punch {} with the {} hand",
+                    "puños: punch {} with the {} hand",
                     s.punches,
                     if k == 0 { "left" } else { "right" }
                 );
@@ -204,6 +278,33 @@ pub(crate) fn buzzing() -> [bool; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hand_is_fast_only_while_it_moves_from_the_head() {
+        let (mut f, t0) = (Fast::default(), Instant::now());
+        let mut x = 0.0;
+        let mut got = [false; 4];
+        for n in 0..180u64 {
+            // 90 a second: still, then 1 m/s, then still; the head walks all the time.
+            if (45..75).contains(&n) {
+                x += 0.011;
+            }
+            let walk = n as f32 * 0.02;
+            let on = f.step(
+                at(t0, n * 11),
+                [walk, 1.6, 0.0],
+                [None, Some([walk + x, 1.3, -0.3])],
+            );
+            match n {
+                40 => got[0] = on,
+                60 => got[1] = on,
+                85 => got[2] = on,
+                120 => got[3] = on,
+                _ => {}
+            }
+        }
+        assert_eq!(got, [false, true, true, false]);
+    }
 
     fn at(t0: Instant, ms: u64) -> Instant {
         t0 + Duration::from_millis(ms)

@@ -40,9 +40,12 @@ mod math;
 mod pace;
 mod pad;
 mod padmap;
+mod phoneb;
 mod render;
+mod rumble;
 mod shm;
 mod titleui;
+mod view;
 mod xr;
 
 use std::ffi::c_void;

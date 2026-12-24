@@ -189,6 +189,21 @@ void main(uint3 id : SV_DispatchThreadID) {
                     break;
                 }
             }
+            // vivr_host (0.5.30): beside a hand that moves fast the hole is wide and there is no old
+            // picture of what was behind it. One pixel stretched over it shows as stripes, so the
+            // picture next to the hole is mirrored into it: its exact edge first (the steps are
+            // coarse), then as far past the edge as this point is inside.
+            int2 mirrorQ=int2(-1,-1);
+            [branch] if(reflMode>0.35 && reflMode<0.45 && found) {
+                int lo=0, hi=bestStep;
+                [loop] for(int mi=0;mi<9 && hi-lo>1;mi++) {
+                    int mid=(lo+hi)/2;
+                    if(motion.Load(int3(p+int2(bestSide*mid,0),0)).a>=0.95) hi=mid; else lo=mid;
+                }
+                int2 mq=p+int2(bestSide*(hi*2+4),0);
+                if(mq.x>=0 && mq.x<int(w) && motion.Load(int3(mq,0)).a>=0.95 &&
+                   abs(depth.Load(int3(mq,0))-bestZ)<=bestZ*0.06+1e-6) mirrorQ=mq;
+            }
             // Vertical fallback for thin/diagonal vehicle & close-object edges (A-pillars,
             // windshield trim, steering wheel rims).
             if(!found || bestStep>4) {
@@ -252,6 +267,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 if(okU) { float3 d=vdU.rgb-c0; float cw=exp(-dot(d,d)*120.0); acc+=vdU.rgb*cw; wsum+=cw; }
                 if(okD) { float3 d=vdD.rgb-c0; float cw=exp(-dot(d,d)*120.0); acc+=vdD.rgb*cw; wsum+=cw; }
                 fill=acc/wsum;
+                if(mirrorQ.x>=0) fill=motion.Load(int3(mirrorQ,0)).rgb;
                 // Prefer the real previous frame of this target eye (camera-reprojected to the
                 // current head pose at `bestZ`) when its 16-tap 2-ring depth strictly confirms
                 // unoccluded background (rejecting moving foreground silhouettes & DLSS halos).
@@ -275,10 +291,19 @@ void main(uint3 id : SV_DispatchThreadID) {
                         int2 pq=clamp(pq0+RING16[k],0,int2(priorSize)-1);
                         pMaxZ=max(pMaxZ,priorDepth.Load(int3(pq,0)));
                     }
-                    float pZ=pMaxZ*zScale;
+                    // vivr_host (0.5.30): beside a fast hand the old picture is not taken anywhere
+                    // near where the hand was in it (its soft edge and shadow come out as lines).
+                    bool nearHand=false;
+                    [branch] if(mirrorQ.x>=0) {
+                        [unroll] for(int far=0;far<16;far++) {
+                            int2 fq=clamp(pq0+RING16[far]*(far<8?6:5),0,int2(priorSize)-1);
+                            if(priorDepth.Load(int3(fq,0))*zScale>bestZ*1.5) nearHand=true;
+                        }
+                    }
+                    float pZ=nearHand ? 1e9 : pMaxZ*zScale;
                     if(pZ<=bestZ*1.02+1e-5 && pZ>=bestZ*0.90) {
                         fill=prior.SampleLevel(linearClamp,old,0).rgb;
-                    } else if(extent.x>0 && nearZ>0) {
+                    } else if(!nearHand && extent.x>0 && nearZ>0) {
                         // vivr_host (0.5.24): what was there need not be as far as the donor: the
                         // point is placed again with the depth the old picture has there (twice),
                         // and taken when that depth agrees. In a hole only something not nearer

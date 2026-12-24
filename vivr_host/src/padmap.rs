@@ -86,47 +86,79 @@ pub struct Pad {
 
 /// In a vehicle (pad.rs, `stick_drive`): the pad the game gets from `merged` (both pads, after
 /// the grips the game must not see were taken out), where the controllers' own part `quest`
-/// drives with the left stick and the right hand holds the gun. A real pad's (`real`) own
+/// drives with the left stick and the left hand holds the gun. A real pad's (`real`) own
 /// buttons, triggers and stick are left as they are.
 pub fn drive(merged: Pad, quest: Pad, real: Pad) -> Pad {
     let mut out = merged;
     // The left stick's ahead and back are the pedals; the stick itself only steers.
     let pedal = |v: i32| -> u8 { ((v * 255) / 32767).clamp(0, 255) as u8 };
-    let y = i32::from(quest.ly);
+    // With the gun in the left hand (its grip held) the right stick, the wheel hand's, drives too
+    // (the one pushed further), so the thumb does not move the aim; it does not turn the view then.
+    let gun = quest.buttons & LEFT_SHOULDER != 0;
+    let (lx, ly) = if gun {
+        (out.rx, out.ry) = (real.rx, real.ry);
+        further((quest.lx, quest.ly), (quest.rx, quest.ry))
+    } else {
+        (quest.lx, quest.ly)
+    };
+    let y = i32::from(ly);
     out.rt = real.rt.max(pedal(y));
     out.lt = real.lt.max(pedal(-y));
     out.ly = real.ly;
-    out.lx = if i32::from(quest.lx).abs() >= i32::from(real.lx).abs() {
-        quest.lx
+    out.lx = if i32::from(lx).abs() >= i32::from(real.lx).abs() {
+        lx
     } else {
         real.lx
     };
     // The grips and the triggers of the controllers.
-    let grip_r = quest.buttons & RIGHT_SHOULDER != 0;
-    let fire = quest.rt > 128;
-    let handbrake = quest.lt > 128 && !grip_r;
+    // (0.5.29) The game holds the gun in the left hand (the window's), so that controller shoots
+    // and the right one, at the wheel, has the handbrake (A; it was RB before, which shoots).
+    // The left grip is the mod's (it takes the gun in the hand, holster.rs): LB, the game's aim,
+    // keeps the game from shooting while it is held.
+    let fire = quest.lt > 128;
+    let handbrake = quest.rt > 128;
     let shoulders = LEFT_SHOULDER | RIGHT_SHOULDER;
     out.buttons = (out.buttons & !shoulders) | (real.buttons & shoulders);
-    if grip_r {
-        out.buttons |= LEFT_SHOULDER;
-    }
-    if fire || handbrake {
+    if fire {
         out.buttons |= RIGHT_SHOULDER;
     }
+    if handbrake {
+        out.buttons |= A;
+    }
     out
+}
+
+/// With the phone out: the direction pad's bit for a stick (only the way it is pushed most);
+/// `held` is the bit it gave last (its hysteresis).
+pub fn stick_dpad(x: i16, y: i16, held: u16) -> u16 {
+    let (ax, ay) = (i32::from(x).abs(), i32::from(y).abs());
+    let bit = match (ax > ay, x > 0, y > 0) {
+        (true, true, _) => DPAD_RIGHT,
+        (true, false, _) => DPAD_LEFT,
+        (false, _, true) => DPAD_UP,
+        (false, _, false) => DPAD_DOWN,
+    };
+    let need = if held == bit { DPAD_OFF } else { DPAD_ON };
+    if ax.max(ay) as f32 >= need * 32767.0 {
+        bit
+    } else {
+        0
+    }
+}
+
+/// Of two sticks, the one pushed further.
+fn further(a: (i16, i16), b: (i16, i16)) -> (i16, i16) {
+    let m = |s: (i16, i16)| i64::from(s.0).pow(2) + i64::from(s.1).pow(2);
+    if m(b) > m(a) {
+        b
+    } else {
+        a
+    }
 }
 
 impl Pad {
     /// Both pads at once: every button of either, the deeper trigger, the stick pushed further.
     pub fn merged(self, other: Pad) -> Pad {
-        fn further(a: (i16, i16), b: (i16, i16)) -> (i16, i16) {
-            let m = |s: (i16, i16)| i64::from(s.0).pow(2) + i64::from(s.1).pow(2);
-            if m(b) > m(a) {
-                b
-            } else {
-                a
-            }
-        }
         let (lx, ly) = further((self.lx, self.ly), (other.lx, other.ly));
         let (rx, ry) = further((self.rx, self.ry), (other.rx, other.ry));
         Pad {
@@ -319,6 +351,19 @@ mod tests {
     }
 
     #[test]
+    fn the_phones_stick_is_one_direction_at_a_time() {
+        assert_eq!(stick_dpad(0, 0, 0), 0);
+        assert_eq!(stick_dpad(32767, 9000, 0), DPAD_RIGHT);
+        assert_eq!(stick_dpad(-32767, 9000, 0), DPAD_LEFT);
+        assert_eq!(stick_dpad(20000, 32767, 0), DPAD_UP);
+        assert_eq!(stick_dpad(0, i16::MIN, 0), DPAD_DOWN);
+        // It takes a clear push, and holds a little below it.
+        let between = ((DPAD_ON + DPAD_OFF) * 0.5 * 32767.0) as i16;
+        assert_eq!(stick_dpad(0, between, 0), 0);
+        assert_eq!(stick_dpad(0, between, DPAD_UP), DPAD_UP);
+    }
+
+    #[test]
     fn dead_zone_and_bad_numbers() {
         assert_eq!(stick([0.05, -0.05], DEAD), (0, 0));
         assert_eq!(stick([f32::NAN, 0.0], DEAD), (0, 0));
@@ -493,31 +538,48 @@ mod tests {
         let q = Pad { ly: -16384, ..none };
         let d = drive(q, q, none);
         assert_eq!((d.rt, d.lt), (0, 127));
-        // The triggers are not pedals any more: right trigger = RB (shoot), left = RB (handbrake).
-        let q = Pad { rt: 255, ..none };
-        assert_eq!(drive(q, q, none).buttons, RIGHT_SHOULDER);
-        assert_eq!(drive(q, q, none).rt, 0);
+        // The triggers are not pedals any more: left trigger = RB (shoot), right = A (handbrake).
         let q = Pad { lt: 255, ..none };
         assert_eq!(drive(q, q, none).buttons, RIGHT_SHOULDER);
-        // Right grip = LB (aim); with it held the left trigger is not the handbrake.
+        assert_eq!(drive(q, q, none).lt, 0);
+        let q = Pad { rt: 255, ..none };
+        assert_eq!(drive(q, q, none).buttons, A);
+        assert_eq!(drive(q, q, none).rt, 0);
+        // The grips: nothing for the game, alone or with the triggers.
         let q = Pad {
             buttons: RIGHT_SHOULDER,
-            lt: 255,
             ..none
         };
-        assert_eq!(drive(q, q, none).buttons, LEFT_SHOULDER);
+        assert_eq!(drive(q, q, none).buttons, 0);
         let q = Pad {
             buttons: RIGHT_SHOULDER,
             rt: 255,
+            lt: 255,
             ..none
         };
-        assert_eq!(drive(q, q, none).buttons, LEFT_SHOULDER | RIGHT_SHOULDER);
+        assert_eq!(drive(q, q, none).buttons, RIGHT_SHOULDER | A);
         // The left grip is nothing; other buttons stay.
         let q = Pad {
             buttons: LEFT_SHOULDER | A,
             ..none
         };
         assert_eq!(drive(q, q, none).buttons, A);
+        // With the left grip held the right stick drives and does not turn the view.
+        let q = Pad {
+            buttons: LEFT_SHOULDER,
+            rx: 9000,
+            ry: 32767,
+            ..none
+        };
+        let d = drive(q, q, none);
+        assert_eq!((d.rt, d.lt, d.lx, d.rx, d.ry), (255, 0, 9000, 0, 0));
+        let q = Pad {
+            rx: 9000,
+            ry: 32767,
+            ..none
+        };
+        let d = drive(q, q, none);
+        assert_eq!((d.rt, d.lx, d.rx), (0, 0, 9000));
         // A real pad keeps its own triggers, shoulders and stick.
         let real = Pad {
             buttons: LEFT_SHOULDER,

@@ -93,6 +93,10 @@ stereo_alternate_pure = false
 # With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
 # PDAFWPlugin.dll beside this file (not included: it is not ours).
 puredark = false
+# With puredark: anything nearer than this (metres) is each eye's own last picture (0 = off), except
+# on foot while a hand moves fast, when both eyes take the newest one.
+puredark_near = 0.75
+puredark_fast_hand = true
 
 # Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
 fps_lock = "off"
@@ -120,6 +124,11 @@ dead_zone = 0.12
 
 # The game's vibration on the controllers: 0 = none, 1 = full (true or false also work).
 vibration = 1.0
+# Silences a vibration the game leaves on (unchanged for 1.5 s, or the engine's steady hum).
+vibration_limit = true
+
+# With the phone out, the right stick is its direction pad and B goes back.
+phone_stick = true
 
 # false = the right grip does NOT reach the game as RB (take cover). The mod still uses it
 # (holsters, two hands).

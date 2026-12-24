@@ -263,6 +263,8 @@ mod live {
         /// Children found, each moved by the "kids" method.
         pub kids: Vec<Kid>,
         pub fov_logged: u32,
+        /// (0.2.4) When it was first seen (ms).
+        pub born_ms: u64,
     }
 
     pub struct State {
@@ -281,6 +283,10 @@ mod live {
         pub probe_all: bool,
         /// The VR host shows the interface on its own panel (the HUD is left as it is).
         pub on_panel: bool,
+        /// (0.2.3) The headset shows the flat screen.
+        pub flat: bool,
+        /// (0.2.4) When the movies were last to be left alone (ms).
+        pub left_alone_ms: u64,
         /// Ticks since the last summary, and when it was (ms).
         pub ticks: u32,
         pub last_summary_ms: u64,
@@ -613,8 +619,9 @@ mod live {
         let movies = g.game_movies();
         for s in st.seen.iter_mut() {
             if let Some(m) = movies.iter().find(|m| m.component == s.component) {
-                if s.set.is_some() {
-                    set4(g, m, s.orig);
+                if s.set.is_some() && !set4(g, m, s.orig) {
+                    // Kept marked: tried again on the next tick.
+                    continue;
                 }
                 if s.z_set.is_some() {
                     let _ = g.game_movie_set(m, "root.z", MovieArg::Num(0.0));
@@ -638,6 +645,23 @@ mod live {
         spy::uninstall();
     }
 
+    /// (0.2.4) Without the panel for this long, the movies are moved.
+    const SETTLE_MS: u64 = 1500;
+    /// (0.2.4) A movie is not read before it is this old.
+    const BORN_MS: u64 = 400;
+    /// Build 1.0.2.1: 1 while the game's own menu (its map too) is open. Found by comparing the
+    /// game's data with the menu open and closed, three times each (as in `vivr`, synced.rs).
+    const MENU_OPEN_RVA: usize = 0x099A_815A;
+
+    /// Whether the game's menu or map is open.
+    fn game_paused() -> bool {
+        let base = viper_rt::hooks::game_base();
+        base != 0
+            && viper_rt::sys::query(base + MENU_OPEN_RVA).is_some_and(|r| r.readable())
+            // SAFETY: just checked readable; a byte of the game's own data.
+            && unsafe { core::ptr::read_volatile((base + MENU_OPEN_RVA) as *const u8) == 1 }
+    }
+
     pub fn tick(g: &Game<'_>, st: &mut State) {
         if !st.on {
             return;
@@ -645,15 +669,49 @@ mod live {
         let movies = g.game_movies();
         let probe_all = core::mem::take(&mut st.probe_all);
         // The host shows the interface on its own panel: the HUD stays as the game draws it.
-        let on_panel = panel::shown();
-        if on_panel != st.on_panel {
-            st.on_panel = on_panel;
+        let flat = panel::flat();
+        let on_panel = flat || panel::shown();
+        if flat != st.flat {
+            st.flat = flat;
+            viper::log!(
+                "vivr_hud: the headset shows {}",
+                if flat {
+                    "the flat screen: the interface goes back to the game's size"
+                } else {
+                    "the view around the head: the interface goes to the middle"
+                }
+            );
+        } else if on_panel != st.on_panel {
             if on_panel {
                 viper::log!("vivr_hud: the VR host shows the interface on its own panel: the HUD is left as the game draws it (only the reticle is hidden)");
             } else {
                 viper::log!("vivr_hud: no interface panel in the headset: the HUD is moved and shrunk again");
             }
         }
+        st.on_panel = on_panel;
+        let now = g.now_ms();
+        if on_panel {
+            st.left_alone_ms = now;
+        }
+        // (0.2.4) Only movies that have to be moved are touched. Reading a movie's root while the
+        // game's interface threads take that movie down closed the game (leaving the map, about
+        // one time in five): on the panel and on the flat screen there is nothing to move, so
+        // what was moved is put back once and the movies are left alone. The panel comes and
+        // goes for a moment when VR starts: nothing is moved until it has been away a while.
+        if now.saturating_sub(st.left_alone_ms) < SETTLE_MS && !probe_all {
+            if st.seen.iter().any(|s| {
+                s.set.is_some()
+                    || s.z_set.is_some()
+                    || s.view_set.is_some()
+                    || s.kids.iter().any(|k| k.set.is_some())
+            }) || !st.hidden.is_empty()
+            {
+                restore(g, st);
+            }
+            st.seen.retain(|s| s.set.is_some());
+            return;
+        }
+        let paused = game_paused();
         st.roots = movies
             .iter()
             .map(|m| (root_of(m.component), format!("{}({})", m.name, m.order)))
@@ -715,10 +773,20 @@ mod live {
                         kid_done: false,
                         kids: Vec::new(),
                         fov_logged: 0,
+                        born_ms: now,
                     });
                     st.seen.len() - 1
                 }
             };
+            // (0.2.4) A movie just made is left to the game for a moment, and with the game's menu
+            // open a movie already placed is not read again: the menu's movies go away at any time.
+            let known = &st.seen[idx];
+            if !probe_all
+                && (now.saturating_sub(known.born_ms) < BORN_MS
+                    || paused && (known.set.is_some() || known.z_set.is_some()))
+            {
+                continue;
+            }
             // Not ready yet (no ActionScript root): try on a later tick.
             let (Some(x), Some(y), Some(sx), Some(sy)) = (
                 read(g, m, "root.x"),
@@ -981,16 +1049,16 @@ mod live {
                 continue;
             }
             // Did the game move the root since we set it? Then what it has now is its own place.
-            let now = (x, y, sx, sy);
+            let now_at = (x, y, sx, sy);
             match s.set {
-                None => s.orig = now,
+                None => s.orig = now_at,
                 Some(v) => {
                     let off = (v.0 - x).abs() > 0.5
                         || (v.1 - y).abs() > 0.5
                         || (v.2 - sx).abs() > 1e-3
                         || (v.3 - sy).abs() > 1e-3;
                     if off {
-                        s.orig = now;
+                        s.orig = now_at;
                         s.resets += 1;
                         s.window += 1;
                         if s.resets <= 40 || s.resets % 100 == 0 {
@@ -1006,7 +1074,7 @@ mod live {
             let want = placed(
                 s.orig.0, s.orig.1, s.orig.2, s.orig.3, s.w, s.h, scale, dy, dx,
             );
-            if s.set != Some(want) || s.set.map_or(true, |v| v != now) {
+            if s.set != Some(want) || s.set.map_or(true, |v| v != now_at) {
                 if set4(g, m, want) {
                     if s.set.is_none() {
                         viper::log!(
@@ -1068,6 +1136,8 @@ mod live {
             seen: Vec::new(),
             hidden: Vec::new(),
             on_panel: false,
+            flat: false,
+            left_alone_ms: 0,
             probe_all: false,
             ticks: 0,
             last_summary_ms: 0,
@@ -1089,7 +1159,7 @@ mod live {
         };
         let period = num(m.setting("period_ms"), 16.0, 1.0, 2000.0) as u64;
         viper::log!(
-            "vivr_hud 0.2.0: settings enabled={} scale={:.2} offset_y={:.2} offset_x={:.2} hide_reticle={} hide_movies={:?} skip={:?} period_ms={}",
+            "vivr_hud 0.2.4: settings enabled={} scale={:.2} offset_y={:.2} offset_x={:.2} hide_reticle={} hide_movies={:?} skip={:?} period_ms={}",
             st.on, st.scale, st.offset_y, st.offset_x, st.hide_reticle, st.hide_movies, st.skip, period
         );
         let st = Rc::new(RefCell::new(st));

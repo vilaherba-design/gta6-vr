@@ -73,6 +73,15 @@ pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
 /// VRG1 flag (mod 0.9.150, fist.rs): on foot with empty hands, VR on, the arms on and the mod's
 /// menu closed: the triggers make fists, a fast swing of a closed hand is a punch (RT).
 pub(crate) const GAME_FISTS: u32 = 1 << 9;
+/// VRG1 flag (mod 0.9.164): the player has the phone out: the controllers' right stick is the
+/// direction pad (what the phone is moved with) and B stays B (back).
+pub(crate) const GAME_PHONE: u32 = 1 << 10;
+/// VRG1 flag (mod 0.9.166): swimming (RB dives) or something to eat in the hand (RB eats).
+pub(crate) const GAME_RB: u32 = 1 << 11;
+/// VRG1 flag (mod 0.9.167): on foot but using something (a cash machine...): B is B, RB is RB.
+pub(crate) const GAME_USING: u32 = 1 << 12;
+/// (0.5.36) On foot, the phone comes out or goes away: B would crouch.
+pub(crate) const GAME_NO_B: u32 = 1 << 13;
 
 static POSE: AtomicUsize = AtomicUsize::new(0);
 static GAME: AtomicUsize = AtomicUsize::new(0);
@@ -89,6 +98,15 @@ pub(crate) fn game_menu_beat() -> u32 {
     }
     // SAFETY: our own mapping of GAME_SIZE (64) bytes.
     unsafe { std::ptr::read_volatile((g + GAME_MENU_BEAT) as *const u32) }
+}
+/// VRG1 offset 56 (vivr 0.9.161): 1 while the game's menu or map is open; read without the
+/// sequence lock (one u32). An older mod leaves it 0.
+const GAME_PAUSED: usize = 56;
+
+pub(crate) fn game_paused() -> bool {
+    let g = GAME.load(Ordering::Acquire);
+    // SAFETY: our own mapping of GAME_SIZE (64) bytes.
+    g != 0 && unsafe { std::ptr::read_volatile((g + GAME_PAUSED) as *const u32) } == 1
 }
 static HANDS: AtomicUsize = AtomicUsize::new(0);
 

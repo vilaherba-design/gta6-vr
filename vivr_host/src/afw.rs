@@ -331,14 +331,19 @@ impl Afw {
         // the eye's own old picture is right for it, and is kept as it is.
         let seated =
             !crate::shm::game_state().is_some_and(|g| g.flags & crate::shm::GAME_ON_FOOT != 0);
+        // (0.5.30) On foot with a hand moving fast: the near things from the fresh frame too (0.4: the
+        // holes beside them are filled with what is next to them, mirrored).
+        let fast = cfg.puredark_fast_hand && !seated && crate::fist::hand_fast();
         let check = if cfg.stereo_show_depth {
             3.0
         } else if seated {
             0.25
+        } else if fast {
+            0.4
         } else {
             0.0
         };
-        let near_m = cfg.puredark_near;
+        let near_m = if fast { 0.0 } else { cfg.puredark_near };
         let old = old.map(|(t, d, j, mut p)| {
             p[16] = check;
             (t, d, j, p)

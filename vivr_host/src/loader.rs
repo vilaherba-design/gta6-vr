@@ -524,7 +524,12 @@ fn find_mods() -> Vec<Mod> {
             continue;
         }
         let toml = dir.join(format!("{name}.toml"));
-        let config = std::fs::read(&toml).unwrap_or_default();
+        let mut config = std::fs::read(&toml).unwrap_or_default();
+        if config.len() > CONFIG_SIZE {
+            let whole = config.len();
+            config = without_comments(&config);
+            log!("loader: {name}: its settings are {whole} bytes, over {CONFIG_SIZE}: read without the comments ({} bytes)", config.len());
+        }
         if config.len() > CONFIG_SIZE {
             log!(
                 "loader: {name}: {} is over {CONFIG_SIZE} bytes: skipped",
@@ -616,9 +621,29 @@ fn alloc_near(site: usize) -> Option<usize> {
     None
 }
 
+/// A settings file without its comment lines and empty lines (the block for them is small, and a
+/// mod left out for a long comment is a mod that does not start).
+fn without_comments(toml: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(toml.len());
+    for line in toml.split(|&b| b == b'\n') {
+        let t = line.trim_ascii();
+        if !t.is_empty() && !t.starts_with(b"#") {
+            out.extend_from_slice(t);
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_settings_file_loses_only_its_comments() {
+        let t = b"# long\r\n[mod]\r\n\r\na = 1\r\n  # more\r\nb = \"x # y\"\r\n";
+        assert_eq!(without_comments(t), b"[mod]\na = 1\nb = \"x # y\"\n");
+    }
 
     #[test]
     fn every_viper_import_has_a_slot() {

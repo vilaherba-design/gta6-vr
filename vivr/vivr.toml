@@ -13,9 +13,9 @@ foot_forward = 0.18
 veh_forward = 0.08
 # Hide the character's whole body while VR is on.
 hide_body = false
-# Turn the camera on every game call (true) or only from the timer (false, for comparison).
+# Turn the camera on every game call (true) or only from the timer.
 every_call = true
-# Write a "vr diag" line to vivr.log every 30 s while VR is on, and one when it is turned off.
+# A "vr diag" line in vivr.log every 30 s.
 diag = true
 
 # The camera follows the character's head (true) or stays at the fixed place above (false).
@@ -38,6 +38,10 @@ lead_frames = 2.0
 turn_body = true
 turn_angle = 45
 turn_speed = 200
+turn_smooth = true
+# The character stays under you as you move in the room.
+room_follow = true
+keep_screen = true
 
 # Sidestep without a weapon: on foot with VR on, the stick to a side or back walks sideways or
 # backwards without turning, the body facing where you look. "property+body" = 1.60 m/s;
@@ -68,6 +72,11 @@ sharp = true
 # Holsters: no instant swap, only the game's normal draw.
 holster_instant = false
 instant_draw = false
+# In a car: the left grip draws your gun.
+veh_draw = true
+veh_hold_body = true
+# The phone faces you.
+phone_face = true
 
 # Alternate eyes (experimental): the game draws the left and the right eye in turn, for truer
 # depth. The launcher (GTA6-VR.exe) sets it; by hand, set these two to true here and

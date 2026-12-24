@@ -647,6 +647,9 @@ struct Session<'a> {
     hand_yaw: Option<f32>,
     controllers_seen: bool,
     buzz: [input::Buzz; 2],
+    /// The limit on a rumble the game never takes back, and how often it acted.
+    rumble_limit: crate::rumble::Limit,
+    rumble_cuts: u32,
     /// The spaces that follow the two controllers (left, right), and whether the hands were
     /// published (to say once when they go).
     hand_spaces: Option<[xr::Space; 2]>,
@@ -841,6 +844,8 @@ impl<'a> Session<'a> {
             hand_yaw: None,
             controllers_seen: false,
             buzz: input::Buzz::new(),
+            rumble_limit: Default::default(),
+            rumble_cuts: 0,
             hand_spaces: None,
             hands_published: false,
             hands_seen: false,
@@ -1342,7 +1347,19 @@ impl<'a> Session<'a> {
         let now_ms = self.started.elapsed().as_millis() as u64;
         let mapped = touch.map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
         pad::set(Some(mapped.unwrap_or_default()));
-        let (low, high) = pad::rumble();
+        let (mut low, mut high) = pad::rumble();
+        if cfg.vibration_limit {
+            let on_foot =
+                crate::shm::game_state().is_some_and(|g| g.flags & crate::shm::GAME_ON_FOOT != 0);
+            let (out, cut) = self.rumble_limit.step((low, high), on_foot, Instant::now());
+            if let Some(why) = cut {
+                self.rumble_cuts += 1;
+                if self.rumble_cuts <= 40 {
+                    log!("headset: the game's rumble ({low:.2}, {high:.2}) did not stop ({why:?}, on foot {on_foot}): silenced ({} so far)", self.rumble_cuts);
+                }
+            }
+            (low, high) = out;
+        }
         // (0.5.18) `vibration_mix`: each hand also gets part of the other motor (idea from larp-vr's
         // rumble mix, GPL-3.0, github.com/egaliTechnology/larp-vr, crates/larp-gpu/src/vr/mod.rs).
         let m = cfg.vibration_mix;
@@ -1921,7 +1938,8 @@ impl<'a> Session<'a> {
         let look = UiLook {
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,
-            hide_center: if cfg.ui_hide_reticle {
+            // (0.5.31) Not in the game's menu or map: the place chosen on the map is there.
+            hide_center: if cfg.ui_hide_reticle && !shm::game_paused() {
                 cfg.ui_reticle_size
             } else {
                 0.0
@@ -2156,6 +2174,7 @@ impl<'a> Session<'a> {
             Mode::Auto => self.vr,
         };
         depth::XR_WANTS.store(render && cfg.stereo && around, Ordering::Relaxed);
+        crate::view::publish(around);
         if render {
             self.take_picture(&cfg)?;
         }

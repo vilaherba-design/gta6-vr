@@ -42,6 +42,9 @@ pub const RELEVEL_US: u64 = 700_000;
 pub const STEADY_M: f32 = 0.06;
 /// Smoothing of the head bone for the stance (s).
 pub const STANCE_TAU_S: f32 = 0.4;
+/// Swimming: see [`EyePoint::swim`].
+pub const SWIM_SLACK_M: f32 = 0.12;
+const SWIM_TAU_S: f32 = 0.12;
 /// The headset may move the picture this far from the eye point: to a side or ahead, down, up (m).
 pub const MAX_LEAN_M: f32 = 0.45;
 pub const MAX_DOWN_M: f32 = 1.1;
@@ -163,6 +166,79 @@ pub fn stand_rise(since: &mut u64, least: &mut f32, up: f32, now_us: u64) -> Opt
     Some(*least)
 }
 
+/// (0.9.168) The standing height also comes down. It only rose: a headset lifted off the head, or
+/// a player who stood and then sat down, left it too high, and the body crouched for good. A
+/// headset that rests in one band of heights below it is the player's own standing (or sitting)
+/// height: after `SETTLE_NEAR_US` a little below, `SETTLE_FAR_US` far below (a crouch is held for
+/// less, or moves), the standing height eases down to it.
+const SETTLE_FROM_M: f32 = 0.03;
+const SETTLE_NEAR_M: f32 = 0.18;
+const SETTLE_NEAR_US: u64 = 4_000_000;
+const SETTLE_FAR_US: u64 = 10_000_000;
+const SETTLE_BAND_M: f32 = 0.06;
+const SETTLE_MPS: f32 = 0.08;
+
+#[derive(Clone, Copy)]
+pub struct Settle {
+    low: f32,
+    high: f32,
+    since: u64,
+    last: u64,
+    going: bool,
+}
+
+impl Settle {
+    pub const NONE: Self = Self {
+        low: 0.0,
+        high: 0.0,
+        since: 0,
+        last: 0,
+        going: false,
+    };
+
+    pub fn reset(&mut self) {
+        *self = Self::NONE;
+    }
+
+    pub fn going(&self) -> bool {
+        self.going
+    }
+
+    /// How much to take off the standing height `stand` now (m), the headset's neck at `y`.
+    pub fn step(&mut self, y: f32, stand: f32, now_us: u64) -> f32 {
+        let below = stand - y;
+        if !below.is_finite() || below <= if self.going { 0.002 } else { SETTLE_FROM_M } {
+            self.reset();
+            return 0.0;
+        }
+        let (low, high) = (self.low.min(y), self.high.max(y));
+        if self.since == 0 || high - low > SETTLE_BAND_M {
+            *self = Self {
+                low: y,
+                high: y,
+                since: now_us.max(1),
+                last: now_us,
+                going: false,
+            };
+            return 0.0;
+        }
+        (self.low, self.high) = (low, high);
+        let dt = now_us.saturating_sub(self.last).min(100_000) as f32 * 1.0e-6;
+        self.last = now_us;
+        let wait = if below < SETTLE_NEAR_M {
+            SETTLE_NEAR_US
+        } else {
+            SETTLE_FAR_US
+        };
+        self.going = self.going || now_us.saturating_sub(self.since) >= wait;
+        if self.going {
+            (SETTLE_MPS * dt).min(below)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// The headset's movement from where it stood (world axes, m, already scaled) kept within reach.
 pub fn clamp_lean(v: Vec3) -> Vec3 {
     if !v.is_finite() {
@@ -178,6 +254,26 @@ pub fn clamp_lean(v: Vec3) -> Vec3 {
 }
 
 // --- The eye point on the body ------------------------------------------------------------------
+
+/// (0.9.173) Below this much of the ped's own up axis along the world's, the body lies down. A
+/// ragdoll's axes lie down with it (measured 24-12-2026: a 7 m fall put the camera 13 cm under
+/// the ground, and the skeleton still read as upright, being read in those same axes).
+pub const LYING_UP: f32 = 0.7;
+/// Lying down, the eyes stay this far above the ped's own place at least (m).
+const LYING_EYES_M: f32 = 0.25;
+
+pub fn lying(up_z: f32) -> bool {
+    up_z.is_finite() && up_z < LYING_UP
+}
+
+/// The camera's offset `off` (the ped's axes, whose world z parts are `z` = right, ahead, up)
+/// raised along the world's up so that the eyes of a lying body are not under the ground.
+pub fn above_ground(off: Vec3, z: Vec3) -> Vec3 {
+    if !lying(z.z) || !z.is_finite() || !off.is_finite() {
+        return off;
+    }
+    off + z * (LYING_EYES_M - off.dot(z)).max(0.0)
+}
 
 /// Where the camera sits on the body (the ped's axes), kept until the stance changes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -202,6 +298,24 @@ impl EyePoint {
 
     pub fn forget(&mut self) {
         *self = EyePoint::NEW;
+    }
+
+    /// (0.9.172) In the water the body lies down and stands up again in half a second, the head
+    /// 0.7 m ahead: the kept eye point showed the player's own back until the stance was taken
+    /// anew. There the eye point goes after the head bone, [`SWIM_SLACK_M`] behind at most (so
+    /// the strokes do not sway the picture).
+    pub fn swim(&mut self, head: Option<Vec3>, dt_s: f32) {
+        let (Some(h), Some(a)) = (head.filter(|h| h.is_finite()), self.anchor) else {
+            return;
+        };
+        let d = h - a;
+        let far = d.length();
+        if !(far > SWIM_SLACK_M) || !(dt_s > 0.0) {
+            return;
+        }
+        let k = 1.0 - libm::expf(-dt_s / SWIM_TAU_S);
+        self.anchor = Some(a + d * ((far - SWIM_SLACK_M) / far * k));
+        self.away_since = 0;
     }
 
     /// One reading of the head bone (`None`: not read). Returns the anchor (the head bone's
@@ -851,6 +965,39 @@ mod tests {
     }
 
     #[test]
+    fn a_standing_height_too_high_comes_down_and_a_crouch_does_not_move_it() {
+        // `y` over `s` seconds at 40 calls a second; the standing height at the end.
+        fn run(k: &mut Settle, now: &mut u64, stand: &mut f32, s: f32, y: impl Fn(f32) -> f32) {
+            for i in 0..(s * 40.0) as u32 {
+                *now += 25_000;
+                *stand -= k.step(y(i as f32 / 40.0), *stand, *now);
+            }
+        }
+        let (mut k, mut now, mut stand) = (Settle::NONE, 1_000_000, 1.6f32);
+        // Crouching for real for 8 s, and up again: nothing.
+        run(&mut k, &mut now, &mut stand, 8.0, |_| 1.1);
+        run(&mut k, &mut now, &mut stand, 2.0, |_| 1.6);
+        assert_eq!(stand, 1.6);
+        // Moving up and down below it: nothing.
+        run(&mut k, &mut now, &mut stand, 20.0, |t| {
+            1.4 + 0.08 * libm::sinf(t * 2.0)
+        });
+        assert_eq!(stand, 1.6);
+        run(&mut k, &mut now, &mut stand, 0.1, |_| 1.6);
+        // A little below for a while: it comes down to there, slowly.
+        run(&mut k, &mut now, &mut stand, 4.5, |_| 1.49);
+        assert!(stand < 1.6 && stand > 1.54);
+        run(&mut k, &mut now, &mut stand, 3.0, |_| 1.49);
+        assert!((stand - 1.49).abs() < 0.003);
+        // Sitting down: half a metre, after the longer wait.
+        run(&mut k, &mut now, &mut stand, 9.0, |_| 1.0);
+        assert!((stand - 1.49).abs() < 0.003);
+        run(&mut k, &mut now, &mut stand, 9.0, |_| 1.0);
+        assert!((stand - 1.0).abs() < 0.003);
+        assert_eq!(k.step(f32::NAN, stand, now), 0.0);
+    }
+
+    #[test]
     fn scales_follow_the_two_bodies() {
         let c = Calib {
             height: 1.9,
@@ -1194,6 +1341,42 @@ mod tests {
         assert!(near(p, Vec3::new(0.0, 0.0, 0.602)));
         let p = head_place(pivot, view_turn(0.0, 0.0), 1.0, top);
         assert!(near(p, top));
+    }
+
+    #[test]
+    fn swimming_the_eye_point_goes_after_the_head() {
+        let mut e = EyePoint::NEW;
+        let up = Vec3::new(0.0, 0.0, 0.5);
+        e.step(Some(up), 0.0, 1);
+        // A stroke's sway: the eye point stays.
+        e.swim(Some(up + Vec3::new(0.0, 0.1, 0.0)), 0.03);
+        assert!((e.anchor.unwrap() - up).length() < 1e-6);
+        // The body lies down: half a second later the eye point is with the head.
+        let flat = Vec3::new(0.0, 0.75, 0.05);
+        for _ in 0..15 {
+            e.swim(Some(flat), 0.033);
+        }
+        assert!((e.anchor.unwrap() - flat).length() < SWIM_SLACK_M + 0.03);
+        e.swim(Some(Vec3::new(f32::NAN, 0.0, 0.0)), 0.03);
+        assert!(e.anchor.unwrap().is_finite());
+    }
+
+    #[test]
+    fn a_lying_body_keeps_the_eyes_above_the_ground() {
+        let off = Vec3::new(0.0, 0.2, 0.65);
+        // Upright, or a little tilted: as it was.
+        assert_eq!(above_ground(off, Vec3::new(0.0, 0.0, 1.0)), off);
+        assert_eq!(above_ground(off, Vec3::new(0.6, 0.0, 0.8)), off);
+        // On its side, on its back and head down: the eyes at the least height.
+        for z in [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        ] {
+            let o = above_ground(off, z);
+            assert!((o.dot(z) - LYING_EYES_M).abs() < 1e-5);
+        }
+        assert_eq!(above_ground(off, Vec3::new(f32::NAN, 0.0, 0.0)), off);
     }
 
     #[test]
