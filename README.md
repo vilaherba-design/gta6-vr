@@ -164,3 +164,5 @@ GPL-3.0-or-later (see [LICENSE](LICENSE)). Third-party code and where ideas came
 
 This is an unofficial fan project, not affiliated with or endorsed by Rockstar Games or Take-Two
 Interactive. GTA and Grand Theft Auto are their trademarks.
+
+ViceMods author verification: `VM-RGKL9N`
