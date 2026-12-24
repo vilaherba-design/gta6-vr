@@ -70,6 +70,7 @@
 extern crate alloc;
 
 mod body;
+mod cadence;
 mod camfind;
 mod car;
 mod carry;
@@ -79,6 +80,7 @@ mod force;
 mod head;
 mod holster;
 mod lead;
+mod memok;
 mod pose;
 mod postfx;
 mod probe;
@@ -207,6 +209,16 @@ const TORSO_TAU_S: f32 = 0.18;
 const TORSO_HAND_FROM_M: f32 = 0.20;
 const TORSO_HAND_FULL_M: f32 = 0.40;
 const TORSO_HAND_W: f32 = 0.5;
+
+/// `steady_view`: the turn kept off the view after the game's camera turned by `d` (radians) by
+/// itself; a jump of another kind is left alone.
+fn steady(off: f32, d: f32) -> f32 {
+    if d.is_finite() && d.abs() < AIM_MAX_STEP {
+        wrap_angle(off - d)
+    } else {
+        off
+    }
+}
 
 /// Where an armed body should face: the head's heading, pulled towards the gun hand held out
 /// ahead (within 90 deg of the head).
@@ -359,6 +371,8 @@ struct Pose {
     pos: [f32; 3],
     /// Left eye fov (angleLeft, angleRight, angleUp, angleDown), radians.
     fov_left: [f32; 4],
+    /// The distance between the eyes the headset gives (m; 0: not known).
+    ipd: f32,
 }
 
 type OpenFileMappingW = unsafe extern "system" fn(u32, i32, *const u16) -> *mut c_void;
@@ -444,6 +458,7 @@ impl PoseLink {
                 orient: [self.rdf(24), self.rdf(28), self.rdf(32), self.rdf(36)],
                 pos: [self.rdf(40), self.rdf(44), self.rdf(48)],
                 fov_left: [self.rdf(56), self.rdf(60), self.rdf(64), self.rdf(68)],
+                ipd: self.rdf(52),
             };
             core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
             if self.rd32(8) != s1 {
@@ -1428,6 +1443,10 @@ struct Config {
     /// aim, about 15 degrees) is kept off the view (the view stays; it comes round as the head
     /// turns, as after getting out of a vehicle). false = as before.
     aim_hold: bool,
+    /// 0.9.151: VR comes back by itself after the player died (`back_after_death`).
+    back_on_respawn: bool,
+    /// 0.9.151: on foot, only the head and the right stick turn the view (see `steady_tick`).
+    steady_view: bool,
 }
 
 fn f32_setting(m: &Mod, key: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -1529,6 +1548,8 @@ impl Config {
         veh_turn_gain: 0.15,
         veh_sit_turn: 90.0,
         aim_hold: true,
+        steady_view: true,
+        back_on_respawn: true,
         hand_turn: true,
         fingers: true,
         finger_flip: false,
@@ -1694,6 +1715,8 @@ impl Config {
             veh_turn_gain: f32_setting(m, "veh_turn_gain", 0.15, 0.0, 0.4),
             veh_sit_turn: f32_setting(m, "veh_sit_turn", 90.0, 0.0, 360.0),
             aim_hold: bool_setting(m, "aim_hold", true),
+            steady_view: bool_setting(m, "steady_view", true),
+            back_on_respawn: bool_setting(m, "back_on_respawn", true),
         }
     }
 
@@ -1746,6 +1769,52 @@ fn arm_pause(
     }
 }
 
+/// 0.9.152: the game draws a camera of its own over ours while `IS_CAM_RENDERING` still names ours:
+/// the shot after an arrest or a respawn, which holds until the player moves. The frames tell: they
+/// have that camera's field of view (38 degrees there), not ours (99). Shown around the head they
+/// would be a wrong picture stuck to it, with the character headless in it: meanwhile the view is
+/// given up, as in a cutscene, and the host shows the flat screen.
+#[derive(Clone, Copy, Debug, Default)]
+struct OtherView {
+    since_us: u64,
+    frames: u64,
+    on: bool,
+}
+
+/// How far apart (deg) the two fields of view are when the frame is another camera's.
+const OTHER_FOV_DEG: f32 = 4.0;
+/// How long the frames have to be another camera's: a script that switches ours off for a moment
+/// is over sooner (0.5 s at most in the logs), and the host leaves out such frames for 0.7 s.
+const OTHER_VIEW_US: u64 = 600_000;
+/// How far (m) the player may have gone meanwhile for the view to go on where it looked.
+const OTHER_STAYED_M: f32 = 4.0;
+/// And how long it may have lasted: the shot after an arrest holds until the player moves.
+const OTHER_SHORT_US: u64 = 5_000_000;
+
+impl OtherView {
+    /// One timer run: the newest frame's fov and count, and the fov ours was given. Whether another
+    /// camera has the picture now.
+    fn step(&mut self, now_us: u64, (drawn, frames): (f32, u64), ours: f32) -> bool {
+        // No new frame (loading), or a number that is no fov: as it was.
+        if frames == self.frames
+            || !(1.0..=170.0).contains(&drawn)
+            || !(1.0..=170.0).contains(&ours)
+        {
+            return self.on;
+        }
+        self.frames = frames;
+        if (drawn - ours).abs() <= OTHER_FOV_DEG {
+            self.since_us = 0;
+            self.on = false;
+        } else if self.since_us == 0 {
+            self.since_us = now_us.max(1);
+        } else if now_us.saturating_sub(self.since_us) >= OTHER_VIEW_US {
+            self.on = true;
+        }
+        self.on
+    }
+}
+
 fn should_hide_body(hide_body: bool, hide_on_fall: bool, lost_screen: bool, fallen: bool) -> bool {
     !lost_screen && (hide_body || (hide_on_fall && fallen))
 }
@@ -1782,6 +1851,10 @@ struct State {
     config: Config,
     enabled: bool,
     paused_for_cutscene: bool,
+    /// 0.9.152: a camera of the game's own is drawn over ours (see [`OtherView`]).
+    other_view: OtherView,
+    /// Where the player was when it began.
+    other_from: Option<(Vec3, u64)>,
     cam: Option<Camera>,
     tick: Option<TaskId>,
     attached: Option<(usize, u32, bool)>,
@@ -2229,6 +2302,16 @@ struct Frame {
     aim_down_us: u64,
     aim_stick_us: u64,
     aim_prev_gp: Option<f32>,
+    /// 0.9.151 (`steady_view`): the turns the game's camera made by itself on foot, kept off the
+    /// view (radians, added to its heading), its heading at the last call, and when the player (or
+    /// this mod's own push of the stick) last turned it or held a gun's trigger (us).
+    steady_off: f32,
+    steady_prev: Option<f32>,
+    /// 0.9.152: the heading given last, and whether to go on with it whatever the game's camera did
+    /// meanwhile (a short camera of the game's own, `OtherView`, the player where they were).
+    steady_held: Option<f32>,
+    steady_resume: bool,
+    steady_busy_us: u64,
     aim_kept: f32,
 }
 
@@ -2411,6 +2494,11 @@ impl Frame {
             aim_down_us: 0,
             aim_stick_us: 0,
             aim_prev_gp: None,
+            steady_off: 0.0,
+            steady_prev: None,
+            steady_held: None,
+            steady_resume: false,
+            steady_busy_us: 0,
             aim_kept: 0.0,
         }
     }
@@ -2418,6 +2506,10 @@ impl Frame {
     /// VR was switched on: recenter, and start the report afresh.
     fn start(&mut self, now_us: u64) {
         self.want_recenter = true;
+        self.steady_off = 0.0;
+        self.steady_prev = None;
+        self.steady_held = None;
+        self.steady_resume = false;
         self.last_us = 0;
         self.gone_logged = false;
         self.lost = None;
@@ -2485,6 +2577,7 @@ impl Frame {
                 self.events |= EV_HEADSET_LIVE;
             }
             self.head_kind = 2;
+            viewport::set_eye_distance(p.ipd);
             return (head_basis(p.orient), Some(p));
         }
         if self.had_headset {
@@ -2549,6 +2642,7 @@ impl Frame {
         ];
         let e = xr_rotate(q, NECK_TO_EYES);
         let pose = Pose {
+            ipd: 0.0,
             flags: FLAG_POSITION,
             orient: q,
             pos: [neck[0] + e[0], neck[1] + e[1], neck[2] + e[2]],
@@ -2615,20 +2709,69 @@ impl Frame {
         let quiet = now_us.saturating_sub(self.aim_stick_us) > AIM_STICK_QUIET_US;
         if let Some(p) = self.aim_prev_gp {
             let d = wrap_angle(gp_yaw - p);
+            // 0.9.155: big turns in one step, for the log (a view that jumped 80 deg at a trigger).
+            if on_foot && d.is_finite() && d.abs() > 0.35 {
+                viper::log!(
+                    "vr view step: the heading the view hangs from turned {:.1} deg in one step | trigger window open {} can {} quiet {} aligning {} | steady_off {:.1} car_off {:.1}",
+                    d.to_degrees(),
+                    open,
+                    can,
+                    quiet,
+                    self.aligning_since != 0,
+                    self.steady_off.to_degrees(),
+                    self.car_off.to_degrees()
+                );
+            }
             if self.config.aim_hold
                 && open
                 && can
                 && on_foot
                 && quiet
                 && self.aligning_since == 0
+                // 0.9.155: of any size. The aim starts with a cut of up to half a turn (52 deg seen
+                // kept, 80 deg seen on the view when steps over `AIM_MAX_STEP` were let through).
                 && d.is_finite()
-                && d.abs() < AIM_MAX_STEP
             {
                 self.car_off = wrap_angle(self.car_off - d);
                 self.aim_kept += d;
             }
         }
         self.aim_prev_gp = gp_yaw.is_finite().then_some(gp_yaw);
+    }
+
+    /// 0.9.151 (`steady_view`): the character walks where the camera drawn looks (the head), and
+    /// the game's own camera comes round behind it by itself. The view hangs from that camera, so
+    /// walking with the head turned made the whole world turn, on and on (30 deg: some 10 deg a
+    /// second). Those turns are taken off here, before anything uses the heading; the right stick's
+    /// (and this mod's pushes of it), and what the game turns with a gun's trigger held, stay.
+    /// The heading the view hangs from.
+    fn steady_tick(&mut self, now_us: u64, gp_yaw: f32, can: bool) -> f32 {
+        let now_ms = now_us / 1000;
+        let stick = self.hands.right_stick(now_ms);
+        let trig = !fingers::fists_wanted()
+            && self.hands.read(now_ms).is_some_and(|h| {
+                h.buttons
+                    .iter()
+                    .any(|b| b.is_some_and(|b| b.trigger > AIM_TRIGGER_ON))
+            });
+        if trig || self.turn_rx.is_some() || stick.is_some_and(|x| x.abs() > AIM_STICK_REST) {
+            self.steady_busy_us = now_us;
+        }
+        let quiet = now_us.saturating_sub(self.steady_busy_us) > AIM_STICK_QUIET_US;
+        if let Some(p) = self.steady_prev {
+            if can && quiet && stick.is_some() && self.aligning_since == 0 {
+                self.steady_off = steady(self.steady_off, wrap_angle(gp_yaw - p));
+            }
+        }
+        if core::mem::take(&mut self.steady_resume) && can {
+            if let Some(h) = self.steady_held {
+                self.steady_off = wrap_angle(h - gp_yaw);
+            }
+        }
+        self.steady_prev = Some(gp_yaw);
+        let out = wrap_angle(gp_yaw + self.steady_off);
+        self.steady_held = Some(out);
+        out
     }
 
     /// Turns the camera: body from the gameplay camera (`gp`: the mouse), head on top.
@@ -2647,6 +2790,16 @@ impl Frame {
         let (head, pose) = self.head(now_us);
         // In a vehicle the view turns with the vehicle, not the game's chase camera (car.rs).
         let fresh = self.cockpit_frame(now_us);
+        let body_yaw = if cfg.steady_view && !cfg.larpvr_view {
+            let on_foot = self.target.is_some_and(|t| t.on_foot);
+            self.steady_tick(
+                now_us,
+                body_yaw,
+                head.is_some() && fresh.is_none() && on_foot,
+            )
+        } else {
+            body_yaw
+        };
         // The cockpit view goes on or off: the view's heading jumps; a short fade to black
         // (host 0.5.5), the old view held while the picture darkens.
         let switched = fresh.is_some() != self.cockpit_on;
@@ -4578,6 +4731,9 @@ fn on_hook_call() {
     // The game's idle gestures are blocked for the player while the arms are posed here.
     // SAFETY: inside the hook; the local player's ped right now (checked there).
     unsafe { pose::idle_tick(viper_rt::engine::local_ped(), now_us) };
+    // The timer of the weapon in the hand (cadence.rs).
+    cadence::tick();
+    memok::report(now_us);
     probe::tick(now_us);
     // The game's own first-person view, held while switched on (camfind.rs).
     camfind::hold();
@@ -4784,6 +4940,10 @@ fn register(m: &mut Mod) {
         config.veh_sit_turn
     );
     viper::log!("vr aim hold: aim_hold={}", config.aim_hold);
+    viper::log!(
+        "vr: steady_view={} (on foot the view turns only with the head and the right stick)",
+        config.steady_view
+    );
     DOT_ON.store(config.aim_dot.is_some(), Ordering::Relaxed);
     DOT_SCALE.store(config.aim_dot_scale.to_bits(), Ordering::Relaxed);
     DOT_FAR.store(config.aim_dot_far.to_bits(), Ordering::Relaxed);
@@ -4814,6 +4974,14 @@ fn register(m: &mut Mod) {
     reload::set_on(bool_setting(m, "reload_hand", true));
     pose::set_grip_game(bool_setting(m, "grip_game", true));
     recoil::set_on(bool_setting(m, "recoil_off", true));
+    // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
+    let fire_rate = bool_setting(m, "fire_rate", true);
+    cadence::set_on(fire_rate);
+    memok::configure(
+        bool_setting(m, "fast_checks", true),
+        bool_setting(m, "checks_ab", false),
+    );
+    viper::log!("vr: fire_rate={fire_rate}");
     twohand::set_mode(if bool_setting(m, "two_hand", true) {
         twohand::ON
     } else {
@@ -4837,6 +5005,8 @@ fn register(m: &mut Mod) {
         config,
         enabled: false,
         paused_for_cutscene: false,
+        other_view: OtherView::default(),
+        other_from: None,
         cam: None,
         tick: None,
         attached: None,
@@ -5692,6 +5862,9 @@ fn register(m: &mut Mod) {
             if s.borrow().enabled {
                 deactivate(g, &s, false);
                 viper::log!("vr: player died, camera released");
+                if s.borrow().config.back_on_respawn {
+                    back_after_death(g, &s);
+                }
             }
         }
         Ok(())
@@ -5764,6 +5937,37 @@ fn postfx_retry(g: &Game<'_>) {
             viper::log!("vr postfx: the game's settings manager stayed busy: its own values were not put back");
         }
         Ok(())
+    });
+}
+
+/// 0.9.151 (`back_on_respawn`): VR went off because the player died. Once the player is alive again,
+/// with no scene nor another script's camera on screen for two seconds, it goes on by itself: with
+/// the headset on, nobody reaches for the keyboard. Gives up after two minutes, or if VR is on.
+fn back_after_death(g: &Game<'_>, shared: &Shared) {
+    const EVERY_MS: u64 = 250;
+    let s = shared.clone();
+    let (mut runs, mut good) = (0u32, 0u32);
+    let _ = g.every(EVERY_MS, move |g| {
+        runs += 1;
+        if s.borrow().enabled || runs > 480 {
+            return Ok(Flow::Stop);
+        }
+        let alive = g
+            .player()
+            .and_then(|p| p.death_state())
+            .is_ok_and(|d| !d.is_dead());
+        let free =
+            alive && !g.cutscene_active() && !g.cameras_rendering() && !s.borrow().pending_off;
+        good = if free { good + 1 } else { 0 };
+        if good < 8 {
+            return Ok(Flow::Continue);
+        }
+        good = 0;
+        match toggle(g, &s) {
+            Ok(()) => viper::log!("vr: back on after the respawn"),
+            Err(e) => viper::log!("vr: not back on yet after the respawn: {e}"),
+        }
+        Ok(Flow::Continue)
     });
 }
 
@@ -5861,6 +6065,7 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         let mut st = shared.borrow_mut();
         st.enabled = true;
         st.paused_for_cutscene = false;
+        st.other_view = OtherView::default();
         st.turning = false;
         st.turn_us = 0;
         st.turns = 0;
@@ -6204,6 +6409,7 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
         st.enabled = false;
         st.pending_off = false;
         st.paused_for_cutscene = false;
+        st.other_view = OtherView::default();
         st.attached = None;
         (st.cam.take(), st.tick.take())
     };
@@ -6284,6 +6490,12 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     };
     if me.death_state().is_ok_and(|d| d.is_dead()) {
         deactivate(g, shared, false);
+        viper::log!("vr: the player is dead, camera released");
+        // 0.9.152: this run may see the death before the game's event comes (which then finds VR
+        // off and does nothing): VR comes back from here too.
+        if shared.borrow().config.back_on_respawn {
+            back_after_death(g, shared);
+        }
         return Ok(Flow::Stop);
     }
 
@@ -6387,6 +6599,53 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     };
     if first_seen {
         viper::log!("vr: the game reports the VR camera on screen");
+    }
+    // 0.9.152: a camera of the game's own drawn over ours (`OtherView`). Ours stays below it: once
+    // the frames have our field of view again, the view goes on.
+    let ours = FRAME.with(|f| f.applied_fov).unwrap_or(0.0);
+    let (was, other) = {
+        let mut st = shared.borrow_mut();
+        let was = st.other_view.on;
+        let now_us = viper_rt::sys::now_us();
+        (was, st.other_view.step(now_us, viewport::drawn_fov(), ours))
+    };
+    if other {
+        if !was {
+            // A hook call holds the camera right now: on the next run.
+            if FRAME.with(|f| f.unpublish()).is_none() {
+                shared.borrow_mut().other_view.on = false;
+                return Ok(Flow::Continue);
+            }
+            viper::log!(
+                "vr: the game draws a camera of its own (field of view {:.0}, ours {ours:.0}): flat until it ends",
+                viewport::drawn_fov().0
+            );
+            shared.borrow_mut().other_from = me
+                .entity()
+                .position()
+                .ok()
+                .map(|p| (p, viper_rt::sys::now_us()));
+            show_player(g, shared);
+            sharp::release(g);
+        }
+        return Ok(Flow::Continue);
+    }
+    if was {
+        // Still where they were: the view goes on looking where it did, not where the game's
+        // camera was left. Taken elsewhere (an arrest, a respawn): the game's heading.
+        let from = shared.borrow_mut().other_from.take();
+        let stayed = match (from, me.entity().position().ok()) {
+            (Some((a, at)), Some(b)) => {
+                (a - b).length() < OTHER_STAYED_M
+                    && viper_rt::sys::now_us().saturating_sub(at) < OTHER_SHORT_US
+            }
+            _ => false,
+        };
+        FRAME.with(|f| f.steady_resume = stayed);
+        viper::log!(
+            "vr: the game's own camera is over: the VR view goes on{}",
+            if stayed { ", looking where it did" } else { "" }
+        );
     }
     if lost_screen {
         show_player(g, shared);
@@ -6775,6 +7034,18 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_coming_round_leaves_the_view_still() {
+        let (mut gp, mut off) = (3.0f32, 0.0f32);
+        for _ in 0..200 {
+            gp = wrap_angle(gp + 0.02);
+            off = steady(off, 0.02);
+            assert!(wrap_angle(gp + off - 3.0).abs() < 1e-3);
+        }
+        assert_eq!(steady(0.5, 2.0), 0.5);
+        assert_eq!(steady(0.5, f32::NAN), 0.5);
+    }
+
+    #[test]
     fn recenter_removes_head_yaw() {
         let h = head_basis(axis_quat(1, 0.7)).unwrap();
         let c = heading_of(Vec3::new(h[1].x, h[1].y, 0.0));
@@ -6899,6 +7170,27 @@ mod tests {
         );
         // Even with arms_in_vehicle enabled, fallen still pauses unless arms_on_fall is set.
         assert_eq!(arm_pause(false, false, true, true, false), ArmPause::Fallen);
+    }
+
+    #[test]
+    fn a_lasting_other_fov_is_another_camera() {
+        let mut o = OtherView::default();
+        // Ours; then a short switch-off (0.5 s of the game's 50 degrees): nothing.
+        assert!(!o.step(1_000_000, (99.0, 1), 99.0));
+        assert!(!o.step(2_000_000, (50.0, 2), 99.0));
+        assert!(!o.step(2_500_000, (50.0, 3), 99.0));
+        assert!(!o.step(2_600_000, (99.0, 4), 99.0));
+        // The shot after an arrest: held while it lasts, loading frames or not.
+        assert!(!o.step(3_000_000, (38.2, 5), 99.0));
+        assert!(!o.step(3_700_000, (38.2, 5), 99.0));
+        assert!(o.step(3_800_000, (38.2, 6), 99.0));
+        assert!(o.step(60_000_000, (38.2, 6), 99.0));
+        assert!(o.step(60_100_000, (f32::NAN, 7), 99.0));
+        // Over at the first frame of ours.
+        assert!(!o.step(60_200_000, (99.0, 8), 99.0));
+        assert!(!o.step(60_300_000, (50.0, 9), 99.0));
+        // Our fov not known yet: never.
+        assert!(!o.step(70_000_000, (50.0, 10), 0.0));
     }
 
     #[test]

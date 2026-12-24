@@ -1,7 +1,7 @@
 [package]
 name = "vivr"
 description = "VR para GTA VI: camara en primera persona que sigue la cabeza (Quest 3 / OpenXR) a traves de la pose que publica vivr_host."
-version = "0.9.150"
+version = "0.9.156"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

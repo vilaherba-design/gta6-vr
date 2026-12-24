@@ -73,7 +73,23 @@ pub const TEST_TURN: u32 = 1;
 pub const TEST_LIFT: u32 = 2;
 /// aer1: the place swings +-SWING_M along the frame's right axis every frame (eyes alternating).
 pub const TEST_SWING: u32 = 3;
+/// Half the distance between the eyes until the headset says its own (`set_eye_distance`).
 const SWING_M: f32 = 0.032;
+/// (0.9.156) Half the headset's own distance between the eyes (f32 bits). The host makes the eye
+/// the game did not draw at that distance: with 32 mm here for everybody, a headset set to 61.7 mm
+/// showed each eye 2.3 mm to one side every second frame (the whole picture trembled sideways).
+static HALF_EYES: AtomicU32 = AtomicU32::new(SWING_M.to_bits());
+
+/// The headset's distance between the eyes (m); anything no person has is not taken.
+pub fn set_eye_distance(ipd: f32) {
+    if (0.05..=0.08).contains(&ipd) {
+        HALF_EYES.store((ipd * 0.5).to_bits(), Ordering::Relaxed);
+    }
+}
+
+fn half_eyes() -> f32 {
+    f32::from_bits(HALF_EYES.load(Ordering::Relaxed))
+}
 /// VRG1: the eye this frame is drawn for (0 none, 1 left, 2 right), written before the count.
 const STAMP_EYE: usize = 52;
 /// aer2: while this file exists the swing test is on (test only; no keys needed).
@@ -218,6 +234,17 @@ pub fn stamps() -> u32 {
     STAMPS.load(Ordering::Relaxed)
 }
 
+/// (0.9.152) The vertical fov (deg, f32 bits) of the newest frame built, and how many so far.
+static DRAWN_FOV: AtomicU32 = AtomicU32::new(0);
+
+/// The vertical fov (degrees) the newest frame is drawn with, and the frames counted so far.
+pub fn drawn_fov() -> (f32, u64) {
+    (
+        f32::from_bits(DRAWN_FOV.load(Ordering::Relaxed)),
+        SEEN_N.load(Ordering::Relaxed),
+    )
+}
+
 /// A vertical fov as degrees (a value under 3.2 is taken as radians).
 fn fov_degrees(v: f32) -> f32 {
     if !v.is_finite() || v <= 0.0 {
@@ -284,6 +311,10 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
         for (w, v) in SEEN_AT.iter().zip([m[12], m[13], m[14]]) {
             w.store(v.to_bits(), Ordering::Relaxed);
         }
+        DRAWN_FOV.store(
+            fov_degrees(core::ptr::read_unaligned((frame + FRAME_FOV) as *const f32)).to_bits(),
+            Ordering::Relaxed,
+        );
         SEEN_N.fetch_add(1, Ordering::Relaxed);
         let external = EXTERNAL.load(Ordering::Relaxed) != 0;
         if external && (m[4].abs() + m[5].abs()) > 1e-4 {
@@ -408,9 +439,7 @@ fn global_place_ok(g: &[f32; 3]) -> bool {
 
 /// `len` bytes at `addr` can be read and written (asked of the system).
 fn rw(addr: usize, len: usize) -> bool {
-    [addr, addr + len - 1]
-        .iter()
-        .all(|&a| viper_rt::sys::query(a).is_some_and(|r| r.readable() && r.writable()))
+    crate::memok::writable(addr, len)
 }
 
 /// The setting `global_cam`: the viewport's moves are put on the game's global camera too.
@@ -436,7 +465,11 @@ fn tested(m: [f32; 16], test: u32, n: u64) -> Option<[f32; 16]> {
         }
         TEST_LIFT => out[14] += LIFT_M,
         TEST_SWING => {
-            let s = if eye_of(n) == 2 { SWING_M } else { -SWING_M };
+            let s = if eye_of(n) == 2 {
+                half_eyes()
+            } else {
+                -half_eyes()
+            };
             for k in 0..3 {
                 out[12 + k] += s * m[k];
             }
@@ -847,6 +880,16 @@ mod tests {
         let r = tested(ident(), TEST_SWING, 1).unwrap();
         let l = tested(ident(), TEST_SWING, 2).unwrap();
         assert!((r[12] - (10.0 + SWING_M)).abs() < 1e-6 && (l[12] - (10.0 - SWING_M)).abs() < 1e-6);
+        // The headset's own distance between the eyes; nonsense changes nothing.
+        set_eye_distance(0.0617);
+        set_eye_distance(0.0);
+        set_eye_distance(f32::NAN);
+        let (r, l) = (
+            tested(ident(), TEST_SWING, 1).unwrap(),
+            tested(ident(), TEST_SWING, 2).unwrap(),
+        );
+        set_eye_distance(2.0 * SWING_M);
+        assert!((r[12] - l[12] - 0.0617).abs() < 1e-5);
         assert_eq!(&r[13..15], &[20.0, 30.0]);
         assert_eq!(&l[..12], &ident()[..12]);
         assert_eq!((eye_of(1), eye_of(2)), (2, 1));

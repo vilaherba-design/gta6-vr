@@ -68,3 +68,12 @@ sharp = true
 # Holsters: no instant swap, only the game's normal draw.
 holster_instant = false
 instant_draw = false
+
+# On foot the view turns only with your head and the right stick, never by itself.
+steady_view = true
+
+# VR comes back by itself after the character dies.
+back_on_respawn = true
+
+# Weapons fire at their real speed at any frame rate (from Fire Rate Fix, by lagman).
+fire_rate = true

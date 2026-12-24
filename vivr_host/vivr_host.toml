@@ -66,9 +66,10 @@ stereo_width = 2880
 # true = shows the depth in black and white (white = close) instead of the picture. For checks.
 stereo_show_depth = false
 
-# Black band the game leaves on each side of its picture, as a part of the width (49 of 3840
-# pixels in GTA VI 1.0.2.1 with larp). The depth only covers what is between the two.
-stereo_bars = 0.01276
+# Black band the game leaves on each side of its picture, as a part of the width. The depth only
+# covers what is between the two. VODKA 0.9.2 leaves none (0.0); larp 1.2.6 left 49 of 3840
+# pixels: use 0.01276 if edges in 3D look doubled there.
+stereo_bars = 0.0
 
 # What fills the gap one eye sees behind the edge of something close (arms, hands):
 # 1 = the background mirrored at the edge, 0 = the background next to the edge repeated.

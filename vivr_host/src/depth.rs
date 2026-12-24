@@ -57,6 +57,9 @@ pub(crate) struct Depth {
     pub motion: Option<ID3D12Resource>,
     pub jitter: [f32; 2],
     pub mv_scale: [f32; 2],
+    /// (0.5.27) What the mod said of the newest frame built when this upscaling was recorded: the
+    /// frame this depth is of (`capture::label`).
+    pub frame: Option<crate::shm::GameFrame>,
 }
 
 /// A copy older than this is not the depth of the picture presented now.
@@ -745,6 +748,7 @@ unsafe fn copy_depth(
 
     st.serial += 1;
     let depth = Depth {
+        frame: crate::shm::game_frame(),
         tex: target,
         serial: st.serial,
         size: (width, height),

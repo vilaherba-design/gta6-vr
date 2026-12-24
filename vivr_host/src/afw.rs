@@ -52,6 +52,7 @@ extern "C" {
         old_x: f32,
         old_y: f32,
         aspect: f32,
+        refl: *const f32,
     ) -> i32;
     fn vivr_pd_raw() -> *mut c_void;
 }
@@ -76,12 +77,54 @@ pub(crate) struct Warped {
     /// (0.5.20) The plugin's output before its gaps were filled (alpha 0 where the frame's camera
     /// saw nothing: the band at the side, behind near things); same size and format.
     pub raw: Option<ID3D12Resource>,
+    /// (0.5.24) The gaps were filled from the eye's own last picture where its depth agreed
+    /// (pd_prepare.inl): the draw shows `tex` as it is.
+    pub checked: bool,
+}
+
+/// (0.5.24) What pd_prepare.inl needs to find a point of the made eye's picture in that eye's own
+/// last one (as larp-vr's pd.rs): rows right, up, back of the old camera in the new one's axes
+/// with the way between them, the picture's half size at 1 m, the shift, the near plane, and the
+/// reflections' fix (0: off). `now`: the frame's camera, `side`: the way to the other eye along
+/// its right (m), `old`: the other eye's camera. None: too far apart (a jump).
+fn between(
+    now: &crate::cam::Cam,
+    side: f32,
+    old: &crate::cam::Cam,
+    aspect: f32,
+    height: f32,
+) -> Option<[f32; 17]> {
+    let (a, b) = (now.view_to_world(), old.view_to_world());
+    let row = |m: &[f32; 16], i: usize| [m[i * 4], m[i * 4 + 1], m[i * 4 + 2]];
+    let dot = |x: [f32; 3], y: [f32; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let (right, at, was) = (row(&a, 0), row(&a, 3), row(&b, 3));
+    let way: [f32; 3] = std::array::from_fn(|i| at[i] + side * right[i] - was[i]);
+    if dot(way, way) >= 25.0
+        || dot(row(&a, 2), row(&b, 2)) <= 0.9
+        || (now.fov_deg - old.fov_deg).abs() > 0.1
+    {
+        return None;
+    }
+    let half = (now.fov_deg.to_radians() * 0.5).tan();
+    let mut p = [0f32; 17];
+    for i in 0..3 {
+        for j in 0..3 {
+            p[4 * i + j] = dot(row(&a, j), row(&b, i));
+        }
+        p[4 * i + 3] = dot(way, row(&b, i));
+    }
+    p[12] = half * aspect;
+    p[13] = half;
+    p[14] = -side * height / (2.0 * half * now.near);
+    p[15] = now.near;
+    Some(p)
 }
 
 /// The game's picture without its side bars, in a texture of ours (the plugin reads it in a
 /// compute pass, and wants the colour to cover what the depth covers).
 pub(crate) struct Afw {
-    crop: Option<(ID3D12Resource, u32, u32, DXGI_FORMAT)>,
+    /// (0: the frame's, 1: the made eye's own last picture, 0.5.24.)
+    crop: [Option<(ID3D12Resource, u32, u32, DXGI_FORMAT)>; 2],
     /// The plugin said it cannot work in this run (below 0, and not a frame-only refusal).
     dead: bool,
 }
@@ -118,19 +161,20 @@ fn plugin_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 impl Afw {
     pub(crate) fn new() -> Afw {
         Afw {
-            crop: None,
+            crop: [None, None],
             dead: false,
         }
     }
 
     unsafe fn ensure_crop(
         &mut self,
+        which: usize,
         device: &ID3D12Device,
         w: u32,
         h: u32,
         format: DXGI_FORMAT,
     ) -> Option<ID3D12Resource> {
-        if let Some((t, cw, ch, f)) = &self.crop {
+        if let Some((t, cw, ch, f)) = &self.crop[which] {
             if (*cw, *ch, *f) == (w, h, format) {
                 return Some(t.clone());
             }
@@ -167,11 +211,11 @@ impl Afw {
             return None;
         }
         // An old one may still be read by a list on the card: kept (a size change is rare).
-        if let Some(old) = self.crop.take() {
+        if let Some(old) = self.crop[which].take() {
             std::mem::forget(old);
         }
         let tex = tex?;
-        self.crop = Some((tex.clone(), w, h, format));
+        self.crop[which] = Some((tex.clone(), w, h, format));
         Some(tex)
     }
 
@@ -184,6 +228,7 @@ impl Afw {
         queue: &ID3D12CommandQueue,
         list: &ID3D12GraphicsCommandList,
         frame: &Frame,
+        other: Option<&Frame>,
         bars: f32,
         baseline: f32,
     ) -> Option<Warped> {
@@ -219,53 +264,104 @@ impl Afw {
         if cw < 64 || frame.height < 64 {
             return refuse("the picture is too small");
         }
-        let crop = self.ensure_crop(device, cw, frame.height, format)?;
-        list.ResourceBarrier(&[
-            transition(
-                &frame.tex,
+        let crop = self.ensure_crop(0, device, cw, frame.height, format)?;
+        let copy = |from: &ID3D12Resource, to: &ID3D12Resource| {
+            list.ResourceBarrier(&[
+                transition(
+                    from,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                ),
+                transition(
+                    to,
+                    D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                ),
+            ]);
+            let place = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(r),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    SubresourceIndex: 0,
+                },
+            };
+            let area = D3D12_BOX {
+                left: bar_px,
+                top: 0,
+                front: 0,
+                right: bar_px + cw,
+                bottom: frame.height,
+                back: 1,
+            };
+            list.CopyTextureRegion(&place(to), 0, 0, 0, &place(from), Some(&area));
+            list.ResourceBarrier(&[
+                transition(
+                    from,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                ),
+                transition(
+                    to,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+                ),
+            ]);
+        };
+        copy(&frame.tex, &crop);
+        let (rw, rh) = depth.used;
+        let aspect = rw as f32 / rh.max(1) as f32;
+        // (0.5.24) The made eye's own last real picture, its depth and its camera, for the gaps.
+        let old = other.and_then(|o| {
+            let (od, ocam) = (o.depth.as_ref()?, o.cam.filter(|c| c.sane())?);
+            let same = crate::render::drawn_for(o.eye) == Some(1 - eye)
+                && ocam.eye == u32::from(o.eye)
+                && (o.width, o.height, o.format) == (frame.width, frame.height, frame.format)
+                && od.used == depth.used
+                && od.tex.as_raw() != depth.tex.as_raw()
+                && od.tex.GetDesc().Format == depth.tex.GetDesc().Format;
+            let side = if eye == 0 { baseline } else { -baseline };
+            let params = same
+                .then(|| between(&cam, side, &ocam, aspect, frame.height as f32))
+                .flatten()?;
+            Some((o.tex.clone(), od.tex.clone(), od.jitter, params))
+        });
+        // Settings: the near things from the eye's own last picture; and, for checks, those things in red.
+        let cfg = crate::config::get();
+        // (0.5.25) 0.25: in a vehicle (the mod does not say "on foot"). What is near there is the cabin, that goes with the head's place:
+        // the eye's own old picture is right for it, and is kept as it is.
+        let seated =
+            !crate::shm::game_state().is_some_and(|g| g.flags & crate::shm::GAME_ON_FOOT != 0);
+        let check = if cfg.stereo_show_depth {
+            3.0
+        } else if seated {
+            0.25
+        } else {
+            0.0
+        };
+        let near_m = cfg.puredark_near;
+        let old = old.map(|(t, d, j, mut p)| {
+            p[16] = check;
+            (t, d, j, p)
+        });
+        let old = match old {
+            Some((tex, d, j, p)) => {
+                self.ensure_crop(1, device, cw, frame.height, format)
+                    .map(|c| {
+                        copy(&tex, &c);
+                        (c, d, j, p)
+                    })
+            }
+            None => None,
+        };
+        if let Some((_, d, _, _)) = &old {
+            list.ResourceBarrier(&[transition(
+                d,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            ),
-            transition(
-                &crop,
                 D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            ),
-        ]);
-        let src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: std::mem::transmute_copy(&frame.tex),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        let dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: std::mem::transmute_copy(&crop),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        let area = D3D12_BOX {
-            left: bar_px,
-            top: 0,
-            front: 0,
-            right: bar_px + cw,
-            bottom: frame.height,
-            back: 1,
-        };
-        list.CopyTextureRegion(&dst, 0, 0, 0, &src, Some(&area));
+            )]);
+        }
+        let none = || std::ptr::null_mut();
         list.ResourceBarrier(&[
-            transition(
-                &frame.tex,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            ),
-            transition(
-                &crop,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
-            ),
             // The plugin's preparing pass reads the depth and the vectors in a compute shader.
             transition(
                 &depth.tex,
@@ -279,7 +375,6 @@ impl Afw {
             ),
         ]);
         let matrix = cam.view_to_world();
-        let (rw, rh) = depth.used;
         let mut out: *mut c_void = std::ptr::null_mut();
         #[cfg(windows)]
         let status = vivr_pd_warp(
@@ -305,12 +400,17 @@ impl Afw {
             depth.jitter[0].clamp(-1.0, 1.0),
             depth.jitter[1].clamp(-1.0, 1.0),
             0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0.0,
-            0.0,
-            0.0,
-            rw as f32 / rh.max(1) as f32,
+            old.as_ref().map_or_else(none, |o| o.0.as_raw()),
+            old.as_ref().map_or_else(none, |o| o.1.as_raw()),
+            if old.is_some() && near_m > 0.0 {
+                cam.near / near_m
+            } else {
+                0.0
+            },
+            old.as_ref().map_or(0.0, |o| o.2[0].clamp(-1.0, 1.0)),
+            old.as_ref().map_or(0.0, |o| o.2[1].clamp(-1.0, 1.0)),
+            aspect,
+            old.as_ref().map_or(std::ptr::null(), |o| o.3.as_ptr()),
         );
         #[cfg(not(windows))]
         let status = {
@@ -329,6 +429,13 @@ impl Afw {
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
             ),
         ]);
+        if let Some((_, d, _, _)) = &old {
+            list.ResourceBarrier(&[transition(
+                d,
+                D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            )]);
+        }
         if LAST.swap(status.min(1), Ordering::Relaxed) != status.min(1) {
             let d = depth.tex.GetDesc();
             let m = motion.GetDesc();
@@ -388,6 +495,47 @@ impl Afw {
             format,
             bars: (1.0 - width_part) * 0.5,
             raw,
+            checked: old.is_some(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cam(eye: u32, x: f32) -> crate::cam::Cam {
+        // Looking along +Y, Z up, right is +X.
+        crate::cam::Cam {
+            eye,
+            fov_deg: 90.0,
+            near: 0.05,
+            far: 1000.0,
+            pose_seq: 0,
+            m: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, 0.0, 1.0,
+            ],
+        }
+    }
+
+    #[test]
+    fn a_still_head_finds_the_same_place() {
+        // The left eye's frame, the right eye's old one 64 mm to its right: nothing moved.
+        let p = between(&cam(1, 0.0), 0.064, &cam(2, 0.064), 1.5, 1000.0).unwrap();
+        for (i, want) in [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+            .iter()
+            .enumerate()
+        {
+            assert!((p[i] - want).abs() < 1e-5, "{i}: {}", p[i]);
+        }
+        assert!((p[12] - 1.5).abs() < 1e-5 && (p[13] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_step_to_the_right_moves_the_point_and_a_jump_is_refused() {
+        // The head went 10 cm right: from the old camera the point is 10 cm more to the right.
+        let p = between(&cam(1, 0.1), 0.064, &cam(2, 0.064), 1.5, 1000.0).unwrap();
+        assert!((p[3] - 0.1).abs() < 1e-5);
+        assert!(between(&cam(1, 9.0), 0.064, &cam(2, 0.064), 1.5, 1000.0).is_none());
     }
 }

@@ -20,6 +20,8 @@
 |------|------|---------|
 | `vivr_host/cpp/pd.cpp`, `pd_list.inl`, `pd_prepare.inl` (bridge to PureDark's AFW plugin, changes listed at the top of `pd.cpp`) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.8, `crates/larp-gpu/src/vr/` | GPL-3.0 |
 | Punch detection in `vivr_host/src/fist.rs` (follows `SwingMelee`: speeds, times and rumble) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.14 to v0.9.16, `crates/larp-gpu/src/vr/mod.rs` | GPL-3.0 |
+| Newer `vivr_host/cpp/pd_prepare.inl` (gaps filled from the eye's own last picture, checked with its depth; changes listed at its top) and the idea of `puredark_near` ("Disable AFW up close") | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.31, `crates/larp-gpu/src/vr/` | GPL-3.0 |
+| Weapon fire rate at any frame rate, `vivr/src/cadence.rs` (changes listed at its top) | [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) 0.1.5 by lagman; it names Kerosene (MIT), VISE (MIT) and VIper as its sources | GPL-3.0-or-later |
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
 releases: players who want it download it themselves; the host only loads the build with the

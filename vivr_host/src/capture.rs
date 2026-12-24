@@ -416,6 +416,36 @@ pub(crate) fn readable(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     })
 }
 
+/// (0.5.27) The label (eye, pose, camera) of the picture presented now. By the present the game may
+/// already have built its next frame (the frame lock holds presents, and the game goes on
+/// meanwhile), and the newest frame built (`then`) is then the next one: each eye got the picture
+/// of the other. The upscaling recorded for this picture noted its own frame (`drawn`).
+fn label(then: Sample, drawn: Option<shm::GameFrame>, by_draw: bool) -> Sample {
+    let Some(f) = drawn.filter(|f| f.count != 0 && then.count != 0) else {
+        return then;
+    };
+    let ahead = then.count.wrapping_sub(f.count);
+    LABEL_AHEAD[(ahead as usize).min(3)].fetch_add(1, Ordering::Relaxed);
+    if !by_draw || ahead == 0 || ahead > 8 {
+        return then;
+    }
+    let fov_deg = if f.fov_deg.is_finite() && (20.0..170.0).contains(&f.fov_deg) {
+        f.fov_deg
+    } else {
+        then.fov_deg
+    };
+    Sample {
+        driven: then.driven,
+        seq: f.seq,
+        fov_deg,
+        eye: f.eye,
+        count: f.count,
+    }
+}
+
+/// Pictures whose present came with the game this many frames ahead of them (0, 1, 2, 3 or more).
+pub(crate) static LABEL_AHEAD: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
 /// Called before every `Present` of any swap chain (`chain`: the one presenting).
 pub(crate) unsafe fn on_present(chain: *mut std::ffi::c_void) {
     let Ok(mut guard) = CAPTURE.try_lock() else {
@@ -511,6 +541,11 @@ pub(crate) unsafe fn on_present(chain: *mut std::ffi::c_void) {
         }
         None => None,
     };
+    let then = label(
+        then,
+        depth.as_ref().and_then(|d| d.frame),
+        crate::config::get().label_by_draw,
+    );
     if let Err(e) = copy_frame(cap, chain, then, depth) {
         cap.failed = true;
         log!("copies: stopped for this swap chain after an error: {e}");
@@ -764,4 +799,45 @@ unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
         height: desc.Height,
         format,
     })
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn the_label_is_the_drawn_frames() {
+        let then = Sample {
+            driven: true,
+            seq: 21,
+            fov_deg: 99.0,
+            eye: 2,
+            count: 11,
+        };
+        let drawn = |count, eye| {
+            Some(shm::GameFrame {
+                count,
+                seq: 20,
+                fov_deg: 98.0,
+                eye,
+            })
+        };
+        // The game is one frame ahead at the present: the picture is the one before, of the other eye.
+        let s = label(then, drawn(10, 1), true);
+        assert_eq!(
+            (s.eye, s.count, s.seq, s.fov_deg, s.driven),
+            (1, 10, 20, 98.0, true)
+        );
+        // Not ahead, unknown, nonsense or turned off: as before.
+        for (d, on) in [
+            (drawn(11, 2), true),
+            (None, true),
+            (drawn(0, 1), true),
+            (drawn(12, 1), true),
+            (drawn(10, 1), false),
+        ] {
+            let s = label(then, d, on);
+            assert_eq!((s.eye, s.count, s.seq), (2, 11, 21));
+        }
+    }
 }

@@ -1343,6 +1343,7 @@ impl Renderer {
             &self.queue,
             &self.list,
             frame,
+            other,
             stereo.bars,
             stereo.afw_baseline,
         );
@@ -1378,7 +1379,8 @@ impl Renderer {
                 .CreateShaderResourceView(&w.tex, Some(&srv_desc(w.format)), at(2));
             self.device
                 .CreateShaderResourceView(coverage, Some(&alpha), at(3));
-            own_old = old.is_some() && w.raw.is_some();
+            // (0.5.24) Filled and checked by the plugin's pass: shown as it is.
+            own_old = old.is_some() && w.raw.is_some() && !w.checked;
             self.warped = true;
         }
         self.list.SetGraphicsRootSignature(&self.root);
@@ -1850,11 +1852,7 @@ mod tests {
             fill,
             fill_margin_px,
             fill_blur_px,
-            bars: bars.unwrap_or(if dump.is_some() {
-                crate::config::Config::DEFAULT.stereo_bars
-            } else {
-                0.0
-            }),
+            bars: bars.unwrap_or(if dump.is_some() { 49.0 / 3840.0 } else { 0.0 }),
             alternate: false,
             pure: false,
             aim: 0.0,
@@ -1932,6 +1930,7 @@ mod tests {
                 ui: None,
                 fov_deg,
                 depth: Some(Depth {
+                    frame: None,
                     tex: depth_tex,
                     serial: 1,
                     size: (dw, dh),
@@ -1984,6 +1983,7 @@ mod tests {
                     ui: None,
                     fov_deg,
                     depth: Some(Depth {
+                        frame: None,
                         tex: upload(&device, &queue, dw, dh, DXGI_FORMAT_R32_FLOAT, &d),
                         serial: 0,
                         size: (dw, dh),

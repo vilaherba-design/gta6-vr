@@ -1,9 +1,9 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.150 · host 0.5.23 · HUD 0.2.2 · game build 1.0.2.1 only.
+Mod 0.9.156 · host 0.5.27 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 ### Install
 
-1. Download `gta6-vr-v0.9.150.zip` below.
+1. Download `gta6-vr-v0.9.156.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -15,9 +15,21 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 
 ### New since 0.9.149
 
-- **Fists**: on foot with empty hands, a trigger closes that hand and a fast swing is a punch (`fists` in `vivr.toml`, on by default). Not tested in the headset yet.
-- `play_vr_vodka.cmd` makes VODKA read pads through XInput (`LARP_SDL=0`), so the Quest controllers work with VODKA 0.7.7 or newer. Not tested on VODKA 0.9.0 yet.
-- Play guide: the HUD reticle key is Ctrl+Alt+Num0.
+- **Fixed: sideways shaking in the headset.** While `fps_lock` held the game to the headset, a picture could be labelled as the next one: it was shown with the wrong head position and, with the experimental alternate-eye 3D, in the wrong eye. Each picture now takes its label when it is drawn (`label_by_draw` in `vivr_host.toml`).
+- **Eye distance**: alternate-eye 3D draws the eyes as far apart as your headset says, not at a fixed 64 mm.
+- **Fists**: on foot with empty hands, hold a trigger to close that hand and swing it fast to punch (`fists`).
+- **Weapons fire at their real speed at any frame rate** (`fire_rate`), taken from [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) by lagman.
+- **The view stays where you look**: it no longer turns by itself while you walk looking to one side (`steady_view`), and a large camera jump when you pull a trigger is kept off it too.
+- **VR comes back by itself after you die** (`back_on_respawn`), and a game camera drawn over yours (after an arrest, for example) is shown on the flat screen.
+- **Much faster with a weapon in the street**: 13 to 35 frames a second in our test.
+- Holding the grip through a fall no longer changes your weapon.
+- 3D edges line up on VODKA 0.9.2 (`stereo_bars` is now 0; see the note in `vivr_host.toml` for older larp versions).
+- `play_vr_vodka.cmd` makes VODKA read pads through XInput (`LARP_SDL=0`), so the Quest controllers work with VODKA 0.7.7 or newer.
+- Linux setup for VODKA under Proton with WiVRn, by [CPBPILOT](https://github.com/CPBPILOT): `LINUX.md` and `play_vr_vodka.sh`.
+
+**Upgrading:** replace the three `.dll` files. If you keep your own `vivr_host.toml` and play on VODKA 0.9.2, set `stereo_bars = 0.0` in it.
+
+**What was tested:** on VODKA 0.9.2, mostly with a simulated headset, plus a short session with a Quest 3 that found the shaking. The fix was measured with the simulated headset (48 of 48 picture pairs right, 16 of 16 wrong without it) and is still to be confirmed on a real one. That was with alternate-eye 3D; the default 3D (one picture and its depth) was not tested again with this build.
 
 ### New in 0.9.149
 
@@ -44,8 +56,9 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 ### Known issues
 
 - Experimental: expect crashes. Please report them with `vivr_host.log` and `vivr.log`.
-- Tested by the author with the headset on VODKA 0.7.1 (earlier builds also on larp v1.3.1-rc.4), Meta Quest 3 + Virtual Desktop (VDXR), NVIDIA GPU. The HUD panel has only been tested on VODKA. The DLLs in the zip are built by GitHub from this source.
+- Earlier versions were tested by the author with the headset on VODKA 0.7.1 (earlier builds also on larp v1.3.1-rc.4), Meta Quest 3 + Virtual Desktop (VDXR), NVIDIA GPU. The HUD panel has only been tested on VODKA. The DLLs in the zip are built by GitHub from this source.
 - Sometimes the headset stops getting new pictures about a minute after VR starts (the picture freezes); restarting VR or the game fixes it. Being looked into.
+- On very fast head turns the edge where new picture comes in can look stretched for a moment (alternate-eye 3D).
 - A long sleeve can stretch for a moment when your arm is far from the game's pose. A short-sleeved top looks best.
 - The game's prompts show Xbox button icons, not Quest ones.
 

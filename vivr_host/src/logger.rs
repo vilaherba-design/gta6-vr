@@ -30,7 +30,8 @@ fn module_path(module: HMODULE) -> Option<PathBuf> {
 }
 
 /// The folder for the log and the settings: `mods\` beside the program that runs the game (the
-/// game folder, where VIper keeps its own logs) when there is one, else the folder of this DLL.
+/// game folder, where VIper keeps its own logs) when there is one, else the folder of this DLL;
+/// but the folder of this DLL first when `vivr_host.toml` is there.
 pub(crate) fn dir() -> &'static Path {
     DIR.get().map(PathBuf::as_path).unwrap_or(Path::new("."))
 }
@@ -53,7 +54,12 @@ pub(crate) fn init(own: HMODULE) {
         .map(|d| d.join("mods"))
         .filter(|d| d.is_dir());
     let beside_dll = module_path(own).and_then(|p| p.parent().map(Path::to_path_buf));
-    let dir = beside_game
+    // (0.5.24) A folder of its own (our launcher's `mods-vr`): the settings beside this DLL win.
+    let own_folder = beside_dll
+        .clone()
+        .filter(|d| d.join("vivr_host.toml").is_file());
+    let dir = own_folder
+        .or(beside_game)
         .or(beside_dll)
         .unwrap_or_else(|| PathBuf::from("."));
     let file = File::create(dir.join("vivr_host.log")).ok();

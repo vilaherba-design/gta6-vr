@@ -176,20 +176,12 @@ pub(crate) fn readable(addr: usize, len: usize) -> bool {
     if !plausible(addr & !7) || len == 0 {
         return false;
     }
-    match (
-        viper_rt::sys::query(addr),
-        viper_rt::sys::query(addr + len - 1),
-    ) {
-        (Some(a), Some(b)) => a.readable() && b.readable(),
-        _ => false,
-    }
+    crate::memok::readable(addr, len)
 }
 
 /// Whether eight bytes read as a pointer to memory of the game.
 fn pointer_like(v: u64) -> bool {
-    v >= 0x1_0000_0000
-        && plausible(v as usize & !7)
-        && viper_rt::sys::query(v as usize).is_some_and(|r| r.readable())
+    v >= 0x1_0000_0000 && plausible(v as usize & !7) && crate::memok::readable(v as usize, 1)
 }
 
 /// The aligned eight bytes around byte `i` of a part that starts at `addr`, in `bytes` (the

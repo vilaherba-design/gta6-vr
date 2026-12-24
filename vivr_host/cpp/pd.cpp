@@ -7,6 +7,9 @@
 // projection's aspect is given by the caller (the game's render size, which can differ from the
 // picture's when the picture is cropped).
 //
+// (0.5.24, 2026-12-24) pd_prepare.inl is v0.9.31's: the gaps are filled from the eye's own last
+// picture put where the head is now and checked with its depth (reflParams: the two cameras).
+//
 // PDAFWPlugin.dll is PureDark's (UEVR nightly AFW v1.0 beta 6) and is NOT part of this source:
 // each player downloads it. Only the file with the pinned SHA-256 is loaded.
 // Adapter for the x64 UEVR AFW beta 6 ABI only. Veyra's newer command
@@ -226,7 +229,8 @@ extern "C" int vivr_pd_warp(ID3D12Device *device, ID3D12CommandQueue *queue, Lis
                             float nearZ, float farZ, float baseline, float scaleX, float scaleY, int eye, UINT64 seq,
                             Resource **out, float jx = 0, float jy = 0, int jittered = 0,
                             Resource *prior = nullptr, Resource *priorDepth = nullptr, float cutoff = 0,
-                            float oldX = 0, float oldY = 0, float aspect = 0) noexcept
+                            float oldX = 0, float oldY = 0, float aspect = 0,
+                            const float *reflParams = nullptr) noexcept
 {
     try
     {
@@ -332,7 +336,7 @@ extern "C" int vivr_pd_warp(ID3D12Device *device, ID3D12CommandQueue *queue, Lis
         e.motionScale[0] = 1;
         e.motionScale[1] = 1;
 
-        e.mode = continuous ? 3 : 1;
+        e.mode = continuous && !(reflParams && reflParams[16] < 0) ? 3 : 1;
         e.clear = true; // Previous color must never leak into a newly uncovered pixel.
         s.evaluate(e);
         if (!e.output || !e.output->color.tex || e.output->color.tex != s.pair.eyes[1 - eye].color.tex)
@@ -340,7 +344,8 @@ extern "C" int vivr_pd_warp(ID3D12Device *device, ID3D12CommandQueue *queue, Lis
         if (!e.output->depth.tex)
             return s.status = -8;
         s.prepare.record(device, list, e.output->depth.tex, e.output->color.tex, DXGI_FORMAT_R32_FLOAT, fmt, f, 0, 0,
-                         color, fmt, w, h, 0, 0, 1, 1, 0, 0, s.filled.tex, prior, priorDepth, df, cutoff, rw, rh, oldX, oldY);
+                         color, fmt, w, h, 0, 0, 1, 1, 0, 0, s.filled.tex, prior, priorDepth, df, cutoff,
+                         prior && priorDepth ? rw : 0, prior && priorDepth ? rh : 0, oldX, oldY, reflParams);
         s.prevX = jx;
         s.prevY = jy;
         s.prevFov = fov;

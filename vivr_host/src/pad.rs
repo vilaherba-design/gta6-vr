@@ -408,10 +408,15 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             if driving {
                 merged = crate::padmap::drive(merged, quest, real);
             }
-            // (0.5.23) Fists (the mod's `GAME_FISTS`, fist.rs): the controllers' RT is the fist,
-            // the game gets RT only for a punch; a real pad's RT stays its own.
-            if !driving {
-                merged.rt = real.rt.max(crate::fist::game_rt(s.pad.rt));
+            // (0.5.23) Fists (the mod's `GAME_FISTS`, fist.rs): the controllers' triggers are the
+            // fists; a real pad's stay its own. (0.5.24) A punch is X for the game.
+            if !driving && !menu_now && crate::fist::wanted() {
+                let (lt, rt) = crate::fist::game_triggers(s.pad.lt, s.pad.rt);
+                merged.lt = real.lt.max(lt);
+                merged.rt = real.rt.max(rt);
+                if crate::fist::punching() {
+                    merged.buttons |= crate::padmap::X;
+                }
             }
             if driving != s.driving {
                 s.driving = driving;

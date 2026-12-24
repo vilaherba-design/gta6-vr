@@ -2481,6 +2481,15 @@ impl<'a> Session<'a> {
                     left_out
                 );
             }
+            let ahead: Vec<u64> = capture::LABEL_AHEAD
+                .iter()
+                .map(|n| n.swap(0, Ordering::Relaxed))
+                .collect();
+            log!(
+                "stats: labels {}: pictures presented with the game 0/1/2/3+ frames ahead: {}/{}/{}/{}",
+                if cfg.label_by_draw { "by the draw" } else { "by the present" },
+                ahead[0], ahead[1], ahead[2], ahead[3]
+            );
             log!(
                 "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
                 self.cuts.total,

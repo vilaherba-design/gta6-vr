@@ -199,10 +199,13 @@ impl Gesture {
                 }
                 continue;
             };
-            h.seen_us = now_us;
+            // (0.9.152) Seen again after a while (the arms were the game's: a fall): a grip already
+            // closed is no grab, whatever holster the hand happens to be in.
+            let again = h.seen_us == 0 || now_us.saturating_sub(h.seen_us) > STALE_US;
+            h.seen_us = now_us.max(1);
             h.place = place_of(r, k, h.place, size);
             let pressed = g >= if h.pressed { GRIP_OFF } else { GRIP_ON };
-            let pressed_now = pressed && !h.pressed;
+            let pressed_now = pressed && !h.pressed && !again;
             h.pressed = pressed;
             inside[k] = h.place.is_some();
             if let (true, Some(place)) = (pressed_now, h.place) {
@@ -677,6 +680,20 @@ mod game {
             })
             .collect();
         hashes.sort_unstable();
+        // (0.9.152) Only what the game lets the player take now: the inventory's map also has the
+        // long guns the player owns but does not carry (the game itself does not find those), and
+        // one of them over the shoulder could never be drawn, in the place of the one carried.
+        let owned = hashes.len();
+        let at_hand: Vec<u32> = hashes
+            .iter()
+            .copied()
+            .filter(|x| engine::find_item(inv, *x) != 0)
+            .collect();
+        let hashes = if at_hand.is_empty() && owned > 0 {
+            hashes
+        } else {
+            at_hand
+        };
         hashes
             .into_iter()
             .filter_map(|x| class_of(h, x, now_us, g).map(|c| (x, c)))
@@ -692,9 +709,19 @@ mod game {
         let all: Vec<String> = engine::item_hashes(inv)
             .into_iter()
             .filter(|x| *x != HANDS && *x != UNARMED && engine::weapon_exists(*x))
-            .map(|x| match group_of(x) {
+            .map(|x| {
+                (
+                    x,
+                    if engine::find_item(inv, x) == 0 {
+                        " (not at hand)"
+                    } else {
+                        ""
+                    },
+                )
+            })
+            .map(|(x, far)| match group_of(x) {
                 Some((gh, kind, n)) => alloc::format!(
-                    "{} [{} kind {kind}]",
+                    "{} [{} kind {kind}]{far}",
                     name_of(h, x),
                     if n.is_empty() {
                         alloc::format!("{gh:#x}")
@@ -702,7 +729,7 @@ mod game {
                         String::from(n)
                     }
                 ),
-                None => alloc::format!("{} [not loaded]", name_of(h, x)),
+                None => alloc::format!("{} [not loaded]{far}", name_of(h, x)),
             })
             .collect();
         all.join(", ")
@@ -995,6 +1022,32 @@ mod tests {
         g.step(1_500_000, [None, hip], [None, Some(0.0)], 1.0);
         assert!(g
             .step(1_530_000, [None, hip], [None, Some(0.9)], 1.0)
+            .1
+            .is_some());
+    }
+
+    #[test]
+    fn a_grip_held_through_a_fall_is_no_grab() {
+        let mut g = Gesture::new();
+        let sh = Some(Place::LeftShoulder.shape().0);
+        g.step(
+            1_000_000,
+            [None, Some(v(0.3, 0.4, -0.3))],
+            [None, Some(0.9)],
+            1.0,
+        );
+        // Not seen for a second, then in a holster with the grip still closed.
+        assert_eq!(
+            g.step(2_000_000, [None, sh], [None, Some(0.9)], 1.0).1,
+            None
+        );
+        assert_eq!(
+            g.step(2_030_000, [None, sh], [None, Some(0.9)], 1.0).1,
+            None
+        );
+        g.step(2_060_000, [None, sh], [None, Some(0.0)], 1.0);
+        assert!(g
+            .step(2_090_000, [None, sh], [None, Some(0.9)], 1.0)
             .1
             .is_some());
     }

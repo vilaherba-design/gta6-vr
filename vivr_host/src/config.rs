@@ -94,6 +94,9 @@ pub(crate) struct Config {
     /// (0.5.19) The distance between the two cameras for PureDark, in metres (0: the headset's
     /// IPD).
     pub puredark_baseline: f32,
+    /// (0.5.27) Each picture's label (its eye and pose) is taken when it is upscaled, not when it
+    /// is presented (`capture::label`).
+    pub label_by_draw: bool,
     /// (0.5.18) Depth stereo, while aiming (the pad's left trigger, on foot): this eye (1 right,
     /// -1 left) sees the game's picture unmoved, the other the whole parallax (0: off).
     pub aim_eye: i32,
@@ -124,9 +127,12 @@ pub(crate) struct Config {
     pub stereo_width: u32,
     /// Show the depth instead of the picture (to check it).
     pub stereo_show_depth: bool,
+    /// (0.5.24) With PureDark, what is nearer than this (metres; 0: off) is not made from the other
+    /// eye's frame: it comes from this eye's own last picture (larp-vr's "Disable AFW up close").
+    pub puredark_near: f32,
     /// The black bar the game leaves at each side of its picture, as a part of the picture's
-    /// width (the depth covers only what lies between the two). Measured on a dump of GTA VI
-    /// 1.0.2.1 under larp 1.2.6: 49 of 3840 pixels.
+    /// width (the depth covers only what lies between the two). It was 49 of 3840 pixels under
+    /// larp 1.2.6; under VODKA 0.9.2 there is none (checked with the near depth painted red).
     pub stereo_bars: f32,
     /// What fills the gap an eye sees past the rim of something nearer: 1 the far side mirrored
     /// at the rim (as before), 0 the far side by the rim repeated across the gap.
@@ -201,6 +207,7 @@ impl Config {
         sharpen: 0.3,
         puredark: false,
         puredark_baseline: 0.0,
+        label_by_draw: true,
         aim_eye: 0,
         right_grip: true,
         left_grip: true,
@@ -214,7 +221,8 @@ impl Config {
         stereo_steps: 48,
         stereo_width: 2880,
         stereo_show_depth: false,
-        stereo_bars: 49.0 / 3840.0,
+        puredark_near: 0.75,
+        stereo_bars: 0.0,
         stereo_fill: 1.0,
         stereo_fill_margin: 0.0,
         stereo_fill_blur: 0.0,
@@ -371,6 +379,9 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "fine_filter" | "filtro_fino" => parse_bool(v).map(|x| c.fine_filter = x).is_some(),
             "sharpen" | "nitidez" => parse_f32(v, 0.0, 1.0).map(|x| c.sharpen = x).is_some(),
             "puredark" | "afw" => parse_bool(v).map(|x| c.puredark = x).is_some(),
+            "label_by_draw" | "etiqueta_al_dibujar" => {
+                parse_bool(v).map(|x| c.label_by_draw = x).is_some()
+            }
             "puredark_baseline" | "puredark_separacion" => parse_f32(v, 0.0, 0.2)
                 .map(|x| c.puredark_baseline = x)
                 .is_some(),
@@ -448,6 +459,9 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 .parse::<u32>()
                 .ok()
                 .map(|x| c.stereo_width = if x == 0 { 0 } else { x.clamp(640, 8192) })
+                .is_some(),
+            "puredark_near" => parse_f32(v, 0.0, 1.5)
+                .map(|x| c.puredark_near = x)
                 .is_some(),
             "stereo_show_depth" => parse_bool(v).map(|x| c.stereo_show_depth = x).is_some(),
             "stereo_bars" => parse_f32(v, 0.0, 0.2).map(|x| c.stereo_bars = x).is_some(),

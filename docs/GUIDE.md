@@ -61,7 +61,8 @@ gun shoots where it points in your hand.
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
   back under the gun.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
-  (`fists = false` in `vivr.toml` turns it off). New in 0.9.150, not tested in the headset yet.
+  (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
+  locks on.
 - **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu:
   Game > "Aim dot").
 
@@ -124,7 +125,7 @@ hand only for things the menu doesn't have (each line is explained in the file):
 |---------|----------|
 | Nothing in the headset | Connect Virtual Desktop before starting the game; check `vivr_host.dll` is in `bin\mods`. |
 | The Quest controllers do nothing (VODKA) | VODKA is reading pads through `SDL3.dll`. Start it with `play_vr_vodka.cmd`, or set the environment variable `LARP_SDL=0` (VODKA 0.7.7 or newer), or move `SDL3.dll` out of the VODKA folder. |
-| The picture shakes or doubles | Frame generation off in larp (F10). |
+| The picture shakes or doubles | Frame generation off in larp (F10). With 0.9.150 or older and `fps_lock` on, update: pictures could be shown with the pose of the next one (fixed in host 0.5.27). |
 | The world feels too big or zoomed | Menu > Picture: turn on 3D depth (needs DLSS as upscaler), or adjust field of view and image size. |
 | Hands or body don't fit you | Menu > Body > Calibrate, then fine-tune Body > Arm length with a tape measure. |
 | The view points the wrong way | Numpad5 (recenter). |

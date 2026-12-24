@@ -1,13 +1,14 @@
 //! (0.5.23) Fists: on foot with empty hands (the mod's `GAME_FISTS`, vivr 0.9.150), a trigger
 //! closes that hand into a fist (the mod's fingers) and a fast swing of a closed hand is a punch:
-//! the game gets RT (its melee attack with empty hands) for a moment and that controller buzzes.
-//! The controllers' own RT is not given to the game meanwhile (the trigger is the fist); LT goes
-//! as ever (talk, pick up a body, loot, aim at someone).
+//! the game gets X (its melee attack with empty hands, 0.5.24; it was RT) for a moment and that
+//! controller buzzes. The controllers' own RT is not given to the game meanwhile (the trigger is
+//! the fist); LT alone goes as ever (talk, pick up a body, loot, aim at someone), but not with
+//! RT closed too or in a punch.
 //!
 //! The swing is measured from the head (so walking in the room never punches), as larp-vr 0.9.14
 //! to 0.9.16 does it (GPL-3.0, github.com/egaliTechnology/larp-vr, `SwingMelee` in
 //! `crates/larp-gpu/src/vr/mod.rs`): a hand moving at 1.75 m/s or more (not over 15 m/s, a
-//! tracking jump) with its trigger at least 0.45 pulled punches; 90 ms of RT, 380 ms before the
+//! tracking jump) with its trigger at least 0.45 pulled punches; 90 ms of X, 380 ms before the
 //! next punch, a buzz of 0.55 for 75 ms.
 
 use std::sync::Mutex;
@@ -81,7 +82,7 @@ struct State {
     /// The mod's count of hook calls as last seen, and when it last moved.
     calls: u32,
     calls_at: Option<Instant>,
-    /// RT is pressed for the game until then.
+    /// X is pressed for the game until then.
     pulse_until: Option<Instant>,
     /// Each controller buzzes until then.
     buzz_until: [Option<Instant>; 2],
@@ -124,7 +125,7 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
             log!(
                 "fists: {} (punches so far: {})",
                 if on {
-                    "on (empty hands on foot: the triggers make fists, a fast swing is RT for the game)"
+                    "on (empty hands on foot: the triggers make fists, a fast swing is X for the game)"
                 } else {
                     "off"
                 },
@@ -152,17 +153,27 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
     });
 }
 
-/// In the pad: the RT the game gets from the controllers (`quest_rt`) with fists on.
-pub(crate) fn game_rt(quest_rt: u8) -> u8 {
-    if !wanted() {
-        return quest_rt;
-    }
+/// In the pad: whether X is pressed for a punch now. X is the game's melee with empty hands; RT
+/// is its grapple (nothing at all with no one in reach), and RT with LT draws a weapon (0.5.24,
+/// as larp-vr's af1a1eb and bcb1ee9 found; checked in the game on 24-12-2026).
+pub(crate) fn punching() -> bool {
     let now = Instant::now();
-    if with(|s| s.pulse_until.is_some_and(|t| now < t)) {
-        u8::MAX
-    } else {
-        0
+    wanted() && with(|s| s.pulse_until.is_some_and(|t| now < t))
+}
+
+/// In the pad: the LT and RT the game gets from the controllers' own (`lt`, `rt`) with fists on.
+pub(crate) fn game_triggers(lt: u8, rt: u8) -> (u8, u8) {
+    if !wanted() {
+        return (lt, rt);
     }
+    fist_triggers(lt, rt, punching())
+}
+
+/// The right trigger is the fist, never the game's RT. The left one alone goes on (loot, talk,
+/// lock on); with both closed (the guard) or in a punch it is a fist too.
+fn fist_triggers(lt: u8, rt: u8, punch: bool) -> (u8, u8) {
+    let both = f32::from(rt) >= TRIGGER_HELD * 255.0;
+    (if punch || both { 0 } else { lt }, 0)
 }
 
 /// The controllers' rumble (left, right) with a punch's buzz added.
@@ -270,6 +281,14 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn the_triggers_are_fists_and_lt_alone_goes_on() {
+        assert_eq!(fist_triggers(255, 0, false), (255, 0));
+        assert_eq!(fist_triggers(0, 255, false), (0, 0));
+        assert_eq!(fist_triggers(255, 255, false), (0, 0));
+        assert_eq!(fist_triggers(255, 0, true), (0, 0));
     }
 
     #[test]

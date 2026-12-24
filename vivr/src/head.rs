@@ -327,13 +327,7 @@ pub(crate) fn readable(addr: usize, len: usize) -> bool {
     if !plausible(addr & !7) {
         return false;
     }
-    let (Some(a), Some(b)) = (
-        viper_rt::sys::query(addr),
-        viper_rt::sys::query(addr + len.max(1) - 1),
-    ) else {
-        return false;
-    };
-    a.readable() && b.readable()
+    crate::memok::readable(addr, len)
 }
 
 /// A pointer-sized value at `addr`, if it can be read.

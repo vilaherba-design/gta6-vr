@@ -206,6 +206,11 @@ pub fn set_fists(on: bool) {
     FISTS.store(u32::from(on), Ordering::Relaxed);
 }
 
+/// Fists are on: the triggers close the hands, they fire nothing.
+pub fn fists_wanted() -> bool {
+    FISTS.load(Ordering::Relaxed) != 0
+}
+
 /// How far a trigger closes the hand into a fist (0 to 1): a light touch does nothing.
 pub fn fist_level(trigger: f32) -> f32 {
     const FROM: f32 = 0.08;

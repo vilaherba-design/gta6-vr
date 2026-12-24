@@ -93,9 +93,7 @@ pub fn note() -> alloc::string::String {
 }
 
 fn rw(addr: usize, len: usize) -> bool {
-    [addr, addr + len - 1]
-        .iter()
-        .all(|&a| viper_rt::sys::query(a).is_some_and(|r| r.readable() && r.writable()))
+    crate::memok::writable(addr, len)
 }
 
 fn ok(base: usize) -> bool {
