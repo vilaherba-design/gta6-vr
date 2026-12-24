@@ -1414,6 +1414,8 @@ struct Config {
     /// 0.9.142: with the alternate eyes, the game's clock stands still for the right eye's
     /// frame (both eyes show the same moment). Test, off by default (synced.rs).
     synced_eyes: bool,
+    /// 0.9.157: each frame is drawn for one eye, in turn (`viewport::set_alternate`).
+    alternate_eyes: bool,
     /// 0.9.143: inside larp-vr (it shows the game and turns the drawn view by the head itself):
     /// our camera keeps only the body's heading, the head's turn is larp-vr's; the recentre
     /// follows what larp-vr draws, and the viewport's place is not moved (larp-vr does 6DoF).
@@ -1537,6 +1539,7 @@ impl Config {
         arm_length: 0.0,
         global_cam: true,
         synced_eyes: false,
+        alternate_eyes: false,
         larpvr_view: false,
         snap_turn: 0.0,
         veh_cockpit: true,
@@ -1704,6 +1707,7 @@ impl Config {
             arm_length: f32_setting(m, "arm_length", 0.0, 0.0, 0.9),
             global_cam: bool_setting(m, "global_cam", true),
             synced_eyes: bool_setting(m, "synced_eyes", false),
+            alternate_eyes: bool_setting(m, "alternate_eyes", false),
             larpvr_view: bool_setting(m, "larpvr_view", false),
             snap_turn: f32_setting(m, "snap_turn", 0.0, 0.0, 90.0),
             veh_cockpit: bool_setting(m, "veh_cockpit", true),
@@ -4816,14 +4820,16 @@ fn register(m: &mut Mod) {
     let config = Config::from_mod(m);
     viewport::set_global_cam(config.global_cam);
     synced::set_wanted(config.synced_eyes && !config.larpvr_view);
+    viewport::set_alternate(config.alternate_eyes && !config.larpvr_view);
     viewport::set_external(config.larpvr_view);
     if config.larpvr_view {
         viper::log!("vr: larpvr_view = true: larp-vr turns the view by the head and moves it (6DoF, eyes); this camera keeps the body's heading");
     }
     viper::log!(
-        "vr: settings global_cam={} synced_eyes={}",
+        "vr: settings global_cam={} synced_eyes={} alternate_eyes={}",
         config.global_cam,
-        config.synced_eyes
+        config.synced_eyes,
+        config.alternate_eyes
     );
     holster::configure(
         bool_setting(m, "holster", true),

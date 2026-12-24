@@ -26,6 +26,9 @@ jobs:
       - name: Build vivr_host
         working-directory: vivr_host
         run: cargo build --release --locked
+      - name: Build the launcher
+        working-directory: launcher
+        run: cargo build --release --locked
       - name: Package
         shell: pwsh
         run: |
@@ -35,6 +38,7 @@ jobs:
           Copy-Item vivr_host/target/release/vivr_host.dll, vivr_host/vivr_host.toml "$d/mods/"
           Copy-Item vivr/target/x86_64-pc-windows-msvc/release/vivr.dll, vivr/vivr.toml "$d/mods/"
           Copy-Item vivr_hud/target/x86_64-pc-windows-msvc/release/vivr_hud.dll, vivr_hud/vivr_hud.toml "$d/mods/"
+          Copy-Item launcher/target/release/GTA6-VR.exe "$d/"
           Copy-Item packaging/INSTALL.txt, docs/GUIDE.md, LICENSE, THIRD_PARTY.md, vivr/assets/DejaVu-LICENSE, scripts/play_vr_vodka.cmd, scripts/play_vr_vodka.sh, docs/LINUX.md "$d/"
           Compress-Archive -Path "$d" -DestinationPath "dist/$name.zip"
           Get-FileHash "dist/$name.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Out-File -Encoding ascii "dist/$name.zip.sha256"

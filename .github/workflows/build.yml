@@ -29,6 +29,16 @@ jobs:
       - name: Build vivr_hud (game mod)
         working-directory: vivr_hud
         run: cargo build --release --locked
+      - name: Build and test the launcher
+        working-directory: launcher
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+      # Its page is not ours: a failure here is a warning, not a broken build.
+      - name: The launcher's real PureDark download
+        working-directory: launcher
+        continue-on-error: true
+        run: cargo test --release --locked -- --ignored
       - name: Build and test vivr_host
         working-directory: vivr_host
         run: |

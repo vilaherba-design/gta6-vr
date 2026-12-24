@@ -69,6 +69,13 @@ sharp = true
 holster_instant = false
 instant_draw = false
 
+# Alternate eyes (experimental): the game draws the left and the right eye in turn, for truer
+# depth. The launcher (GTA6-VR.exe) sets it; by hand, set these two to true here and
+# stereo_alternate and stereo_alternate_pure to true in vivr_host.toml, then restart the game.
+alternate_eyes = false
+# With alternate eyes: the game's clock stands still for the right eye, so both see the same moment.
+synced_eyes = false
+
 # On foot the view turns only with your head and the right stick, never by itself.
 steady_view = true
 

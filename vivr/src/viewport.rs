@@ -479,6 +479,14 @@ fn tested(m: [f32; 16], test: u32, n: u64) -> Option<[f32; 16]> {
     Some(out)
 }
 
+/// (0.9.157, `alternate_eyes`) Every frame is drawn for one eye, left and right in turn. The host
+/// shows them so with `stereo_alternate`.
+pub fn set_alternate(on: bool) {
+    if on && TEST.load(Ordering::Relaxed) == TEST_OFF {
+        TEST.store(TEST_SWING, Ordering::Relaxed);
+    }
+}
+
 /// aer2: turns the swing test on while `SWING_FILE` exists, off when the file that turned it on
 /// is gone. Never touches another test.
 fn poll_swing_file() {

@@ -7,6 +7,20 @@ You need:
 - GTA VI build 1.0.2.1, legally dumped by you, already working on larp (or VODKA, a larp fork).
 - Meta Quest 3 + Virtual Desktop (VDXR set as the OpenXR runtime). Other OpenXR headsets: untested.
 
+THE EASY WAY (VODKA only)
+
+1. Unzip the whole folder anywhere (not inside VODKA). Keep GTA6-VR.exe and "mods" together.
+   If you copied an older version into VODKA\mods, delete the vivr files there.
+2. Connect the headset with Virtual Desktop, open GTA6-VR.exe, check that VODKA and the game are
+   found (Change picks the folder) and choose the 3D:
+   - Normal: one picture for both eyes, with depth worked out from it.
+   - Alternate eyes (experimental): the game draws one eye at a time, for truer depth. Smoother
+     with PureDark's add-on: press Download PureDark (9 MB, from its author's GitHub page).
+3. Press Play in VR. Then go to step 4 below.
+   GTA6-VR.exe is not signed, so Windows may show a warning the first time.
+
+BY HAND (larp, or VODKA without the launcher)
+
 1. Copy every file in the "mods" folder of this zip into <larp folder>\bin\mods\
    (create bin\mods if it does not exist). Nothing else is needed.
    With VODKA: copy them into the "mods" folder beside vodka.exe instead.

@@ -12,6 +12,10 @@
 | [windows](https://crates.io/crates/windows) | MIT OR Apache-2.0 | `vivr_host` |
 | [openxr-sys](https://crates.io/crates/openxr-sys) | MIT OR Apache-2.0 | `vivr_host` |
 | [blake3](https://crates.io/crates/blake3) | CC0-1.0 OR Apache-2.0 | `vivr_host` (HUD shader hashes) |
+| [Slint](https://slint.dev) | GPL-3.0-only OR its royalty-free or commercial licences (used here under the GPL) | `launcher` |
+| [rfd](https://crates.io/crates/rfd) | MIT | `launcher` |
+| [serde](https://crates.io/crates/serde), [serde_json](https://crates.io/crates/serde_json) | MIT OR Apache-2.0 | `launcher` |
+| [sha2](https://crates.io/crates/sha2) | MIT OR Apache-2.0 | `launcher` |
 | [cc](https://crates.io/crates/cc) (build only) | MIT OR Apache-2.0 | `vivr_host` |
 
 ## Code copied from other projects
@@ -24,7 +28,9 @@
 | Weapon fire rate at any frame rate, `vivr/src/cadence.rs` (changes listed at its top) | [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) 0.1.5 by lagman; it names Kerosene (MIT), VISE (MIT) and VIper as its sources | GPL-3.0-or-later |
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
-releases: players who want it download it themselves; the host only loads the build with the
+releases: the launcher downloads it from
+[its author's release](https://github.com/PureDark/UEVR/releases/tag/UEVR_AFW_v1.0-beta.6) when the
+player presses the button, or players download it themselves; the host only loads the build with the
 SHA-256 pinned in `pd.cpp`.
 
 The host DLL runs inside the Xbox Series emulator [larp](https://github.com/larpcity/larp) (GPL-3.0),

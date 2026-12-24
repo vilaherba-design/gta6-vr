@@ -1,0 +1,205 @@
+import { ComboBox, Switch, Palette } from "std-widgets.slint";
+
+export global Idioma { in property <bool> es: true; }
+
+export struct Fila { id: string, nombre: string, texto: string, nivel: int, se-cambia: bool }
+
+global Tono {
+    out property <color> fondo: #0f1419;
+    out property <color> panel: #18202a;
+    out property <color> borde: #2a3644;
+    out property <color> texto: #f2f5f8;
+    out property <color> suave: #a9b7c6;
+    out property <color> acento: #ff7a59;
+    out property <color> bien: #52c98a;
+    out property <color> aviso: #f0b04c;
+    out property <color> falta: #ec6a72;
+}
+
+component Boton inherits Rectangle {
+    in property <string> texto;
+    in property <bool> principal;
+    in property <bool> activo: true;
+    callback pulsado;
+    height: principal ? 56px : 34px;
+    min-width: t.preferred-width + (principal ? 56px : 28px);
+    border-radius: 8px;
+    border-width: principal ? 0px : 1px;
+    border-color: foco.has-focus ? Tono.texto : Tono.borde;
+    background: principal
+        ? (!activo ? Tono.borde : zona.has-hover ? Tono.acento.brighter(12%) : Tono.acento)
+        : (zona.has-hover ? Tono.borde : Tono.panel);
+    accessible-role: button;
+    accessible-label: texto;
+    accessible-action-default => { if (activo) { pulsado(); } }
+    foco := FocusScope {
+        enabled: root.activo;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.pulsado(); return accept; }
+            reject
+        }
+    }
+    t := Text {
+        text: root.texto;
+        color: root.principal ? (root.activo ? #1a0f0b : Tono.suave) : Tono.texto;
+        font-size: root.principal ? 18px : 13px;
+        font-weight: root.principal ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    zona := TouchArea {
+        enabled: root.activo;
+        mouse-cursor: pointer;
+        clicked => { root.pulsado(); }
+    }
+}
+
+export component Ventana inherits Window {
+    title: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR";
+    preferred-width: 700px;
+    preferred-height: 700px;
+    min-width: 600px;
+    min-height: 690px;
+    background: Tono.fondo;
+    default-font-family: "Segoe UI";
+
+    in property <[Fila]> filas;
+    in property <[string]> calidades;
+    in-out property <int> calidad;
+    in property <[string]> modos;
+    in-out property <int> tresd;
+    in-out property <bool> mods-de-vodka;
+    in property <bool> listo;
+    in-out property <bool> jugando;
+    in-out property <string> mensaje;
+    in property <string> version;
+    in property <bool> bajar-puredark;
+    in property <bool> bajando;
+    callback jugar;
+    callback bajar;
+    callback bajado(string);
+    callback buscar(string);
+    callback abrir(string);
+    callback elegir-calidad(int);
+    callback elegir-mods(bool);
+    callback elegir-tresd(int);
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 18px;
+
+        HorizontalLayout {
+            Text { text: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR"; color: Tono.texto; font-size: 28px; font-weight: 700; }
+            Rectangle { }
+            Text { text: (Idioma.es ? "Lanzador " : "Launcher ") + root.version; color: Tono.suave; font-size: 13px; vertical-alignment: bottom; }
+        }
+
+        Rectangle {
+            background: Tono.panel;
+            border-radius: 12px;
+            VerticalLayout {
+                padding-top: 6px; padding-bottom: 6px; padding-left: 18px; padding-right: 18px;
+                for f[i] in root.filas: Rectangle {
+                    height: 50px;
+                    if i > 0: Rectangle { y: 0; height: 1px; background: Tono.borde; }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 10px; height: 10px; border-radius: 5px;
+                                background: f.nivel == 0 ? Tono.bien : f.nivel == 1 ? Tono.aviso : Tono.falta;
+                            }
+                        }
+                        Text { text: f.nombre; width: 90px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: f.texto; horizontal-stretch: 1; color: Tono.suave; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                        if f.se-cambia: VerticalLayout {
+                            alignment: center;
+                            Boton { texto: Idioma.es ? "Cambiar" : "Change"; pulsado => { root.buscar(f.id); } }
+                        }
+                        if f.id == "Mod" && root.bajar-puredark: VerticalLayout {
+                            alignment: center;
+                            Boton {
+                                texto: root.bajando ? (Idioma.es ? "Descargando…" : "Downloading…") : (Idioma.es ? "Descargar PureDark" : "Download PureDark");
+                                activo: !root.bajando && !root.jugando;
+                                pulsado => { root.bajar(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 14px;
+            Text { text: Idioma.es ? "Imagen" : "Picture"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: root.calidades;
+                current-index <=> root.calidad;
+                selected => { root.elegir-calidad(self.current-index); }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 14px;
+                Text { text: "3D"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.modos;
+                    current-index <=> root.tresd;
+                    enabled: !root.jugando;
+                    selected => { root.elegir-tresd(self.current-index); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 128px;
+                Text {
+                    text: root.tresd == 0
+                        ? (Idioma.es ? "Una imagen para los dos ojos, con relieve calculado." : "One picture for both eyes, with depth worked out from it.")
+                        : (Idioma.es ? "El juego dibuja un ojo cada vez: más relieve real." : "The game draws one eye at a time: truer depth.");
+                    color: Tono.suave; font-size: 13px; wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Text { text: Idioma.es ? "Otros mods" : "Other mods"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+            Switch {
+                text: Idioma.es ? "Cargar también los mods normales de VODKA" : "Load VODKA's own mods too";
+                checked <=> root.mods-de-vodka;
+                toggled => { root.elegir-mods(self.checked); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Text {
+            text: root.mensaje;
+            visible: root.mensaje != "";
+            color: Tono.texto;
+            font-size: 14px;
+            wrap: word-wrap;
+            height: 40px;
+            vertical-alignment: bottom;
+        }
+
+        Boton {
+            texto: root.jugando ? (Idioma.es ? "Jugando…" : "Playing…") : (Idioma.es ? "Jugar en VR" : "Play in VR");
+            principal: true;
+            activo: root.listo && !root.jugando;
+            pulsado => { root.jugar(); }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: center;
+            Boton { texto: Idioma.es ? "Ajustes de la imagen VR" : "VR picture settings"; pulsado => { root.abrir("ajustes"); } }
+            Boton { texto: Idioma.es ? "Carpeta del mod" : "Mod folder"; pulsado => { root.abrir("mods"); } }
+            Boton { texto: Idioma.es ? "Ver el registro" : "View the log"; pulsado => { root.abrir("registro"); } }
+        }
+    }
+}

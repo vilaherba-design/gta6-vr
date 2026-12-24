@@ -1,9 +1,13 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.156 · host 0.5.27 · HUD 0.2.2 · game build 1.0.2.1 only.
+Mod 0.9.157 · host 0.5.27 · HUD 0.2.2 · launcher 0.2.0 · game build 1.0.2.1 only.
 
 ### Install
 
-1. Download `gta6-vr-v0.9.156.zip` below.
+**VODKA, the easy way:** unzip the whole folder anywhere, connect the headset, open `GTA6-VR.exe`, choose the 3D and press Play. Delete any older `vivr` files from VODKA's own `mods` folder first. The program is not signed, so Windows may warn you the first time.
+
+**By hand** (larp, or VODKA without the launcher):
+
+1. Download `gta6-vr-v0.9.157.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -13,7 +17,13 @@ Mod 0.9.156 · host 0.5.27 · HUD 0.2.2 · game build 1.0.2.1 only.
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-### New since 0.9.149
+### New since 0.9.156
+
+- **Launcher** (`GTA6-VR.exe`, for VODKA): finds VODKA, the game and the headset, sets what VR needs and starts the game without changing anything in VODKA. In English or Spanish.
+- **Choose the 3D in the launcher**: normal (one picture and its depth) or alternate eyes (the game draws each eye in turn, for truer depth; experimental). By hand it is `alternate_eyes` in `vivr.toml`.
+- **Download PureDark** button: alternate eyes move more smoothly with PureDark's add-on. It is not ours and not in the zip; the launcher downloads it from [its author's GitHub page](https://github.com/PureDark/UEVR/releases/tag/UEVR_AFW_v1.0-beta.6) if you ask, and checks it before installing it.
+
+### New in 0.9.156
 
 - **Fixed: sideways shaking in the headset.** While `fps_lock` held the game to the headset, a picture could be labelled as the next one: it was shown with the wrong head position and, with the experimental alternate-eye 3D, in the wrong eye. Each picture now takes its label when it is drawn (`label_by_draw` in `vivr_host.toml`).
 - **Eye distance**: alternate-eye 3D draws the eyes as far apart as your headset says, not at a fixed 64 mm.
@@ -29,7 +39,7 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 
 **Upgrading:** replace the three `.dll` files. If you keep your own `vivr_host.toml` and play on VODKA 0.9.2, set `stereo_bars = 0.0` in it.
 
-**What was tested:** on VODKA 0.9.2, mostly with a simulated headset, plus a short session with a Quest 3 that found the shaking. The fix was measured with the simulated headset (48 of 48 picture pairs right, 16 of 16 wrong without it) and is still to be confirmed on a real one. That was with alternate-eye 3D; the default 3D (one picture and its depth) was not tested again with this build.
+**What was tested:** on VODKA 0.9.2, mostly with a simulated headset, plus a short session with a Quest 3 that found the shaking. The fix was measured with the simulated headset (48 of 48 picture pairs right, 16 of 16 wrong without it) and is still to be confirmed on a real one. With 0.9.157, both 3D modes were started from the launcher on VODKA 0.9.2 and checked with the simulated headset (alternate eyes: 16 of 16 pairs right).
 
 ### New in 0.9.149
 

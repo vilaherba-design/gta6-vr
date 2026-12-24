@@ -6,7 +6,7 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: early and experimental (mod 0.9.156, host 0.5.27, HUD 0.2.2).**
+> **Status: early and experimental (mod 0.9.157, host 0.5.27, HUD 0.2.2, launcher 0.2.0).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
@@ -23,6 +23,10 @@ aiming with your hands, holsters and gestures. See the [roadmap](#roadmap).
 ## Install (players)
 
 Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside it. In short:
+
+**With VODKA, the easy way:** unzip the whole folder anywhere, open **`GTA6-VR.exe`**, check that it
+finds VODKA and the game, choose the 3D (normal or alternate eyes) and press Play. Nothing is
+copied into VODKA. By hand (larp, or VODKA without the launcher):
 
 1. You need GTA VI **build 1.0.2.1**, legally dumped by you, already working on larp.
 2. Copy everything in the zip's `mods\` folder into `<larp folder>\bin\mods\` (create it if it
@@ -49,7 +53,7 @@ with larp-vr showing the picture. Experimental; see [`larpvr/`](larpvr/README.md
 
 ## How it works
 
-Three parts that talk through shared memory:
+The launcher (`launcher/`, Rust + Slint, VODKA only) sets the 3D mode and starts the game. The mod is three parts that talk through shared memory:
 
 | Part | What it is | What it does |
 |------|------------|--------------|

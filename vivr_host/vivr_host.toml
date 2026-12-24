@@ -85,8 +85,17 @@ stereo_fill_blur = 6
 # Read only when the game starts.
 stereo_hooks = true
 
-# Two pictures, one per eye, drawn on alternate frames (experimental).
+# Two pictures, one per eye, drawn on alternate frames (experimental). Needs alternate_eyes in
+# vivr.toml; the launcher (GTA6-VR.exe) sets them all.
 stereo_alternate = false
+# With it: each eye sees only pictures drawn for it (false = gaps are filled from the depth).
+stereo_alternate_pure = false
+# With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
+# PDAFWPlugin.dll beside this file (not included: it is not ours).
+puredark = false
+
+# Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
+fps_lock = "off"
 
 # Only to force an OpenXR runtime other than the one active in Windows:
 # runtime_json = "C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"
