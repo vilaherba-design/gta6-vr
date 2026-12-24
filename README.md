@@ -26,7 +26,11 @@ Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside
 
 **With VODKA, the easy way:** unzip the whole folder anywhere, open **`GTA6-VR.exe`**, check that it
 finds VODKA and the game, choose the 3D (normal or alternate eyes) and press Play. Nothing is
-copied into VODKA. By hand (larp, or VODKA without the launcher):
+copied into VODKA.
+
+<img src="docs/launcher.png" alt="The launcher: checks, picture quality, 3D mode and Play" width="480">
+
+**By hand** (larp, or VODKA without the launcher):
 
 1. You need GTA VI **build 1.0.2.1**, legally dumped by you, already working on larp.
 2. Copy everything in the zip's `mods\` folder into `<larp folder>\bin\mods\` (create it if it

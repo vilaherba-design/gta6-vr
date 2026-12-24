@@ -12,6 +12,21 @@ or `INSTALL.txt` in the release zip.
 - **Keyboard:** NumLock **on** (the mod's keys are on the numpad).
 - Clothes: a short-sleeved top looks best for now (a long sleeve can stretch for a moment).
 
+## The launcher (VODKA)
+
+`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It comes in English and
+Spanish, following Windows.
+
+- **Green, yellow, red:** ready, playable with something missing, or something to fix first.
+- **Picture:** how large the game draws before DLSS enlarges it. Performance is the
+  recommended one.
+- **3D > Normal:** one picture for both eyes, with depth worked out from it.
+- **3D > Alternate eyes (experimental):** the game draws one eye at a time, for truer depth. It moves
+  more smoothly with PureDark's add-on: press **Download PureDark** (9 MB, from its author's GitHub
+  page). The choice is applied each time you press Play.
+- **Other mods:** also load the mods in VODKA's own `mods` folder. Take any older `vivr` files out of
+  it first.
+
 ## Turning VR on
 
 1. Start the game with larp. In the headset you first see the game on a big flat screen.
