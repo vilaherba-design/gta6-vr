@@ -1,7 +1,17 @@
 # Play guide
 
-How to turn VR on, set it up and play. To install the mod, see the [README](../README.md#install-players)
-or `INSTALL.txt` in the release zip.
+*[Español](GUIA.md)*
+
+How to turn VR on, set it up and play. To install the mod, see the
+[README](https://github.com/vilaherba-design/gta6-vr#install-players) or `INSTALL.txt` in the release zip.
+
+<img src="guide/start.svg" alt="Four steps: connect the headset with Virtual Desktop, start the game with GTA6-VR.exe, turn VR on with Numpad0, look ahead and recenter with Numpad5" width="900">
+
+**In this guide:** [Turning VR on](#turning-vr-on) · [Controls](#controls) · [Weapons](#weapons) ·
+[Throwing and picking up](#throwing-and-picking-up) · [Car](#in-a-car) · [Ladders](#ladders) ·
+[Phone and food](#phone-food-and-water) · [Your body](#your-body-in-the-room) ·
+[Keyboard](#keyboard-numlock-on) · [VR menu](#the-vr-menu) ·
+[If something goes wrong](#if-something-goes-wrong)
 
 ## Before you start
 
@@ -16,6 +26,8 @@ or `INSTALL.txt` in the release zip.
 
 `GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It comes in English and
 Spanish, following Windows.
+
+<img src="launcher.png" alt="The launcher: checks, picture quality, 3D mode and the Play in VR button" width="480">
 
 - **Green, yellow, red:** ready, playable with something missing, or something to fix first.
 - **Picture:** how large the game draws before DLSS enlarges it. Performance is the
@@ -35,9 +47,11 @@ Spanish, following Windows.
 3. Stand (or sit) the way you will play and look straight ahead, then press **Numpad5** to
    recenter.
 4. The first time: open the VR menu > **Body** > **Calibrate**. Stand straight with your arms
-   out to the sides (a T) until the message says it is calibrated. This sets your height and arm
+   out to the sides (a T), press **A** and hold still until the message says it is calibrated. This sets your height and arm
    length so the body and hands fit you. If the arms still look short or long, measure from the
    tip of your shoulder to your wrist and set it in **Body** > **Arm length** (it applies at once).
+
+<img src="guide/calibrate.svg" alt="Calibrating: stand straight with your arms out like a T, press A and hold still for 4 seconds" width="900">
 
 During cutscenes, phone calls, shops and other scripted cameras the headset goes back to the flat
 screen by itself, and returns to VR afterwards.
@@ -46,11 +60,15 @@ screen by itself, and returns to VR afterwards.
 
 ### Quest controllers (on foot)
 
+<img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
+
+<img src="guide/combos.svg" alt="Button combinations: both sticks held for the VR menu, right stick held plus left stick for the d-pad and the phone, right stick held plus the menu button for the map" width="900">
+
 | Controller | In the game |
 |------------|-------------|
 | Left stick | Walk (towards where you look; side and back step without turning) |
 | Right stick | Turn (smooth, or snap turn if you set it in the menu) |
-| Right trigger | Shoot / accelerate (RT) |
+| Right trigger | Shoot (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
 | B | Bullet time (the game's L3+R3); set `b_bullet_time = false` in `vivr_host.toml` to make it crouch (B) |
@@ -60,32 +78,55 @@ screen by itself, and returns to VR afterwards.
 | Right stick held + left stick | D-pad |
 | Right stick held + menu button | View / Back (map) |
 | **Both sticks held in for half a second** | **VR menu** |
-| Grips | Take and put away weapons from the body (holsters), hold a gun with two hands |
+| Grips | Take and put away weapons from the body (holsters), pick things up, climb ladders |
 
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
 
 ### Weapons
 
+<img src="guide/holsters.svg" alt="Where the weapons are: long guns over the shoulders, pistols at the hips, melee weapons and throwables at the chest" width="900">
+
 - **Draw a weapon:** take your hand to where the weapon is carried and press the grip:
   pistols at the hips (first one right, second one left), long guns over the shoulders, the rest
-  (melee, throwables) at the chest. The controller buzzes when your hand is in a holster.
+  (melee, throwables) at the chest. The controller buzzes when your hand is in a holster. The right hip is
+  for the right hand only.
 - **Put it away:** take the weapon back to its place (or an empty one) and press the grip.
+
+<img src="guide/two-hands.svg" alt="A long gun with the left hand under the barrel, and a pistol held with both hands" width="900">
+
 - **Two hands:** bring your left hand to the gun (under the barrel on a rifle, next to the right
   hand on a pistol). It takes hold by itself and lets go when you move it away.
+
+<img src="guide/two-hands-photo.jpg" alt="A pistol held with both hands in the game" width="640">
+
+<img src="guide/reload.svg" alt="Reloading: left hand down to the belt, magazine up, into the gun" width="900">
+
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
   back under the gun. Weapons > "Reload only by hand" stops the game from reloading for you.
-- **Grenades and bottles:** hold the trigger, swing your arm and let go: they fly the way you throw
-  them. With the hand still, the game throws as usual.
-- **Loose things:** bring an empty hand to something small. If the controller buzzes, close the grip to
-  take it; swing and let go to throw it.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
 - **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu:
   Weapons > "Aim dot").
 
+### Throwing and picking up
+
+<img src="guide/throw.svg" alt="Throwing: hold the trigger, swing your arm, let go of the trigger" width="900">
+
+- **Grenades and bottles:** hold the trigger, swing your arm and let go: they fly the way you throw
+  them. With the hand still, the game throws as usual.
+
+<img src="guide/pick-up.svg" alt="Picking things up: bring an empty hand, close the grip when it buzzes, swing and let go to throw" width="900">
+
+- **Loose things:** bring an empty hand to something small. If the controller buzzes, close the grip to
+  take it; swing and let go to throw it.
+
 ### In a car
+
+<img src="guide/car.svg" alt="What the Quest controllers do in a car" width="900">
+
+<img src="guide/car-photo.jpg" alt="The view from the driver's seat, hands on the wheel" width="640">
 
 - The view is the car's cabin; lean to look out of the window.
 - Left stick drives (forward = accelerate, back = brake/reverse), right trigger = handbrake.
@@ -94,6 +135,8 @@ gun shoots where it points in your hand.
 - Getting in and out works as usual (the game's button for it).
 
 ### Ladders
+
+<img src="guide/ladder.svg" alt="Climbing: walk at the ladder, close a grip up high, pull down" width="900">
 
 - Walk straight at the ladder to take hold. Then close a grip and pull down to climb, hand over hand,
   or use the left stick.
@@ -106,11 +149,15 @@ gun shoots where it points in your hand.
 
 ### Your body in the room
 
+<img src="guide/body.svg" alt="Crouch, walk in your room, or play seated" width="900">
+
 - Crouch and lean for real: the character crouches and leans with you.
 - **Sitting down:** menu > Body > "Play seated", once you are sitting straight. The character stands.
 - Take real steps: the character walks with you until it is under your head again.
 
 ### Keyboard (NumLock on)
+
+<img src="guide/keyboard.svg" alt="The keys on the number pad: 0 turns VR on and off, 5 recenters" width="900">
 
 | Key | What it does |
 |-----|--------------|

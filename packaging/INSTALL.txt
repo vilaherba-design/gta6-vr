@@ -41,7 +41,8 @@ BY HAND (larp, or VODKA without the launcher)
    Numpad0 = VR on/off, Numpad5 = recenter,
    Ctrl+Alt+M (or hold both thumbsticks in) = VR menu.
 
-How to play (controls, VR menu, settings): GUIDE.md
+How to play, with drawings (controls, VR menu, settings): GUIDE.html
+Guia en espanol, con dibujos: GUIA.html
 Linux (VODKA under Proton, WiVRn instead of Virtual Desktop): LINUX.md and play_vr_vodka.sh.
 
 VODKA: if the Quest controllers do nothing, VODKA is using SDL3.dll. play_vr_vodka.cmd avoids it;

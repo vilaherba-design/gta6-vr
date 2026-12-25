@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>A pie</title>
+<rect x="0" y="0" width="1200" height="640" rx="24" fill="#0f1418" stroke="none" stroke-width="2" />
+<text x="600" y="62" font-size="30" fill="#f2f5f7" text-anchor="middle" font-weight="700">A pie</text>
+<g transform="translate(450 265) rotate(0) scale(1.25)">
+<path d="M48 -88C44 -134 -30 -142 -40 -98" fill="none" stroke="#ff7a59" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M60 62L46 138" fill="none" stroke="#f5b14c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M62 -46C62 -100 -62 -112 -72 -44C-80 10 -62 60 -54 110C-48 178 -44 214 -20 222C8 230 28 214 32 170C36 110 62 40 62 -46Z" fill="#26313c" stroke="#566675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="-28" cy="-42" r="33" fill="#151c23" stroke="#6cb8ff" stroke-width="5" />
+<circle cx="-28" cy="-42" r="20" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<circle cx="32" cy="-30" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="32" y="-23" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">Y</text>
+<circle cx="8" cy="22" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="8" y="29" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">X</text>
+<circle cx="-34" cy="34" r="11" fill="#4fc98a" stroke="#4fc98a" stroke-width="3" />
+<polyline points="-39,31 -29,31" fill="none" stroke="#0f1418" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<polyline points="-39,37 -29,37" fill="none" stroke="#0f1418" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="translate(750 265) rotate(0) scale(1.25)">
+<path d="M-48 -88C-44 -134 30 -142 40 -98" fill="none" stroke="#ff7a59" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M-60 62L-46 138" fill="none" stroke="#f5b14c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M-62 -46C-62 -100 62 -112 72 -44C80 10 62 60 54 110C48 178 44 214 20 222C-8 230 -28 214 -32 170C-36 110 -62 40 -62 -46Z" fill="#26313c" stroke="#566675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="28" cy="-42" r="33" fill="#151c23" stroke="#6cb8ff" stroke-width="5" />
+<circle cx="28" cy="-42" r="20" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<circle cx="-32" cy="-30" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="-32" y="-23" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">B</text>
+<circle cx="-8" cy="22" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="-8" y="29" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">A</text>
+<circle cx="34" cy="34" r="11" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+</g>
+<text x="450" y="582" font-size="20" fill="#a9b6c2" text-anchor="middle" font-weight="700">MANO IZQUIERDA</text>
+<text x="750" y="582" font-size="20" fill="#a9b6c2" text-anchor="middle" font-weight="700">MANO DERECHA</text>
+<path d="M442.5 110.0L362 112H322" fill="none" stroke="#ff7a59" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="442.5" cy="110.0" r="5" fill="#ff7a59" stroke="none" stroke-width="2" />
+<text x="310" y="120" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Gatillo izquierdo</text>
+<text x="310" y="148" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Apuntar, hablar, fijar</text>
+<path d="M387.5 222.5L335 200H322" fill="none" stroke="#6cb8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="387.5" cy="222.5" r="5" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<text x="310" y="208" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Stick izquierdo</text>
+<text x="310" y="236" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Andar (apretar: correr)</text>
+<path d="M490.0 251.25L386 288H322" fill="none" stroke="#8b9aa8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="490.0" cy="251.25" r="5" fill="#8b9aa8" stroke="none" stroke-width="2" />
+<text x="310" y="296" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Y y X</text>
+<text x="310" y="324" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Como en el mando de Xbox</text>
+<path d="M391.25 310.0L337 368H322" fill="none" stroke="#4fc98a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="391.25" cy="310.0" r="5" fill="#4fc98a" stroke="none" stroke-width="2" />
+<text x="310" y="376" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Botón de menú</text>
+<text x="310" y="404" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Menú de pausa</text>
+<path d="M516.25 390.0L399 456H322" fill="none" stroke="#f5b14c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="516.25" cy="390.0" r="5" fill="#f5b14c" stroke="none" stroke-width="2" />
+<text x="310" y="464" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Agarre izquierdo</text>
+<text x="310" y="492" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Fundas, coger cosas,</text>
+<text x="310" y="518" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">trepar</text>
+<path d="M757.5 110.0L838 112H878" fill="none" stroke="#ff7a59" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="757.5" cy="110.0" r="5" fill="#ff7a59" stroke="none" stroke-width="2" />
+<text x="890" y="120" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Gatillo derecho</text>
+<text x="890" y="148" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Disparar</text>
+<path d="M812.5 222.5L865 200H878" fill="none" stroke="#6cb8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="812.5" cy="222.5" r="5" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<text x="890" y="208" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Stick derecho</text>
+<text x="890" y="236" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Girar (apretar: R3)</text>
+<path d="M710.0 251.25L814 288H878" fill="none" stroke="#8b9aa8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="710.0" cy="251.25" r="5" fill="#8b9aa8" stroke="none" stroke-width="2" />
+<text x="890" y="296" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">B</text>
+<text x="890" y="324" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Tiempo bala</text>
+<path d="M763.75 295.0L841 368H878" fill="none" stroke="#8b9aa8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="763.75" cy="295.0" r="5" fill="#8b9aa8" stroke="none" stroke-width="2" />
+<text x="890" y="376" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">A</text>
+<text x="890" y="404" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">La A del mando de Xbox</text>
+<path d="M683.75 390.0L801 456H878" fill="none" stroke="#f5b14c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="683.75" cy="390.0" r="5" fill="#f5b14c" stroke="none" stroke-width="2" />
+<text x="890" y="464" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Agarre derecho</text>
+<text x="890" y="492" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Fundas, coger cosas,</text>
+<text x="890" y="518" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">trepar, comer, beber, bucear</text>
+<text x="600" y="618" font-size="21" fill="#f5b14c" text-anchor="middle" font-weight="400">Sin armas, el gatillo cierra ese puño: golpea rápido para dar puñetazos.</text>
+</svg>
