@@ -143,6 +143,8 @@ struct Gpu {
 struct Capture {
     /// The swap chain, by address (it is only compared, and borrowed inside its own `Present`).
     chain: usize,
+    /// Its width and height, when it told them.
+    size: Option<(u32, u32)>,
     queue: ID3D12CommandQueue,
     gpu: Option<Gpu>,
     failed: bool,
@@ -161,7 +163,19 @@ struct Capture {
 
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 
-/// Darner made a swap chain on `queue`: from now on its presents are the game's pictures.
+/// A swap chain with a side shorter than this is not the game's picture.
+const MIN_GAME_SIDE: u32 = 256;
+
+/// Whether a new swap chain of size `new` is some other program's, to be left alone while the
+/// one of size `followed` is the game's. An unknown size is taken as the game's, and so is a tiny
+/// one when nothing bigger is followed yet (the game's own replaces it later).
+fn is_side_chain(new: Option<(u32, u32)>, followed: Option<(u32, u32)>) -> bool {
+    let tiny = |(width, height): (u32, u32)| width.min(height) < MIN_GAME_SIDE;
+    new.is_some_and(tiny) && followed.is_some_and(|size| !tiny(size))
+}
+
+/// Darner made a swap chain on `queue`: unless it is a side one, from now on its presents
+/// are the game's pictures.
 pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue) {
     // SAFETY: plain calls on live objects.
     let size = unsafe {
@@ -174,6 +188,20 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         "swap chain made: {size:?} (width, height, format, buffers) at {:#x}",
         chain.as_raw() as usize
     );
+    // Other programs in the game's process make tiny swap chains of their own (two of 64x64 in
+    // issue #11): following one would leave the headset on the game's last picture.
+    // One at the address of the followed chain is not a side one: the old chain is gone.
+    let followed = CAPTURE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|c| c.chain != chain.as_raw() as usize)
+        .and_then(|c| c.size);
+    let new = size.map(|(width, height, ..)| (width, height));
+    if is_side_chain(new, followed) {
+        log!("swap chain: too small to be the game's, left alone (still following {followed:?})");
+        return;
+    }
     shm::create();
     // (0.5.19) The camera block the mod writes each frame's camera into (PureDark AFW).
     if crate::config::get().puredark && !crate::cam::create() {
@@ -215,6 +243,7 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
     }
     *cap = Some(Capture {
         chain: chain.as_raw() as usize,
+        size: new,
         queue,
         gpu: None,
         failed: false,
@@ -839,5 +868,22 @@ mod label_tests {
             let s = label(then, d, on);
             assert_eq!((s.eye, s.count, s.seq), (2, 11, 21));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_side_chain;
+
+    #[test]
+    fn tiny_swap_chains_do_not_replace_the_games() {
+        let game = Some((3840, 2160));
+        assert!(is_side_chain(Some((64, 64)), game));
+        // A resize or a restart of the game's own.
+        assert!(!is_side_chain(Some((1280, 720)), game));
+        assert!(!is_side_chain(None, game));
+        // Nothing bigger followed yet: taken, and then replaced by the game's.
+        assert!(!is_side_chain(Some((64, 64)), None));
+        assert!(!is_side_chain(game, Some((64, 64))));
     }
 }
