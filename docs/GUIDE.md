@@ -74,12 +74,16 @@ gun shoots where it points in your hand.
 - **Two hands:** bring your left hand to the gun (under the barrel on a rifle, next to the right
   hand on a pistol). It takes hold by itself and lets go when you move it away.
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
-  back under the gun.
+  back under the gun. Weapons > "Reload only by hand" stops the game from reloading for you.
+- **Grenades and bottles:** hold the trigger, swing your arm and let go: they fly the way you throw
+  them. With the hand still, the game throws as usual.
+- **Loose things:** bring an empty hand to something small. If the controller buzzes, close the grip to
+  take it; swing and let go to throw it.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
 - **Aim dot:** Ctrl+Numpad0 shows or hides a dot where the bullet will hit (also in the menu:
-  Game > "Aim dot").
+  Weapons > "Aim dot").
 
 ### In a car
 
@@ -88,6 +92,11 @@ gun shoots where it points in your hand.
 - **Hold the left grip** to draw your pistol, let go to put it away. It is in the left hand: point
   with it and shoot with the **left trigger**. With the gun out the right stick drives too.
 - Getting in and out works as usual (the game's button for it).
+
+### Ladders
+
+- Walk straight at the ladder to take hold. Then close a grip and pull down to climb, hand over hand,
+  or use the left stick.
 
 ### Phone, food and water
 
@@ -98,6 +107,7 @@ gun shoots where it points in your hand.
 ### Your body in the room
 
 - Crouch and lean for real: the character crouches and leans with you.
+- **Sitting down:** menu > Body > "Play seated", once you are sitting straight. The character stands.
 - Take real steps: the character walks with you until it is under your head again.
 
 ### Keyboard (NumLock on)
@@ -128,8 +138,9 @@ Enter, Backspace. You don't walk while the menu is open. Changes apply at once a
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, menu size |
 | HUD | The HUD panel: distance, size, height, follow your gaze, brightness |
 | Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle) |
-| Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, aim dot |
-| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, two-handed weapons |
+| Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps |
+| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated |
+| Weapons | Two-handed weapons, aim dot, kick, magazine in the hand, reload sounds, reload only by hand, throw by hand, pick things up, long gun on the back |
 
 ## Settings files
 
@@ -143,11 +154,8 @@ hand only for things the menu doesn't have (each line is explained in the file):
 
 ## Known problems
 
-- Now and then the left hand's fingers come out stretched, seen once after a gun and a phone call.
-  Cause not found yet.
-- Crouched with a rifle, the shirt has once covered the view. Turning VR off and on is worth a try.
-- Ladders are barely tested: climbing works, but we have not checked that the character takes hold by
-  itself.
+- Tall ladders, revolvers and flash grenades are untested.
+- Everything new in 0.9.175 has only been tried with a simulated headset.
 - Looking straight down while crouched, a corner of the sleeve can still be cut.
 - The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it
   again.

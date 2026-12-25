@@ -1,5 +1,5 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.173 · host 0.5.36 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 only.
+Mod 0.9.175 · host 0.5.38 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.173 · host 0.5.36 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.173.zip` below.
+1. Download `gta6-vr-v0.9.175.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,9 +17,31 @@ Mod 0.9.173 · host 0.5.36 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** most of this version has only been tried in the game (VODKA 0.9.2) with a **simulated headset**, not a real one. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** everything new here has only been tried in the game (VODKA 0.9.2) with a **simulated headset**, not yet with a real Quest. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.157
+### New since 0.9.173
+
+- **Pick things up and throw them**: bring an empty hand to something small and loose, feel the buzz, close the grip to take it, swing and let go to throw it. Either hand. What is fixed to the world stays put.
+- **Throw grenades and bottles with your arm**: hold the trigger, swing and let go. With the hand still, the game throws as usual.
+- **Climb ladders with your hands**: take hold with the grip and pull down.
+- **Play seated**: VR menu > Body > "Play seated". The character stands while you sit.
+- **Reloading by hand**: you see the magazine in your hand and hear the game's reload sounds. "Reload only by hand" (off at first) stops the game from reloading for you. Fixed: with two copies of the same gun, the rounds went into the other one.
+- **Every gun held its own way** (53 guns), with a kick in the hands and its own vibration.
+- **Weapons page** in the VR menu, where most of this can be turned off.
+- **More frames per second**: NVIDIA Reflex counted the mod's own work as the game's and held the graphics card back. With an RTX 4090, `fps_lock` on and the simulated headset we went from 31 to 39 and from 34 to 38, with the same delay.
+- **Fixed: stretched fingers on the left hand.** With a pistol or the phone out, the game hung the long gun from that hand. It now goes on your back.
+- **Fixed: crouching with the headset a little low** could leave the view stuck, with the shirt in front of it. The view also goes down together with the body now.
+
+The gun poses, the kick and the magazine in the hand come from [larp-vr](https://github.com/egaliTechnology/larp-vr) and [VI-vr-port](https://github.com/dariulone/VI-vr-port); see `THIRD_PARTY.md`.
+
+### Known problems
+
+- Tall ladders, revolvers and flash grenades are untested, and nobody has listened to the reload sounds yet.
+- Looking straight down while crouched, a corner of the sleeve can still be cut.
+- With alternate eyes and PureDark, fast arm movements can leave small smears.
+- The game sometimes closes about 5 seconds after starting. In our tests it also did so without any mod: start it again.
+
+### New in 0.9.173
 
 - **Fixed: the game closed** when leaving the map (about one time in five) and when being arrested.
 - **Moving in the room**: the character now stays under you as you move, without the delay (`room_follow`), and stops at walls.
@@ -33,13 +55,6 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 - **Swimming and falling**: you no longer see your own back when you start to swim, and after a high fall the view no longer goes under the ground.
 - **Menu and map** are full size on the flat screen, without a black circle in the middle.
 - With PureDark's add-on, a hand that moves fast is in the same place for both eyes (`puredark_fast_hand`).
-
-### Known problems
-
-- Now and then the left hand's fingers come out stretched. We have not found the cause.
-- Crouched with a rifle, the shirt has once covered the view.
-- Ladders are barely tested: we do not know yet whether the character takes hold by itself.
-- The game sometimes closes about 5 seconds after starting. In our tests it also did so without any mod: start it again.
 
 ### New in 0.9.157
 

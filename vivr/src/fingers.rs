@@ -162,6 +162,13 @@ static HANDS: [Seq<Hand>; 2] = [Seq::new(Hand::NONE), Seq::new(Hand::NONE)];
 
 // The controllers, from the hook calls ([`set_input`]).
 static ON: AtomicU32 = AtomicU32::new(1);
+/// `gun_fingers`: the left hand's own fingers on each gun (arsenal.rs), and the angles they are at
+/// now (degrees, f32 bits), to go from one pose to another without a jump.
+static GUN_POSES: AtomicU32 = AtomicU32::new(1);
+static ANGLES: [[AtomicU32; 4]; FINGERS] = [const { [const { AtomicU32::new(0) }; 4] }; FINGERS];
+static ANGLES_US: AtomicU64 = AtomicU64::new(0);
+/// How much of that pose the hand has now (f32 bits; eased).
+static ANGLES_W: AtomicU32 = AtomicU32::new(0);
 static FLIP: AtomicU32 = AtomicU32::new(0);
 static ARMED: AtomicU32 = AtomicU32::new(0);
 /// (0.9.150) Empty hands on foot with `fists`: the triggers close the hands into fists.
@@ -201,6 +208,14 @@ static SUPPORT_SEEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SUPPORT_MOST: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SUPPORT_NONE_ARMED: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static MOST_CURL: [[AtomicU32; FINGERS]; 2] = [const { [const { AtomicU32::new(0) }; FINGERS] }; 2];
+
+pub fn set_gun_poses(on: bool) {
+    GUN_POSES.store(u32::from(on), Ordering::Relaxed);
+}
+
+pub fn gun_poses() -> bool {
+    GUN_POSES.load(Ordering::Relaxed) != 0
+}
 
 pub fn set_on(on: bool) {
     ON.store(u32::from(on), Ordering::Relaxed);
@@ -636,7 +651,7 @@ pub unsafe fn learn(
 }
 
 /// 0.9.169: a finger's bone found this far (m) from its rest place below its parent is not where
-/// a finger's bone can be (a player's left hand, 24-12: three fingers drawn out along the forearm).
+/// a finger's bone can be (Axel's left hand, 24-12: three fingers drawn out along the forearm).
 const OFF_M: f32 = 0.02;
 static JOINT_OFF: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static JOINT_MOST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
@@ -660,6 +675,125 @@ fn in_place(k: usize, x: X, rest: [f32; 3]) -> X {
         JOINT_MOST[k].store(off.to_bits(), Ordering::Relaxed);
     }
     X { q: x.q, t }
+}
+
+/// The left hand's fingers on the gun in the other one: `on_mag` (the magazine it carries), or
+/// that gun's own way to be held up as far as it holds it (`support`). Gives the angles (thumb,
+/// then from the index outwards) and how much of them is used; eased from call to call.
+fn gun_pose(
+    now: u64,
+    on_mag: Option<&crate::arsenal::Fingers>,
+    support: f32,
+) -> Option<(crate::arsenal::Fingers, f32)> {
+    let last = ANGLES_US.swap(now, Ordering::Relaxed);
+    let dt = if last == 0 || now < last {
+        1.0
+    } else {
+        ((now - last) as f32 * 1.0e-6).min(1.0)
+    };
+    let had = f32::from_bits(ANGLES_W.load(Ordering::Relaxed));
+    let to = on_mag.or_else(|| {
+        (support > 0.0 && gun_poses())
+            .then(|| crate::arsenal::of(crate::pose::gh_weapon()))
+            .flatten()
+            .map(|a| &a.support)
+    });
+    let want = if on_mag.is_some() {
+        1.0
+    } else if to.is_some() {
+        support
+    } else {
+        0.0
+    };
+    let w = had + (want - had) * (1.0 - libm::expf(-dt / FOLLOW_S));
+    ANGLES_W.store(w.to_bits(), Ordering::Relaxed);
+    let step = if had < 0.05 {
+        1.0
+    } else {
+        1.0 - libm::expf(-dt / FOLLOW_S)
+    };
+    let mut out = [[0.0f32; 4]; FINGERS];
+    for (f, row) in ANGLES.iter().enumerate() {
+        for (a, slot) in row.iter().enumerate() {
+            let was = f32::from_bits(slot.load(Ordering::Relaxed));
+            let is = to.map_or(was, |t| was + (t[f][a] - was) * step);
+            slot.store(is.to_bits(), Ordering::Relaxed);
+            out[f][a] = is;
+        }
+    }
+    (w > 0.01).then_some((out, w.min(1.0)))
+}
+
+/// A finger laid at `deg` (see [`crate::arsenal::Fingers`]): its bones' turns below their parents.
+/// `hand`: the hand bone's turn; `along`, `side`, `palm`: the hand's directions (fingers, thumb's
+/// side, out of the palm); `rest`, `place`: the finger's open bones below their parents.
+///
+/// The angles and what they turn about are from larp-vr 0.9.34 (`gunplay.rs`, GPL-3.0-or-later;
+/// see arsenal.rs for the credits).
+#[allow(clippy::too_many_arguments)]
+fn lay_finger(
+    hand: [f32; 4],
+    along: Vec3,
+    side: Vec3,
+    palm: Vec3,
+    thumb: bool,
+    len: usize,
+    rest: &[[f32; 4]; JOINTS],
+    place: &[[f32; 3]; JOINTS],
+    deg: &[f32; 4],
+) -> [[f32; 4]; JOINTS] {
+    let sc = |v: f32, lo: f32, hi: f32| {
+        let r = v.clamp(lo, hi).to_radians();
+        (libm::sinf(r), libm::cosf(r))
+    };
+    let mut dirs: [Option<Vec3>; JOINTS] = [None; JOINTS];
+    if thumb {
+        let ((se, ce), (sa, ca)) = (sc(deg[0], 8.0, 58.0), sc(deg[1], -34.0, 44.0));
+        let first = unit(palm * se + along * (ca * ce) + side * (sa * ce)).unwrap_or(along);
+        let inward = palm * 0.35 - side * 0.93;
+        let inward = unit(inward - first * inward.dot(first)).unwrap_or(side * -1.0);
+        let (a, b) = (deg[2].clamp(0.0, 32.0), deg[3].clamp(0.0, 24.0));
+        for (j, t) in [0.0, a, a + b].into_iter().enumerate() {
+            let (s, c) = sc(t, 0.0, 60.0);
+            dirs[j] = Some(first * c + inward * s);
+        }
+    } else {
+        // The first of four bones lies in the palm.
+        let from = usize::from(len >= 4);
+        let (sa, ca) = sc(deg[0], -22.0, 22.0);
+        let straight = along * ca + side * sa;
+        let mut sum = 0.0;
+        for j in 0..3 {
+            sum += deg[1 + j].clamp(-8.0, 105.0);
+            let (s, c) = sc(sum, -30.0, 320.0);
+            dirs[from + j] = Some(straight * c + palm * s);
+        }
+    }
+    let mut out = *rest;
+    let mut parent = hand;
+    let mut shaft = None;
+    for j in 0..len.min(JOINTS) {
+        let mut q = qmul(parent, rest[j]);
+        // Along the bone: to the next one; the last has none and goes on as the one before.
+        if j + 1 < len {
+            shaft = unit(Vec3::new(place[j + 1][0], place[j + 1][1], place[j + 1][2]));
+        }
+        if let (Some(to), Some(s)) = (dirs[j].and_then(unit), shaft) {
+            q = qmul(arc(rotate(q, s), to), q);
+        }
+        out[j] = qmul(conj(parent), q);
+        parent = q;
+    }
+    out
+}
+
+/// The same fingers, those not told by the controller loose instead of the game's.
+fn loose(w: Want) -> Want {
+    const LOOSE: f32 = 0.18;
+    Want {
+        curl: core::array::from_fn(|i| LOOSE + (w.curl[i] - LOOSE) * w.weight[i].clamp(0.0, 1.0)),
+        weight: [1.0; FINGERS],
+    }
 }
 
 /// Bends hand `k`'s fingers as its controller says (from the end of `pose::pose_arms`'s arm loop,
@@ -748,6 +882,11 @@ pub unsafe fn pose_hand(
             }
         }
     }
+    // The game closes this hand on a long gun that is drawn on the back (offhand.rs): where the
+    // controller says nothing the fingers are loose, not as the game has them.
+    if k == 0 && crate::offhand::there() {
+        want = loose(want);
+    }
     if support > 0.0 {
         want = blend(want, support_want(), support);
         SUPPORT_SEEN[k].fetch_add(1, Ordering::Relaxed);
@@ -756,6 +895,20 @@ pub unsafe fn pose_hand(
         }
     } else if ARMED.load(Ordering::Relaxed) != 0 {
         SUPPORT_NONE_ARMED[k].fetch_add(1, Ordering::Relaxed);
+    }
+    // The left hand on the gun, or on the magazine it carries: that gun's own fingers.
+    let on_mag = if k == 0 && gun_poses() {
+        crate::magazine::fingers(now)
+    } else {
+        None
+    };
+    let laid = if k == 0 {
+        gun_pose(now, on_mag, support)
+    } else {
+        None
+    };
+    if on_mag.is_some() {
+        want = blend(want, support_want(), 1.0);
     }
     // In the skeleton's order: the thumb where it is, the others outwards from the index as the
     // chains come (the skeleton lists them index first, from the 0.9.0 log).
@@ -923,6 +1076,23 @@ pub unsafe fn pose_hand(
         } else {
             None
         };
+        let own = laid.map(|(angles, w)| {
+            let deg = &angles[order[i]];
+            (
+                lay_finger(
+                    hx.q,
+                    along,
+                    side,
+                    palm,
+                    thumb,
+                    len,
+                    &h.rest[i],
+                    &h.place[i],
+                    deg,
+                ),
+                w,
+            )
+        });
         let mut parent = hx;
         for j in 0..len {
             let b = h.chain[i][j];
@@ -945,7 +1115,10 @@ pub unsafe fn pose_hand(
                 // The index: straight along the gun off the trigger, the learnt one on it.
                 Some(g) if order[i] == 1 => mix(mine_local, g[i][j], gm),
                 Some(g) => g[i][j],
-                None => mine_local,
+                None => match own {
+                    Some((own, w)) => mix(mine_local, own[j], w),
+                    None => mine_local,
+                },
             };
             let lq = mix(l.q, target_local, w);
             let q = qmul(parent.q, lq);
@@ -1070,6 +1243,53 @@ mod tests {
             in_place(0, x(Vec3::new(0.5, 0.0, 0.0)), [f32::NAN; 3]).t.x,
             0.5
         );
+    }
+
+    #[test]
+    fn a_finger_lies_at_its_angles() {
+        // A straight finger along x, thumb's side y, the palm to z.
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let rest = [[0.0, 0.0, 0.0, 1.0]; JOINTS];
+        let place = [[0.03, 0.0, 0.0]; JOINTS];
+        let no = [0.0, 0.0, 0.0, 1.0];
+        let q = lay_finger(
+            no,
+            x,
+            y,
+            z,
+            false,
+            4,
+            &rest,
+            &place,
+            &[0.0, 30.0, 40.0, 20.0],
+        );
+        let mut at = no;
+        for (j, deg) in [0.0f32, 30.0, 70.0, 90.0].into_iter().enumerate() {
+            at = qmul(at, q[j]);
+            let d = rotate(at, x);
+            assert!(
+                (d - (x * deg.to_radians().cos() + z * deg.to_radians().sin())).length() < 1.0e-3,
+                "{j} {d:?}"
+            );
+        }
+        // The thumb out of the palm and to its side.
+        let q = lay_finger(
+            no,
+            x,
+            y,
+            z,
+            true,
+            3,
+            &rest,
+            &place,
+            &[30.0, 20.0, 10.0, 10.0],
+        );
+        let d = rotate(q[0], x);
+        assert!(d.z > 0.45 && d.y > 0.2 && d.x > 0.7, "{d:?}");
     }
 
     #[test]

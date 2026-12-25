@@ -3005,7 +3005,7 @@ fn to_world(rows: &[Vec3; 3], place: Vec3, o: Vec3) -> Vec3 {
 }
 
 /// The turn whose three axes are `axes` (so that [`rotate`] takes x, y, z to them).
-fn quat_of(axes: &[Vec3; 3]) -> [f32; 4] {
+pub fn quat_of(axes: &[Vec3; 3]) -> [f32; 4] {
     let (m00, m01, m02) = (axes[0].x, axes[1].x, axes[2].x);
     let (m10, m11, m12) = (axes[0].y, axes[1].y, axes[2].y);
     let (m20, m21, m22) = (axes[0].z, axes[1].z, axes[2].z);
@@ -3324,12 +3324,15 @@ pub fn gun_in_hand() -> Option<crate::twohand::Gun> {
     // The record follows the hand as the game posed it, not this one (dosmanos7: the rifle read
     // along -y in the test): once the gun's bone is learnt, the gun lies along that bone's x as
     // the rest pose has it in the hand, as long as the record says (0.9.71).
+    let mut up = None;
     let (start, dir) = match GRIP.read().filter(|g| g.ok[1] != 0) {
         Some(gr) => {
             let (hq, base) = gh_hold(1, &gr, now, false);
             let x = rotate(hq, Vec3::new(1.0, 0.0, 0.0));
             let len = gun_len((start - base).length(), now);
             if x.is_finite() && len.is_finite() && len > 0.05 && len < 1.5 {
+                // (The bone's y is the gun's up: seen in the game, 25-12.)
+                up = Some(to(rotate(hq, Vec3::new(0.0, 1.0, 0.0))));
                 (base + x * len, x)
             } else {
                 (start, dir)
@@ -3340,6 +3343,7 @@ pub fn gun_in_hand() -> Option<crate::twohand::Gun> {
     Some(crate::twohand::Gun {
         muzzle: to(start),
         dir: to(dir),
+        up,
     })
 }
 
@@ -5011,7 +5015,67 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         }
         wrote = true;
     }
+    // The long gun carried in the left hand goes on the back (offhand.rs).
+    if wrote && rig.arms[0].ok != 0 && rig.arms[1].ok != 0 {
+        let (l, r) = (&rig.arms[0], &rig.arms[1]);
+        if [l.upper, r.upper].iter().all(|i| u32::from(*i) < n) {
+            // The spine's way up: from the middle of the back to the shoulders' own height.
+            let (ls, rs) = (rd_x(object(l.upper)).t, rd_x(object(r.upper)).t);
+            let up = low_spine(skel, l);
+            let up = if up < n {
+                (ls + rs) * 0.5 - rd_x(object(up as u16)).t
+            } else {
+                Vec3::new(0.0, 0.0, 1.0)
+            };
+            let last = l.below_hand[..usize::from(l.n_hand).min(MAX_DESC)]
+                .iter()
+                .fold(l.hand, |a, b| a.max(*b));
+            crate::offhand::place(
+                now,
+                PLAYER.load(Ordering::Relaxed),
+                (l.hand, last),
+                ls,
+                rs,
+                up,
+            );
+        }
+    }
     MINE_AT.write(kept);
+    // The magazine in the left hand (magazine.rs): the hand and the gun as placed now.
+    let left = rig.arms[0].hand;
+    let left =
+        (wrote && feed.on[0] != 0 && kept.axes_ok[0] != 0 && u32::from(left) < n).then(|| {
+            let (x, a) = (rd_x(object(left)), kept.axes[0]);
+            crate::magazine::Left {
+                at: x.t,
+                along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
+                thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
+            }
+        });
+    let gun = GH_KEPT
+        .read()
+        .filter(|k| k.time_us == now)
+        .map(|k| (k.q, Vec3::new(k.t[0], k.t[1], k.t[2])));
+    crate::magazine::posed(now, left, gun);
+    // Both hands as placed now, for what they pick up (grab.rs).
+    if wrote && crate::grab::on() {
+        crate::grab::hands(
+            now,
+            [0, 1].map(|k: usize| {
+                let bone = rig.arms[k].hand;
+                (feed.on[k] != 0 && kept.axes_ok[k] != 0 && u32::from(bone) < n).then(|| {
+                    let (x, a) = (rd_x(object(bone)), kept.axes[k]);
+                    crate::grab::Drawn {
+                        bone,
+                        q: x.q,
+                        at: x.t,
+                        along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
+                        thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
+                    }
+                })
+            }),
+        );
+    }
     if wrote {
         WROTE_US.store(now, Ordering::Relaxed);
         FOLLOWED.store(followed, Ordering::Relaxed);
@@ -8680,6 +8744,8 @@ pub fn unload() {
     unsafe { idle_release(idle_blackboard(viper_rt::engine::local_ped())) };
     VECTOR.release();
     RECORD.release();
+    crate::magazine::unload();
+    crate::grab::unload();
     let page = STUB.load(Ordering::Acquire);
     let orig = ORIGINAL.load(Ordering::Acquire);
     if page != 0 && orig != 0 {
@@ -9762,6 +9828,8 @@ static GK_OTHER: AtomicU32 = AtomicU32::new(0);
 static GK_BLIND: AtomicU32 = AtomicU32::new(0);
 /// The last held gun's weapon and the last other one's (addresses, to tell them apart).
 static GK_HELD_W: AtomicUsize = AtomicUsize::new(0);
+/// When it was last seen in the hand (us).
+static GK_HELD_US: AtomicU64 = AtomicU64::new(0);
 static GK_OTHER_W: AtomicUsize = AtomicUsize::new(0);
 static GK_SAME_W: AtomicU32 = AtomicU32::new(0);
 /// The last other one in the kept bone's axes (place, then its x) and its x's up (f32 bits).
@@ -9800,6 +9868,7 @@ unsafe fn gk_held(now: u64, weapon: usize, rows: &[Vec3; 3], place: Vec3, on_lin
     if held {
         GK_HELD.fetch_add(1, Ordering::Relaxed);
         GK_HELD_W.store(weapon, Ordering::Relaxed);
+        GK_HELD_US.store(now, Ordering::Relaxed);
     } else {
         GK_OTHER.fetch_add(1, Ordering::Relaxed);
         GK_OTHER_W.store(weapon, Ordering::Relaxed);
@@ -9811,6 +9880,18 @@ unsafe fn gk_held(now: u64, weapon: usize, rows: &[Vec3; 3], place: Vec3, on_lin
         }
     }
     held
+}
+
+/// The game's weapon in the hand posed here, seen there within the last quarter of a second.
+pub fn held_weapon(now: u64) -> Option<usize> {
+    let w = GK_HELD_W.load(Ordering::Relaxed);
+    let fresh = now.saturating_sub(GK_HELD_US.load(Ordering::Relaxed)) < 250_000;
+    (w != 0 && fresh && crate::reload::armed(now)).then_some(w)
+}
+
+/// Whether `ped` is the player's.
+pub fn is_player(ped: usize) -> bool {
+    ped != 0 && ped == PLAYER.load(Ordering::Relaxed)
 }
 
 /// For the log: the records taken as the held gun's and the ones left out.
@@ -10534,4 +10615,53 @@ pub fn near_hands_note() -> Option<String> {
         }
         Some(out)
     }
+}
+
+// ---- offhand.rs: where the back and a gun's matrix are --------------------------------------
+
+/// Whose skeleton the next one is of; a bone low on the spine (`u32::MAX`: none).
+static LOW_SKEL: AtomicUsize = AtomicUsize::new(0);
+static LOW_SPINE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Two bones down the spine from the one the collarbones are on, found once for each skeleton.
+unsafe fn low_spine(skel: usize, arm: &Arm) -> u32 {
+    if LOW_SKEL.swap(skel, Ordering::Relaxed) != skel {
+        let n = rd::<u32>(skel + nm::SKEL_ACTIVE_BONES) as usize;
+        let low = rest_locals(skel, n).and_then(|(_, parents)| {
+            let up = |b: usize| parents.get(b).and_then(|p| usize::try_from(*p).ok());
+            up(usize::from(arm.upper_parent)).and_then(up).and_then(up)
+        });
+        LOW_SPINE.store(low.map_or(u32::MAX, |b| b as u32), Ordering::Relaxed);
+    }
+    LOW_SPINE.load(Ordering::Relaxed)
+}
+
+/// The turn and place, in the player's axes as they are now, of a thing drawn with that matrix:
+/// rows of four laid out as an entity's own ([`ped_axes`]).
+pub fn matrix_on_ped(m: &[[f32; 4]; 4]) -> Option<([f32; 4], Vec3)> {
+    let row = |i: usize| Vec3::new(m[i][0], m[i][1], m[i][2]);
+    let er = [row(0), row(1), row(2)];
+    let cells = m[3][3].to_bits();
+    let ep = row(3)
+        + Vec3::new(
+            32.0 * f32::from(cells as i16),
+            32.0 * f32::from((cells >> 16) as i16),
+            0.0,
+        );
+    if !axes_ok(&er, ep) {
+        return None;
+    }
+    let ped = PLAYER.load(Ordering::Relaxed);
+    // SAFETY: only read, and only where the memory can be.
+    let (rows, place) = unsafe {
+        if !plausible(ped) || !readable(ped, 0x200) {
+            return None;
+        }
+        ped_axes(ped)?
+    };
+    let on = |v: Vec3| Vec3::new(v.dot(rows[0]), v.dot(rows[1]), v.dot(rows[2]));
+    Some((
+        quat_of(&[on(er[0]), on(er[1]), on(er[2])]),
+        to_body(&rows, place, ep),
+    ))
 }

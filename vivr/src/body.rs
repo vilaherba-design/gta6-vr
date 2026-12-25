@@ -1485,6 +1485,22 @@ const STANCE_Z_M: f32 = 0.18;
 const STANCE_US: u64 = 400_000;
 const STANCE_OWN_M: f32 = 0.05;
 const STANCE_QUIET_US: u64 = 1_000_000;
+/// (0.9.174) Lower than that and than the most this module lowered it lately, by this much more,
+/// counts at once: a headset resting 5 to 12 cm under the standing height kept the body a little
+/// down all the time, and the game's own crouch went unseen: the hands went down and the eyes did
+/// not (and up again from it, the shirt was before the eyes).
+const STANCE_OVER_M: f32 = 0.05;
+
+/// Whether the frame's pelvis, `dz` over the kept one, says the game changed the stance. `top`:
+/// the most this module lowered it lately; `quiet`: it has not for a while.
+fn stance_left(dz: f32, top: f32, quiet: bool) -> bool {
+    let top = if quiet || !top.is_finite() {
+        0.0
+    } else {
+        top.max(0.0)
+    };
+    dz > STANCE_Z_M || dz < -(STANCE_Z_M + if top > 0.0 { top + STANCE_OVER_M } else { 0.0 })
+}
 static N_STANCE_CHG: AtomicU32 = AtomicU32::new(0);
 const T_GAME: u32 = 0;
 const T_FOLLOWS: u32 = 1;
@@ -1655,6 +1671,7 @@ struct Follow {
     stance_off_us: u64,
     lowered_us: u64,
     own_drop: f32,
+    own_top: f32,
 }
 
 impl Follow {
@@ -1687,6 +1704,7 @@ impl Follow {
         stance_off_us: 0,
         lowered_us: 0,
         own_drop: 0.0,
+        own_top: 0.0,
     };
 
     /// The body is the game's again.
@@ -1758,6 +1776,18 @@ static FOLLOW_SET: AtomicBool = AtomicBool::new(true);
 /// The game's head place before this module (the ped's axes), and when.
 static GAME_HEAD: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 static GAME_HEAD_AT: AtomicU64 = AtomicU64::new(0);
+/// The head given while the body is posed is the kept stance's, not one worked out.
+static HEAD_KEPT: AtomicBool = AtomicBool::new(false);
+
+/// How many times the game changed the stance (crouched, or up again), as this module saw it.
+pub fn stance_changes() -> u32 {
+    N_STANCE_CHG.load(Ordering::Relaxed)
+}
+
+/// [`game_head`] is the game's own although the body is posed: it says where the stance is.
+pub fn head_kept(now_us: u64) -> bool {
+    HEAD_KEPT.load(Ordering::Relaxed) && game_head(now_us).is_some()
+}
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// When the last plan was made (0: the game's pose stands).
@@ -3473,7 +3503,12 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
         }
         let dz = frame_pelvis.t.z - st.pelvis.t.z;
         let quiet = now_us.saturating_sub(st.lowered_us) > STANCE_QUIET_US;
-        if dz > STANCE_Z_M || (dz < -STANCE_Z_M && quiet) {
+        st.own_top = if quiet {
+            st.own_drop
+        } else {
+            st.own_top.max(st.own_drop)
+        };
+        if stance_left(dz, st.own_top, quiet) {
             if st.stance_off_us == 0 {
                 st.stance_off_us = now_us.max(1);
             }
@@ -3823,6 +3858,7 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     }
     // The camera's eye point must not follow a head this module moved, nor one worked out from
     // a frame this module wrote into: it gets the kept head.
+    HEAD_KEPT.store(st.kept, Ordering::Relaxed);
     publish_head(if st.kept { st.head } else { base[head].t });
     let down = if st.kept {
         st.pelvis.t.z - new[pelvis].t.z
@@ -4841,4 +4877,22 @@ fn bone_note() -> String {
         s.push_str(" none yet");
     }
     s
+}
+
+#[cfg(test)]
+mod stance_tests {
+    use super::stance_left;
+
+    #[test]
+    fn the_games_crouch_is_seen_under_a_low_headset() {
+        // The body 10 cm down for the player: only that much coming back is no crouch.
+        assert!(!stance_left(-0.10, 0.10, false));
+        assert!(!stance_left(-0.28, 0.10, false));
+        assert!(stance_left(-0.45, 0.10, false));
+        // Down 40 cm for the player: that may come back.
+        assert!(!stance_left(-0.45, 0.40, false));
+        // As before: nothing lowered lately, and up again.
+        assert!(stance_left(-0.20, 0.0, true) && !stance_left(-0.15, 0.0, true));
+        assert!(stance_left(0.20, 0.40, false));
+    }
 }

@@ -7,6 +7,9 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use viper::{controls, Flow, Game, Result};
+use viper_rt::command::{self as raw, Args};
+use viper_rt::engine;
+use viper_rt::layout::game::{self as cmd, inventory as inv};
 
 static ON: AtomicBool = AtomicBool::new(true);
 /// The weapon last in the hand (hash; 0 none), its clip, and whether the game's control was down.
@@ -22,6 +25,8 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static GRIPS_READ: AtomicBool = AtomicBool::new(false);
 /// The two-hands test left the clip at 2 rounds once since it started (so the hand can fill it).
 static TEST_EMPTIED: AtomicBool = AtomicBool::new(false);
+/// When the weapon in the hand or its clip last changed (us).
+static CHANGED_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// When a weapon was last seen in the player's hand (us; 0 never).
 static ARMED_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -32,9 +37,19 @@ pub fn armed(now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < 2_000_000
 }
 
+/// The weapon last seen in the player's hand (hash; 0 none).
+pub fn weapon() -> u32 {
+    LAST_W.load(Ordering::Relaxed)
+}
+
 /// The setting `reload_hand` (default on).
 pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
+}
+
+/// Whether the hand reloads (`reload_hand`).
+pub fn is_on() -> bool {
+    ON.load(Ordering::Relaxed)
 }
 
 /// Starts the watch (once per load), ten times a second.
@@ -42,6 +57,16 @@ pub fn start(g: &Game<'_>) {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
+    crate::arsenal::start();
+    g.every(20, |_| {
+        crate::magazine::sounds();
+        Ok(Flow::Continue)
+    });
+    g.every(5, |g| {
+        let _ = crate::throw::tick(g);
+        let _ = crate::grab::tick(g);
+        Ok(Flow::Continue)
+    });
     g.every(100, |g| {
         let _ = step(g);
         Ok(Flow::Continue)
@@ -154,7 +179,10 @@ fn step(g: &Game<'_>) -> Result<()> {
         match w {
             Some(w) if ON.load(Ordering::Relaxed) => {
                 let r = me.fill_clip(w);
-                let now = me.clip_in_hand().unwrap_or(clip);
+                let mut now = me.clip_in_hand().unwrap_or(clip);
+                if now <= clip && fill_copies(me.address(), hash, me.handle().ok()) > 1 {
+                    now = me.clip_in_hand().unwrap_or(clip);
+                }
                 BY_HAND.fetch_add(1, Ordering::Relaxed);
                 viper::log!(
                     "vr reload: by hand ({}): clip of {hash:#010x} {clip} -> {now} ({r:?}){}",
@@ -173,8 +201,43 @@ fn step(g: &Game<'_>) -> Result<()> {
             ),
         }
     }
+    // The magazine that is seen in the hand (magazine.rs): learnt while nothing happens.
+    let now_us = viper_rt::sys::now_us();
+    if last_w != hash || last != clip {
+        CHANGED_US.store(now_us, Ordering::Relaxed);
+    }
+    let calm = now_us
+        .saturating_sub(CHANGED_US.load(Ordering::Relaxed))
+        .min(crate::pose::since_shot_us(now_us).unwrap_or(u64::MAX));
+    crate::magazine::look(hash, clip, calm);
     LAST_CLIP.store(if hash == 0 { u32::MAX } else { clip }, Ordering::Relaxed);
     Ok(())
+}
+
+/// (0.9.174) The player can carry two of the same gun (found in the test game: the one in the hand
+/// had 4 rounds, the one `fill_clip` finds had 5): fills the clip of each. Returns how many.
+fn fill_copies(ped: usize, hash: u32, handle: Option<viper::ScriptHandle>) -> usize {
+    let Some(h) = handle.filter(|_| ped != 0) else {
+        return 0;
+    };
+    // SAFETY: the player's ped, alive (it just gave its handle); the items are the inventory's
+    // own and their key is copied before the command, which takes (Handle, WeaponRef*).
+    unsafe {
+        let inventory = engine::inventory(ped);
+        if inventory == 0 {
+            return 0;
+        }
+        let items = engine::find_items(inventory, hash);
+        for &item in &items {
+            let k0 = engine::rd::<u64>(item + inv::ITEM_KEY);
+            let k1 = engine::rd::<u64>(item + inv::ITEM_KEY + 8);
+            let key = [(k0 >> 32) as u32, k0 as u32, (k1 >> 32) as u32, k1 as u32];
+            let mut a = Args::new();
+            a.handle(h).ptr(key.as_ptr());
+            raw::call(&cmd::FILL_CLIP, &a, 1);
+        }
+        items.len()
+    }
 }
 
 /// For the log.
@@ -189,5 +252,9 @@ pub fn note() -> alloc::string::String {
         BY_HAND.load(Ordering::Relaxed),
         BY_GAME.load(Ordering::Relaxed),
         PRESSES.load(Ordering::Relaxed)
-    )
+    ) + &crate::magazine::note()
+        + &crate::offhand::note()
+        + &crate::throw::note()
+        + &crate::grab::note()
+        + &crate::gate::note()
 }

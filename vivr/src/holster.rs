@@ -399,6 +399,17 @@ pub fn observe(now_us: u64, goals: [Option<Vec3>; 2], eyes: Vec3, grip: [Option<
     }
 }
 
+/// Whether that hand is in a holster now.
+pub fn inside(now_us: u64, k: usize) -> bool {
+    flags(now_us)
+        & if k == 0 {
+            GAME_HOLSTER_L
+        } else {
+            GAME_HOLSTER_R
+        }
+        != 0
+}
+
 /// The VRG1 flags for the host now (none once the hands have not been seen for a while).
 pub fn flags(now_us: u64) -> u32 {
     let f = FLAGS.load(Ordering::Relaxed);

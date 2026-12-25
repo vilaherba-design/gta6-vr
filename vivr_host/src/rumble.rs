@@ -98,6 +98,87 @@ impl Limit {
     }
 }
 
+/// (0.5.37) Each gun's own pulse. The game gives every gun the same full strength in both motors
+/// and only a longer or shorter one (measured 25-12-2026: 0.78 and 0.98 for 0.15 s with a pistol,
+/// 0.55 s with a shotgun). The mod (0.9.174) says in the flags which kind of gun has fired and
+/// whether the left hand holds it: for a moment that gun's pulse is played in the hands that hold
+/// it, and only a little of the game's own.
+#[derive(Default)]
+pub(crate) struct Guns {
+    seen: u32,
+    at: Option<Instant>,
+    feel: usize,
+    both: bool,
+    pub(crate) shots: u32,
+}
+
+/// How strong, and for how long (ms): none, pistol, revolver, submachine gun, rifle, tactical
+/// rifle, shotgun, sniper rifle, machine gun, launcher.
+const FEELS: [(f32, u64); 10] = [
+    (0.0, 0),
+    (0.60, 70),
+    (0.90, 130),
+    (0.45, 45),
+    (0.60, 55),
+    (0.75, 90),
+    (1.0, 190),
+    (1.0, 230),
+    (0.65, 60),
+    (1.0, 320),
+];
+/// The game's own rumble of the shot comes some 90 ms later: it is over when it goes quiet after
+/// `SOON`, at the latest after `GAMES`. This much of it is left meanwhile.
+const SOON: Duration = Duration::from_millis(330);
+const GAMES: Duration = Duration::from_millis(1100);
+const QUIET: f32 = 0.05;
+const GAMES_PART: f32 = 0.15;
+/// The left hand on the gun gets this much.
+const LEFT_PART: f32 = 0.7;
+
+impl Guns {
+    /// `flags`: the mod's now (0: none). `strength`: left, right.
+    pub(crate) fn step(
+        &mut self,
+        flags: u32,
+        strength: [f32; 2],
+        how: f32,
+        now: Instant,
+    ) -> [f32; 2] {
+        let feel = (flags >> 19 & 15) as usize;
+        let count = (feel != 0).then_some(flags >> 16 & 7);
+        if let Some(n) = count.filter(|n| *n != self.seen) {
+            self.seen = n;
+            if feel < FEELS.len() {
+                self.shots = self.shots.wrapping_add(1);
+                (self.at, self.feel, self.both) = (Some(now), feel, flags >> 23 & 1 != 0);
+            }
+        }
+        let Some(since) = self
+            .at
+            .map(|t| now.duration_since(t))
+            .filter(|d| *d < GAMES && (*d < SOON || strength.iter().any(|v| *v >= QUIET)))
+        else {
+            self.at = None;
+            return strength;
+        };
+        let (power, ms) = FEELS[self.feel];
+        // The second half of a pulse dies away.
+        let x = since.as_secs_f32() * 1000.0 / ms as f32;
+        let own = how
+            * power
+            * if x < 0.5 {
+                1.0
+            } else {
+                (2.0 * (1.0 - x)).max(0.0)
+            };
+        let left = if self.both { own * LEFT_PART } else { 0.0 };
+        [
+            (strength[0] * GAMES_PART).max(left),
+            (strength[1] * GAMES_PART).max(own),
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +229,58 @@ mod tests {
             l.step((0.0, 0.0), on_foot, at(t, 21_100));
             assert_eq!(l.step((0.4, 0.4), on_foot, at(t, 21_200)).0, (0.4, 0.4));
         }
+    }
+
+    fn flags(shots: u32, feel: u32, both: bool) -> u32 {
+        (shots & 7) << 16 | feel << 19 | u32::from(both) << 23 | 1
+    }
+
+    #[test]
+    fn a_pistol_shakes_the_hand_that_holds_it() {
+        let (mut g, t) = (Guns::default(), Instant::now());
+        let at = |ms| t + Duration::from_millis(ms);
+        // Nothing fired: the game's rumble as it was, also with no mod.
+        assert_eq!(g.step(1, [0.3, 0.4], 1.0, at(0)), [0.3, 0.4]);
+        assert_eq!(g.step(0, [0.3, 0.4], 1.0, at(10)), [0.3, 0.4]);
+        let v = g.step(flags(1, 1, false), [0.78, 0.98], 1.0, at(20));
+        assert!(v[0] < 0.13 && (v[1] - 0.60).abs() < 0.01, "{v:?}");
+        let v = g.step(flags(1, 1, false), [0.78, 0.98], 1.0, at(120));
+        assert!(v[1] < 0.16, "{v:?}");
+        assert_eq!(
+            g.step(flags(1, 1, false), [0.0, 0.0], 1.0, at(400)),
+            [0.0; 2]
+        );
+        // The shot is over: another rumble (a blow) is played whole.
+        assert_eq!(
+            g.step(flags(1, 1, false), [0.5, 0.5], 1.0, at(420)),
+            [0.5, 0.5]
+        );
+    }
+
+    #[test]
+    fn every_shot_of_a_burst_is_felt_and_a_shotgun_is_longer() {
+        let (mut g, t) = (Guns::default(), Instant::now());
+        let (mut up, mut was) = (0, 0.0);
+        for ms in (0..1000).step_by(11) {
+            let v = g.step(
+                flags(1 + ms / 100, 4, true),
+                [0.0; 2],
+                1.0,
+                t + Duration::from_millis(ms.into()),
+            );
+            up += u32::from(v[1] > 0.5 && was < 0.2);
+            was = v[1];
+            assert!(v[0] <= v[1]);
+        }
+        assert_eq!(up, 10);
+        let (mut g, t) = (Guns::default(), Instant::now());
+        g.step(flags(1, 6, true), [0.0; 2], 0.5, t);
+        let v = g.step(
+            flags(1, 6, true),
+            [0.0; 2],
+            0.5,
+            t + Duration::from_millis(90),
+        );
+        assert!((v[1] - 0.5).abs() < 0.01 && v[0] > 0.3);
     }
 }

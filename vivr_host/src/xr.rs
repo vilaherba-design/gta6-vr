@@ -559,6 +559,9 @@ struct Stats {
     frames: u32,
     rendered: u32,
     pictures: u32,
+    /// Headset frames between the head pose a picture was built with and the picture reaching the
+    /// headset loop: how many pictures, the sum and the most.
+    age: [u32; 3],
     not_ready: u32,
     no_label: u32,
     vr_frames: u32,
@@ -649,6 +652,7 @@ struct Session<'a> {
     buzz: [input::Buzz; 2],
     /// The limit on a rumble the game never takes back, and how often it acted.
     rumble_limit: crate::rumble::Limit,
+    guns: crate::rumble::Guns,
     rumble_cuts: u32,
     /// The spaces that follow the two controllers (left, right), and whether the hands were
     /// published (to say once when they go).
@@ -845,6 +849,7 @@ impl<'a> Session<'a> {
             controllers_seen: false,
             buzz: input::Buzz::new(),
             rumble_limit: Default::default(),
+            guns: Default::default(),
             rumble_cuts: 0,
             hand_spaces: None,
             hands_published: false,
@@ -1369,6 +1374,13 @@ impl<'a> Session<'a> {
         } else {
             [0.0; 2]
         };
+        let flags = crate::shm::game_state().map_or(0, |g| g.flags);
+        let strength = self.guns.step(
+            flags,
+            strength,
+            if touch.is_some() { cfg.vibration } else { 0.0 },
+            Instant::now(),
+        );
         input.vibrate(
             api,
             self.handle,
@@ -2023,6 +2035,14 @@ impl<'a> Session<'a> {
         }
         self.last_serial = frame.serial;
         self.stats.pictures += 1;
+        if frame.head_driven && frame.pose_seq != 0 {
+            let old = self.last_head_seq.wrapping_sub(frame.pose_seq) / 2;
+            if old < 1000 {
+                let a = &mut self.stats.age;
+                *a = [a[0] + 1, a[1] + old, a[2].max(old)];
+                shm::publish_age((u64::from(old) * crate::pace::interval_ns() / 1000) as u32);
+            }
+        }
         let pose = self.pose_of(frame.pose_seq);
         let eye_poses = pure_pair.map(|(e, other_seq)| {
             let mut p = [None, None];
@@ -2468,6 +2488,12 @@ impl<'a> Session<'a> {
                     f.map_or(0, |f| f.count),
                     f.map_or(0, |f| f.seq),
                     f.map_or(0.0, |f| f.fov_deg)
+                );
+                log!(
+                    "stats: head pose to headset: {:.1} headset frames on average, {} at most ({} pictures)",
+                    s.age[1] as f32 / s.age[0].max(1) as f32,
+                    s.age[2],
+                    s.age[0]
                 );
                 if cfg.stereo_alternate || s.alternate_pictures > 0 {
                     log!(

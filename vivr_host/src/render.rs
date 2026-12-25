@@ -762,6 +762,9 @@ impl Renderer {
                 NodeMask: 0,
             })
             .map_err(e("CreateCommandQueue"))?;
+        if let Some(kind) = crate::config::get().reflex_queue {
+            crate::oob::notify(&queue, kind);
+        }
         let root = root_signature(device)?;
         // (0.5.17) The edge fade goes in as a #define (the shaders are made once a session).
         let cfg = crate::config::get();

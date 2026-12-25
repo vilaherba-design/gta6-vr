@@ -102,6 +102,11 @@ pub(crate) fn set_period(ns: i64) {
     cv.notify_all();
 }
 
+/// The time between two poses of the headset loop (ns).
+pub(crate) fn interval_ns() -> u64 {
+    INTERVAL_NS.load(Ordering::Relaxed)
+}
+
 /// Headset frames one picture takes (`divisor`, or half under a spacewarp), if the headset loop
 /// is running.
 fn headset_frames(divisor: u32) -> Option<u64> {
@@ -132,6 +137,7 @@ fn wait_synced(divisor: u32, slot: Duration) -> bool {
         if last != 0 {
             LATE.fetch_add(1, Ordering::Relaxed);
         }
+        crate::shm::publish_lock(slot.as_micros() as u32, -4_000);
         now_seq
     } else {
         let start = Instant::now();
@@ -141,7 +147,9 @@ fn wait_synced(divisor: u32, slot: Duration) -> bool {
             Err(e) => e.into_inner(),
         };
         HELD.fetch_add(1, Ordering::Relaxed);
-        HELD_US.fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+        let held = start.elapsed().as_micros();
+        HELD_US.fetch_add(held as u64, Ordering::Relaxed);
+        crate::shm::publish_lock(slot.as_micros() as u32, held as i32);
         *guard
     };
     LAST_SEQ.store(reached, Ordering::Relaxed);
@@ -156,6 +164,7 @@ pub(crate) fn wait(divisor: u32) {
     let Ok(mut next) = NEXT.lock() else { return };
     if divisor < 2 || period == 0 {
         *next = None;
+        crate::shm::publish_lock(0, 0);
         return;
     }
     let slot = Duration::from_nanos(period * u64::from(divisor));

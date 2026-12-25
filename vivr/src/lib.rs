@@ -69,19 +69,26 @@
 
 extern crate alloc;
 
+mod arsenal;
 mod body;
 mod cadence;
 mod camfind;
 mod car;
 mod carry;
+mod climb;
 mod eyes;
 mod fingers;
 mod follow;
 mod force;
+mod gate;
+mod grab;
 mod head;
 mod holster;
+mod kick;
 mod lead;
+mod magazine;
 mod memok;
+mod offhand;
 mod pedask;
 mod phone;
 mod pose;
@@ -98,6 +105,7 @@ mod sidestep;
 mod snap;
 mod strafe;
 mod synced;
+mod throw;
 mod twohand;
 mod viewport;
 mod vrmenu;
@@ -476,6 +484,7 @@ impl PoseLink {
             return;
         }
         self.base = v as usize;
+        gate::set_block(self.base);
         self.just_opened = true;
     }
 
@@ -898,7 +907,8 @@ impl GameLink {
             };
         let snap = if turn_rx.is_some() { GAME_SNAP } else { 0 };
         let rx = turn_rx.unwrap_or(0);
-        let strafe = strafe | holster::flags(viper_rt::sys::now_us());
+        let strafe =
+            strafe | holster::flags(viper_rt::sys::now_us()) | grab::flags() | kick::flags();
         let strafe = strafe
             | if car::fading(viper_rt::sys::now_us()) {
                 GAME_FADE
@@ -2312,6 +2322,12 @@ struct Frame {
     sim_walk: bool,
     /// Real steps in the room (roomstep.rs).
     room: roomstep::RoomStep,
+    /// Ladders climbed with the hands (climb.rs), and each hand's height and grip for it.
+    climb: climb::Climb,
+    arm: throw::Arm,
+    /// The hands' swings for what they carry (grab.rs).
+    grab_arms: [throw::Arm; 2],
+    climb_hands: [Option<(f32, f32)>; 2],
     sim_move_neck: [f32; 3],
     sim_move_yaw: f32,
     /// When the head was last updated (microseconds), for the simulated head's step.
@@ -2341,7 +2357,11 @@ struct Frame {
     /// movement put on the picture now (world, and the ped's axes, for the hands), the check of
     /// the viewport, and lines for the log and the screen.
     eye: lead::EyePoint,
+    /// The stance changes seen by body.rs.
+    stances: u32,
     calib: Option<lead::Calib>,
+    /// `seated` as it was in the last call.
+    was_seated: bool,
     stand_ref: Option<[f32; 3]>,
     /// Since when the headset gives no place (0: it does).
     pos_lost_us: u64,
@@ -2567,6 +2587,10 @@ impl Frame {
             sim_move_from_us: 0,
             sim_walk: false,
             room: roomstep::RoomStep::new(),
+            climb: climb::Climb::new(),
+            arm: throw::Arm::new(),
+            grab_arms: [throw::Arm::new(), throw::Arm::new()],
+            climb_hands: [None; 2],
             sim_move_neck: [0.0; 3],
             sim_move_yaw: 0.0,
             last_us: 0,
@@ -2582,7 +2606,9 @@ impl Frame {
             cam_off: None,
             applied_off: None,
             eye: lead::EyePoint::NEW,
+            stances: 0,
             calib: None,
+            was_seated: false,
             stand_ref: None,
             pos_lost_us: 0,
             rise_since: 0,
@@ -3081,7 +3107,11 @@ impl Frame {
                 // calibrated this session stays.
                 if let Some(p) = pose.filter(|p| p.flags & FLAG_POSITION != 0) {
                     let n = neck_of(&p);
-                    let y = self.calib.map_or(n[1], |c| c.stand[1] - NECK_TO_EYES[1]);
+                    let y = lead::stand_height(
+                        self.calib.map(|c| c.stand[1] - NECK_TO_EYES[1]),
+                        n[1],
+                        lead::seated(),
+                    );
                     self.stand_ref = Some([n[0], y, n[2]]);
                 }
                 self.rise_since = 0;
@@ -3499,6 +3529,19 @@ impl Frame {
                     pedask::HELD_UP.now(t.ped, now_us);
                 }
                 pedask::ROAMING.look(t.ped, now_us);
+                pedask::LADDER.look(t.ped, now_us);
+            }
+            // On a ladder the hands climb it (climb.rs): the push goes where the room walk's does.
+            let ladder = pedask::LADDER.yes(now_us) && !pedask::LADDER.just_no();
+            if ladder && climb::on() && cfg.arms && !vrmenu::is_open() {
+                // SAFETY: as above.
+                let z = unsafe { viper_rt::engine::position(t.ped) }.z;
+                let push = self
+                    .climb
+                    .step(now_us, core::mem::take(&mut self.climb_hands), z);
+                self.game.step = push.map(|y| roomstep::to_xinput([0.0, y]));
+            } else {
+                self.climb.leave();
             }
         }
         let fists = cfg.fists && cfg.arms && me.is_some_and(|t| !t.armed) && !phone::out(now_us);
@@ -3566,6 +3609,10 @@ impl Frame {
             self.arm_note = Some(line);
         }
         let hands = self.hands.read(now_us / 1000);
+        self.climb_hands = [0, 1].map(|k| {
+            let h = hands.as_ref()?;
+            Some((h.pos[k]?[1], h.buttons[k]?.grip))
+        });
         if core::mem::take(&mut self.hands.just_opened) {
             self.arm_note.get_or_insert_with(|| {
                 String::from("vr arms: shared hands block opened (host 0.3 or later)")
@@ -3590,7 +3637,28 @@ impl Frame {
             for (k, goal) in goals.iter_mut().enumerate() {
                 let Some(at) = h.pos[k] else { continue };
                 let grip = world([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+                // Loose things (grab.rs): an empty hand with nothing else to do.
+                let free = grab::on()
+                    && t.on_foot
+                    && !vrmenu::is_open()
+                    && !(climb::on() && pedask::LADDER.yes(now_us))
+                    && if k == 1 {
+                        !t.armed && !phone::out(now_us)
+                    } else {
+                        twohand::holding(now_us) <= 0.0 && !twohand::magazine(now_us).0
+                    }
+                    && (grab::holds(k) || !holster::inside(now_us, k));
+                let squeeze = h.buttons[k].map(|b| b.grip).filter(|_| free);
+                let opened = self.grab_arms[k].opened(now_us, squeeze.map(|g| (grip, g)));
+                grab::grip(now_us, k, squeeze, opened);
                 if k == 1 {
+                    // Something to throw in the hand (throw.rs).
+                    let thing =
+                        throw::on() && !vrmenu::is_open() && throw::is_thrown(reload::weapon());
+                    let hand = h.buttons[1].filter(|_| thing).map(|b| (grip, b.trigger));
+                    if let Some(v) = self.arm.step(now_us, hand) {
+                        throw::thrown(now_us, grip, v);
+                    }
                     // giro3: where the gun hand is, seen from the head.
                     let flat = Vec3::new(grip.x, grip.y, 0.0);
                     let d = libm::sqrtf(flat.x * flat.x + flat.y * flat.y);
@@ -3633,12 +3701,34 @@ impl Frame {
         fingers::set_input(
             now_us,
             hands.map_or([None; 2], |h| {
-                h.buttons.map(|b| b.map(|b| (b.trigger, b.grip, b.bits)))
+                let mut k = 0;
+                h.buttons.map(|b| {
+                    // Round something picked up the forefinger closes too.
+                    let all = grab::holds(k);
+                    k += 1;
+                    b.map(|b| {
+                        (
+                            if all {
+                                b.trigger.max(b.grip)
+                            } else {
+                                b.trigger
+                            },
+                            b.grip,
+                            b.bits,
+                        )
+                    })
+                })
             }),
             t.armed,
         );
         if let Some(eyes) = self.applied_off {
-            let grips = [0, 1].map(|k| holster_goals[k].and(self.hands.grip(k)));
+            // On a ladder the grips hold on to it: no gun comes out of a holster.
+            let climbing = climb::on() && pedask::LADDER.yes(now_us);
+            let grips = [0, 1].map(|k| {
+                holster_goals[k]
+                    .and(self.hands.grip(k))
+                    .map(|g| if climbing { 0.0 } else { g })
+            });
             if t.on_foot {
                 holster::observe(now_us, holster_goals, eyes, grips);
             } else {
@@ -3777,13 +3867,27 @@ impl Frame {
                     self.car_follow_eye = Some(lead::eye_point(s, eye_forward, eye_up));
                 }
             }
+            let stances = body::stance_changes();
+            if stances != self.stances {
+                self.stances = stances;
+                if t.on_foot && !following {
+                    self.eye.chase(now_us);
+                }
+            }
             let anchor = if following && self.eye.anchor.is_some() {
                 self.eye.anchor
             } else {
                 // (escala2) Not from a body this mod bends or lowers: the head bone follows the
                 // player's own lean then, which the camera already gets (it took it twice).
-                self.eye
-                    .step(head.filter(|_| !body::posed_away()), edt, now_us)
+                // (0.9.174) The kept stance's head does not: a crouch of the game's is followed
+                // also with the headset a little low.
+                let told = !body::posed_away() || body::head_kept(now_us);
+                let head = head.filter(|_| told);
+                if t.on_foot {
+                    self.eye.follow(head, edt, now_us)
+                } else {
+                    self.eye.step(head, edt, now_us)
+                }
             };
             let anchor = if t.on_foot && !following && pedask::SWIMMING.yes(now_us) {
                 self.eye.swim(head, edt);
@@ -4259,7 +4363,7 @@ impl Frame {
                     if let Some(r0) = self.stand_ref {
                         let n = neck_of(&p);
                         // 0.9.168: its height too, unless calibrated: it was off the head.
-                        let y = if self.calib.is_some() { r0[1] } else { n[1] };
+                        let y = lead::stand_height(self.calib.map(|_| r0[1]), n[1], lead::seated());
                         self.stand_ref = Some([n[0], y, n[2]]);
                         self.lead_note = Some(alloc::format!(
                             "vr lead: the headset gives its place again: where you stand is taken again (height moved {:.2} m)",
@@ -4272,6 +4376,21 @@ impl Frame {
         }
         if self.stand_ref.is_none() {
             self.stand_ref = placed.map(|p| neck_of(&p));
+        }
+        // (0.9.174) Sat down to play, or up again (`seated`): the height now is the one that counts.
+        if let (Some(p), true) = (placed, lead::seated() != self.was_seated) {
+            self.was_seated = lead::seated();
+            if let Some(r) = self.stand_ref.as_mut() {
+                let (was, now) = (r[1], neck_of(&p)[1]);
+                r[1] = now;
+                self.rise_since = 0;
+                self.settle.reset();
+                self.lead_note = Some(alloc::format!(
+                    "vr lead: play seated {}: your height now is standing straight (moved {:.2} m)",
+                    if self.was_seated { "on" } else { "off" },
+                    now - was
+                ));
+            }
         }
         // Standing straight is the highest the headset stays: one that stays above the reference
         // raises it (lead.rs). On foot only (the vehicle branch returned above); not with the
@@ -4288,7 +4407,7 @@ impl Frame {
                     rise, self.stand_rises
                 ));
             }
-            if self.calib.is_none() {
+            if self.calib.is_none() || lead::seated() {
                 if let Some(r) = self.stand_ref.as_mut() {
                     let was = self.settle.going();
                     let d = self.settle.step(neck_of(&p)[1], r[1], now_us);
@@ -4362,7 +4481,8 @@ impl Frame {
                 allowed: cfg.room_step
                     && cfg.head_position
                     && self.verify.ok()
-                    && !vrmenu::is_open(),
+                    && !vrmenu::is_open()
+                    && !pedask::LADDER.yes(now_us),
             };
             let tune = roomstep::Tune {
                 start: cfg.room_step_start,
@@ -4509,7 +4629,8 @@ impl Frame {
                 allowed: cfg.room_step
                     && cfg.head_position
                     && self.verify.ok()
-                    && !vrmenu::is_open(),
+                    && !vrmenu::is_open()
+                    && !pedask::LADDER.yes(now_us),
             },
             &follow::around(),
             now_us,
@@ -5297,8 +5418,9 @@ fn on_hook_call() {
     if !LIVE.load(Ordering::Acquire) {
         return;
     }
-    let now_us = viper_rt::sys::now_us();
     let thread = viper_rt::sys::thread_id();
+    gate::wait(game_timer);
+    let now_us = viper_rt::sys::now_us();
     match FRAME.try_with(thread, |f| f.on_call(now_us, thread)) {
         Some(events) => log_events(events),
         None => {
@@ -5475,6 +5597,20 @@ fn register(m: &mut Mod) {
     // Two-handed weapons (twohand.rs): on unless `two_hand = false`.
     twohand::set_palm(config.hand_back, config.hand_depth);
     reload::set_on(bool_setting(m, "reload_hand", true));
+    // Shots kick the gun in the hands (kick.rs), the magazine in the left hand (magazine.rs) and
+    // its fingers on each gun (arsenal.rs), from larp-vr 0.9.34.
+    kick::set(f32_setting(m, "gun_kick", 1.0, 0.0, 2.0));
+    kick::set_rumble(bool_setting(m, "gun_rumble", true));
+    magazine::set_show(bool_setting(m, "mag_show", true));
+    magazine::set_sounds(bool_setting(m, "reload_sounds", true));
+    magazine::set_only_hand(bool_setting(m, "reload_only_hand", false));
+    offhand::set_on(bool_setting(m, "gun_on_back", true));
+    climb::set_on(bool_setting(m, "climb_hands", true));
+    gate::set_on(bool_setting(m, "early_wait", true));
+    grab::set_on(bool_setting(m, "hand_grab", true));
+    throw::set_on(bool_setting(m, "hand_throw", true));
+    lead::set_seated(bool_setting(m, "seated", false));
+    fingers::set_gun_poses(bool_setting(m, "gun_fingers", true));
     pose::set_grip_game(bool_setting(m, "grip_game", true));
     recoil::set_on(bool_setting(m, "recoil_off", true));
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
@@ -5689,6 +5825,8 @@ fn register(m: &mut Mod) {
                     unsafe { pose::start_vector() },
                     unsafe { pose::start_record() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr magazine: {}", unsafe { magazine::start() });
                 start_dot(g);
                 g.notify("VR: arms test ON")
             }
@@ -6539,6 +6677,8 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
                     unsafe { pose::start_vector() },
                     unsafe { pose::start_record() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr magazine: {}", unsafe { magazine::start() });
                 start_dot(g);
             }
             Err(e) => viper::log!("vr arms: off: {e}"),

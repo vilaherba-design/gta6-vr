@@ -42,6 +42,17 @@ pub const RELEVEL_US: u64 = 700_000;
 pub const STEADY_M: f32 = 0.06;
 /// Smoothing of the head bone for the stance (s).
 pub const STANCE_TAU_S: f32 = 0.4;
+/// (0.9.174) The game crouches the character or stands it up: the eye point goes with the head
+/// bone, this smoothly, instead of waiting for it to be still and jumping there (it came 1 to 2 s
+/// after the body: the hands and the shoulders were off meanwhile). It starts when the body
+/// module says so, or when the head has been this far up or down for this long; it goes on for
+/// `CHASE_US` and until the eyes are there, `CHASE_MOST_US` at most.
+const CHASE_FROM_M: f32 = 0.30;
+const CHASE_AFTER_US: u64 = 200_000;
+const CHASE_US: u64 = 1_300_000;
+const CHASE_MOST_US: u64 = 2_500_000;
+const CHASE_THERE_M: f32 = 0.03;
+const CHASE_TAU_S: f32 = 0.10;
 /// Swimming: see [`EyePoint::swim`].
 pub const SWIM_SLACK_M: f32 = 0.12;
 const SWIM_TAU_S: f32 = 0.12;
@@ -172,6 +183,24 @@ pub fn stand_rise(since: &mut u64, least: &mut f32, up: f32, now_us: u64) -> Opt
 /// height: after `SETTLE_NEAR_US` a little below, `SETTLE_FAR_US` far below (a crouch is held for
 /// less, or moves), the standing height eases down to it.
 const SETTLE_FROM_M: f32 = 0.03;
+/// (0.9.174) The setting `seated` (default off): the player is in a chair. The height the headset
+/// has when it is turned on or off is standing straight, and a calibrated height (measured on
+/// foot, it would leave the body crouched for good) no longer holds it.
+static SEATED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn set_seated(on: bool) {
+    SEATED.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn seated() -> bool {
+    SEATED.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The height (OpenXR LOCAL, m) that counts as standing straight now: the one calibrated, on
+/// foot, else where the neck is.
+pub fn stand_height(calibrated: Option<f32>, neck: f32, seated: bool) -> f32 {
+    calibrated.filter(|_| !seated).unwrap_or(neck)
+}
 const SETTLE_NEAR_M: f32 = 0.18;
 const SETTLE_NEAR_US: u64 = 4_000_000;
 const SETTLE_FAR_US: u64 = 10_000_000;
@@ -286,6 +315,9 @@ pub struct EyePoint {
     pub away_since: u64,
     /// How many times the stance was taken anew.
     pub relevels: u32,
+    /// Since when (us) it goes with the head (0: it does not), and since when the head is far.
+    chase_from: u64,
+    far_since: u64,
 }
 
 impl EyePoint {
@@ -294,6 +326,8 @@ impl EyePoint {
         anchor: None,
         away_since: 0,
         relevels: 0,
+        chase_from: 0,
+        far_since: 0,
     };
 
     pub fn forget(&mut self) {
@@ -316,6 +350,50 @@ impl EyePoint {
         let k = 1.0 - libm::expf(-dt_s / SWIM_TAU_S);
         self.anchor = Some(a + d * ((far - SWIM_SLACK_M) / far * k));
         self.away_since = 0;
+    }
+
+    /// The stance is changing now: the eye point goes with the head from here.
+    pub fn chase(&mut self, now_us: u64) {
+        self.chase_from = now_us.max(1);
+        self.far_since = 0;
+    }
+
+    /// One reading of the head bone as [`EyePoint::step`], going with it while the game changes
+    /// the stance. Returns the anchor.
+    pub fn follow(&mut self, head: Option<Vec3>, dt_s: f32, now_us: u64) -> Option<Vec3> {
+        let head = head.filter(|h| h.is_finite());
+        let (Some(a), true) = (self.anchor, dt_s > 0.0) else {
+            return self.step(head, dt_s, now_us);
+        };
+        if self.chase_from == 0 {
+            if let Some(h) = head {
+                let side = libm::sqrtf((h.x - a.x) * (h.x - a.x) + (h.y - a.y) * (h.y - a.y));
+                if (h.z - a.z).abs() <= CHASE_FROM_M || side > RELEVEL_SIDE_M {
+                    self.far_since = 0;
+                } else if self.far_since == 0 {
+                    self.far_since = now_us.max(1);
+                } else if now_us.saturating_sub(self.far_since) >= CHASE_AFTER_US {
+                    self.chase(now_us);
+                }
+            }
+        }
+        if self.chase_from == 0 {
+            return self.step(head, dt_s, now_us);
+        }
+        let mut there = false;
+        if let Some(h) = head {
+            let a = a + (h - a) * (1.0 - libm::expf(-dt_s / CHASE_TAU_S));
+            there = (h - a).length() < CHASE_THERE_M;
+            self.anchor = Some(a);
+            self.smooth = Some(a);
+        }
+        self.away_since = 0;
+        let been = now_us.saturating_sub(self.chase_from);
+        if (there && been >= CHASE_US) || been >= CHASE_MOST_US {
+            self.chase_from = 0;
+            self.relevels += 1;
+        }
+        self.anchor
     }
 
     /// One reading of the head bone (`None`: not read). Returns the anchor (the head bone's
@@ -1043,6 +1121,63 @@ mod tests {
             e.step(Some(bent), 0.016, t);
         }
         assert_eq!(e.relevels, 1);
+    }
+
+    #[test]
+    fn the_eye_point_goes_with_the_body_when_the_game_changes_the_stance() {
+        // Told by the body module, or not (then the head being far starts it).
+        for told in [true, false] {
+            let mut e = EyePoint::default();
+            let stand = Vec3::new(0.0, 0.05, 0.55);
+            let mut t = 1u64;
+            e.step(Some(stand), 0.0, t);
+            if told {
+                e.chase(t);
+            }
+            // The head goes down 0.57 m in 0.4 s and stays: the eyes never jump, and are there
+            // within a second.
+            let (mut jump, mut was) = (0.0f32, stand);
+            for i in 0..60u32 {
+                t += 16_000;
+                let h = stand - Vec3::new(0.0, 0.0, 0.57 * (i as f32 / 25.0).min(1.0));
+                let a = e.follow(Some(h), 0.016, t).unwrap();
+                jump = jump.max((a - was).length());
+                was = a;
+            }
+            assert!(jump < 0.09, "{jump}");
+            assert!((was.z + 0.02).abs() < 0.03, "{told} {}", was.z);
+            for _ in 0..200 {
+                t += 16_000;
+                was = e
+                    .follow(Some(Vec3::new(0.0, 0.05, -0.02)), 0.016, t)
+                    .unwrap();
+            }
+            assert!((was.z + 0.02).abs() < 0.031);
+            assert_eq!(e.relevels, 1);
+        }
+    }
+
+    #[test]
+    fn a_head_that_dips_for_a_moment_does_not_take_the_eyes_with_it() {
+        let mut e = EyePoint::default();
+        let stand = Vec3::new(0.0, 0.05, 0.55);
+        let mut t = 1u64;
+        e.step(Some(stand), 0.0, t);
+        for i in 0..200u32 {
+            t += 16_000;
+            let dip = if i % 50 < 10 { 0.4 } else { 0.0 };
+            let a = e
+                .follow(Some(stand - Vec3::new(0.0, 0.0, dip)), 0.016, t)
+                .unwrap();
+            assert!(near(a, stand));
+        }
+    }
+
+    #[test]
+    fn in_a_chair_the_height_calibrated_on_foot_does_not_hold() {
+        assert_eq!(stand_height(Some(1.5), 1.05, false), 1.5);
+        assert_eq!(stand_height(Some(1.5), 1.05, true), 1.05);
+        assert_eq!(stand_height(None, 1.05, false), 1.05);
     }
 
     #[test]

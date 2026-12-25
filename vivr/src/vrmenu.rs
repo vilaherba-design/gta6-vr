@@ -171,9 +171,14 @@ static MAIN: &[Item] = &[
     page(
         "Body",
         5,
-        "Calibrate your height and arms, camera leads, the head, two-handed weapons.",
+        "Calibrate your height and arms, camera leads, the head.",
     ),
-    page("Game", 4, "Sharp picture, sidestep, body turn, aim dot."),
+    page(
+        "Weapons",
+        6,
+        "Two hands, aim dot, kick, reloading and throwing by hand.",
+    ),
+    page("Game", 4, "Sharp picture, sidestep, body turn."),
     act(
         "Close",
         Act::Close,
@@ -213,14 +218,9 @@ static HUD: &[Item] = &[
         key: "menu_size",
         aliases: &[],
         src: M,
-        kind: Kind::Choice(&[
-            ("Normal", 1.0, "1"),
-            ("Large", 1.5, "1.5"),
-            ("Double", 1.9, "2"),
-        ]),
+        kind: Kind::Choice(&[("Normal", 1.0, "1"), ("Large", 1.5, "1.5"), ("Double", 1.9, "2")]),
         def: 1.9,
-        desc:
-            "The size of this menu. Bigger shows fewer rows at a time (they scroll by themselves).",
+        desc: "The size of this menu. Bigger shows fewer rows at a time (they scroll by themselves).",
     },
     Item {
         label: "HUD panel",
@@ -231,51 +231,12 @@ static HUD: &[Item] = &[
         def: 1.0,
         desc: "The game's HUD and menus on a separate sharp panel (with larp in VR UI mode).",
     },
-    num(
-        "Distance",
-        "ui_distance",
-        H,
-        (0.4, 5.0, 0.05, 2),
-        "m",
-        1.5,
-        "How far away the panel floats.",
-    ),
-    num(
-        "Size",
-        "ui_width",
-        H,
-        (0.2, 6.0, 0.05, 2),
-        "m",
-        1.4,
-        "The width of the panel.",
-    ),
-    num(
-        "Height",
-        "ui_height",
-        H,
-        (-2.0, 2.0, 0.05, 2),
-        "m",
-        -0.05,
-        "Moves the panel up or down from your eyes.",
-    ),
-    num(
-        "Follow your gaze",
-        "ui_follow_deg",
-        H,
-        (0.0, 90.0, 5.0, 0),
-        "°",
-        20.0,
-        "The panel follows you when you look more than this many degrees to a side (0 = always in front).",
-    ),
-    num(
-        "Brightness",
-        "ui_brightness",
-        H,
-        (0.2, 3.0, 0.05, 2),
-        "",
-        1.0,
-        "The brightness of the panel.",
-    ),
+    num("Distance", "ui_distance", H, (0.4, 5.0, 0.05, 2), "m", 1.5, "How far away the panel floats."),
+    num("Size", "ui_width", H, (0.2, 6.0, 0.05, 2), "m", 1.4, "The width of the panel."),
+    num("Height", "ui_height", H, (-2.0, 2.0, 0.05, 2), "m", -0.05, "Moves the panel up or down from your eyes."),
+    num("Follow your gaze", "ui_follow_deg", H, (0.0, 90.0, 5.0, 0), "°", 20.0,
+        "The panel follows you when you look more than this many degrees to a side (0 = always in front)."),
+    num("Brightness", "ui_brightness", H, (0.2, 3.0, 0.05, 2), "", 1.0, "The brightness of the panel."),
 ];
 
 static CONTROLS: &[Item] = &[
@@ -297,6 +258,8 @@ static CONTROLS: &[Item] = &[
         def: 0.0,
         desc: "Right stick: the game's smooth turn, or snap turns of this many degrees (on foot, with the headset).",
     },
+    flag("Each gun its own", "gun_rumble", M, true,
+        "Every kind of gun shakes the controllers its own way, and only the hands that hold it."),
 ];
 
 static GAME: &[Item] = &[
@@ -337,13 +300,6 @@ static GAME: &[Item] = &[
         true,
         "On foot, the body keeps facing ahead when you walk sideways or backwards.",
     ),
-    flag(
-        "Aim dot",
-        "aim_dot",
-        M,
-        false,
-        "A dot where the bullet from the gun in your hand will hit (also Ctrl+Num0).",
-    ),
 ];
 
 static BODY: &[Item] = &[
@@ -362,13 +318,36 @@ static BODY: &[Item] = &[
     flag("Hide the head", "head_hide", M, true, "The character's head shrinks so it doesn't block the view."),
     flag("Eye camera (test)", "eye_follow", M, false,
         "Experimental: the view sits at the character's eyes, turned to where you look, smoothed against sickness."),
+    flag("Play seated", "seated", M, false,
+        "For playing in a chair: sit up straight and turn it on. The character stands; crouch with the button."),
+    flag("Climb by hand", "climb_hands", M, true,
+        "On a ladder, close your hand on a rung (grip) and pull down to climb, push up to go down. The stick works too."),
+];
+
+static WEAPONS: &[Item] = &[
     flag("Two-handed weapons", "two_hand", M, true,
         "With a long gun, your other hand holds the barrel when you bring it close."),
+    flag("Aim dot", "aim_dot", M, false, "A dot where the bullet from the gun in your hand will hit (also Ctrl+Num0)."),
+    num("Weapon kick", "gun_kick", M, (0.0, 2.0, 0.25, 2), "", 1.0,
+        "How hard the gun jumps in your hands when you fire (0 = none). Held with both hands it jumps less."),
+    flag("Magazine in hand", "mag_show", M, true,
+        "Reloading by hand, you see the magazine come up from your belt and go into the gun."),
+    flag("Reload sounds", "reload_sounds", M, true, "The game's magazine sounds when you reload by hand."),
+    flag("Reload only by hand", "reload_only_hand", M, false,
+        "The game no longer reloads for you: take a magazine from your belt with your left hand and put it in the gun."),
+    flag("Fingers on each gun", "gun_fingers", M, true, "Your left hand holds every gun with its own grip."),
+    flag("Throw by hand", "hand_throw", M, true,
+        "Grenades and bottles fly the way your arm throws them: hold the trigger, swing and let go. With the hand still, the game throws."),
+    flag("Pick things up", "hand_grab", M, true,
+        "An empty hand by something small and loose feels a buzz: close the grip to take it, swing and let go to throw it."),
+    flag("Long gun on back", "gun_on_back", M, true,
+        "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
 
 fn page_items(n: u8) -> &'static [Item] {
     match n {
         5 => BODY,
+        6 => WEAPONS,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -384,6 +363,7 @@ fn page_title(n: u8) -> &'static str {
         3 => "Controllers",
         4 => "Game",
         5 => "Body",
+        6 => "Weapons",
         _ => "VR",
     }
 }
@@ -1117,6 +1097,17 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "head_hide" => b(c.head_hide),
         "eye_follow" => b(c.eye_follow),
         "body_lean" => b(c.body_lean),
+        "gun_kick" => crate::kick::how(),
+        "mag_show" => b(crate::magazine::show_on()),
+        "reload_sounds" => b(crate::magazine::sounds_on()),
+        "reload_only_hand" => b(crate::magazine::only_hand()),
+        "gun_fingers" => b(crate::fingers::gun_poses()),
+        "climb_hands" => b(crate::climb::on()),
+        "gun_rumble" => b(crate::kick::rumble()),
+        "hand_throw" => b(crate::throw::on()),
+        "hand_grab" => b(crate::grab::on()),
+        "seated" => b(crate::lead::seated()),
+        "gun_on_back" => b(crate::offhand::on()),
         "two_hand" => b(crate::twohand::mode() != crate::twohand::OFF),
         "player_height" | "arm_length" => {
             // This session's calibration wins over the settings (as in the camera's code).
@@ -1158,6 +1149,28 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         if crate::DOT_ON.load(Ordering::Relaxed) != on {
             let _ = crate::dot_switch(g);
         }
+    } else if item.key == "gun_kick" {
+        crate::kick::set(v);
+    } else if item.key == "mag_show" {
+        crate::magazine::set_show(on);
+    } else if item.key == "reload_sounds" {
+        crate::magazine::set_sounds(on);
+    } else if item.key == "reload_only_hand" {
+        crate::magazine::set_only_hand(on);
+    } else if item.key == "seated" {
+        crate::lead::set_seated(v != 0.0);
+    } else if item.key == "climb_hands" {
+        crate::climb::set_on(on);
+    } else if item.key == "gun_rumble" {
+        crate::kick::set_rumble(on);
+    } else if item.key == "hand_grab" {
+        crate::grab::set_on(on);
+    } else if item.key == "hand_throw" {
+        crate::throw::set_on(on);
+    } else if item.key == "gun_on_back" {
+        crate::offhand::set_on(on);
+    } else if item.key == "gun_fingers" {
+        crate::fingers::set_gun_poses(on);
     } else if item.key == "two_hand" {
         crate::twohand::set_mode(if on {
             crate::twohand::ON
@@ -1860,7 +1873,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..6 {
+        for p in 0..7 {
             let items = page_items(p);
             assert!(items.len() <= 10, "page {p}");
             for it in items {

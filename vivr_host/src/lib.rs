@@ -37,6 +37,7 @@ mod loader;
 mod logger;
 mod manifest;
 mod math;
+mod oob;
 mod pace;
 mod pad;
 mod padmap;

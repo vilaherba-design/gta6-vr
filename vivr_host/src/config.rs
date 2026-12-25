@@ -80,6 +80,8 @@ pub(crate) struct Config {
     pub vibration_mix: f32,
     /// (0.5.28) A rumble the game never takes back is silenced (rumble.rs).
     pub vibration_limit: bool,
+    /// (0.5.38) What the driver is told of the headset's queue (oob.rs): 0 or 2, or nothing.
+    pub reflex_queue: Option<u32>,
     /// (0.5.18) Depth stereo: the nearest depth of the 2 x 2 around each point (steadier edges
     /// with the game's jittered depth). render.rs.
     pub stereo_depth_nearest: bool,
@@ -211,6 +213,7 @@ impl Config {
         head_dead_zone: 0.01,
         vibration_mix: 0.65,
         vibration_limit: true,
+        reflex_queue: Some(2),
         stereo_depth_nearest: true,
         fine_filter: true,
         sharpen: 0.3,
@@ -381,6 +384,15 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "head_dead_zone" | "zona_muerta_cabeza" => parse_f32(v, 0.0, 0.05)
                 .map(|x| c.head_dead_zone = x)
                 .is_some(),
+            "reflex_queue" => {
+                let v = match v.to_ascii_lowercase().as_str() {
+                    "off" => Some(None),
+                    "render" => Some(Some(0)),
+                    "ignore" => Some(Some(2)),
+                    _ => None,
+                };
+                v.map(|x| c.reflex_queue = x).is_some()
+            }
             "vibration_limit" | "limite_vibracion" => {
                 parse_bool(v).map(|x| c.vibration_limit = x).is_some()
             }

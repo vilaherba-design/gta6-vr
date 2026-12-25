@@ -153,3 +153,14 @@ pub static ROAMING: Ask = Ask::new(
     ],
     Some(14),
 );
+
+/// `GET_IS_TASK_ACTIVE(Handle ped, int)` with 67: on a ladder (the only task that a ladder adds,
+/// of the first 800; it is there from the first rung to getting off).
+pub static LADDER: Ask = Ask::new(
+    "the command for ladders",
+    0x044B_EC30,
+    [
+        0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE,
+    ],
+    Some(67),
+);

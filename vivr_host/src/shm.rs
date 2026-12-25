@@ -82,6 +82,7 @@ pub(crate) const GAME_RB: u32 = 1 << 11;
 pub(crate) const GAME_USING: u32 = 1 << 12;
 /// (0.5.36) On foot, the phone comes out or goes away: B would crouch.
 pub(crate) const GAME_NO_B: u32 = 1 << 13;
+// VRG1 flags, bits 16 to 23 (mod 0.9.174): the gun just fired (rumble.rs, `Guns`).
 
 static POSE: AtomicUsize = AtomicUsize::new(0);
 static GAME: AtomicUsize = AtomicUsize::new(0);
@@ -213,6 +214,31 @@ pub(crate) fn publish_pose(s: &PoseSample) -> u32 {
         fence(Ordering::SeqCst);
         wr32(p, 8, seq.wrapping_add(1));
         seq.wrapping_add(1)
+    }
+}
+
+/// (0.5.38) How old the head pose of the picture just sent to the headset was (us). VRP1 offset
+/// 108, outside the sequence lock (one writer: the XR thread).
+pub(crate) fn publish_age(us: u32) {
+    let p = POSE.load(Ordering::Acquire);
+    if p != 0 {
+        // SAFETY: as in `publish_pose`.
+        unsafe { wr32(p, 108, us) };
+    }
+}
+
+/// (0.5.38) The frame lock, for the mod's wait before the frame (vivr 0.9.174, gate.rs): its
+/// period (us, 0: no lock), how long this present was held (us, under 0: late), and a count.
+/// VRP1 offsets 96, 100, 104, outside the sequence lock (one writer: the presenting thread).
+pub(crate) fn publish_lock(period_us: u32, held_us: i32) {
+    let p = POSE.load(Ordering::Acquire);
+    if p != 0 {
+        // SAFETY: as in `publish_pose`.
+        unsafe {
+            wr32(p, 100, held_us as u32);
+            wr32(p, 96, period_us);
+            wr32(p, 104, rd32(p, 104).wrapping_add(1));
+        }
     }
 }
 
