@@ -1,17 +1,22 @@
-# Makes the play guide for the release zip: docs/GUIDE.md as a web page (GUIDE.html) and its
-# pictures in guide\, so that it opens with a double click. Needs PowerShell 7.
+# Makes the play guide for the release zip, in English (GUIDE.html) and Spanish (GUIA.html): the
+# pages of docs/ as web pages, with their pictures in guide\, so that they open with a double
+# click. Needs PowerShell 7.
 #   pwsh scripts/guide_html.ps1 <folder>
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = "Stop"
 $docs = Join-Path $PSScriptRoot "../docs"
-$body = (ConvertFrom-Markdown -Path (Join-Path $docs "GUIDE.md")).Html
+New-Item -ItemType Directory -Force (Join-Path $Out "guide") | Out-Null
+foreach ($page in @(@("GUIDE", "en", "play guide"), @("GUIA", "es", "guía para jugar"))) {
+$name, $lang, $title = $page
+$body = (ConvertFrom-Markdown -Path (Join-Path $docs "$name.md")).Html
+$body = $body -replace 'href="(GUIDE|GUIA)\.md"', 'href="$1.html"'
 $html = @"
 <!DOCTYPE html>
-<html lang="en">
+<html lang="$lang">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GTA VI VR: play guide</title>
+<title>GTA VI VR: $title</title>
 <style>
 body { max-width: 900px; margin: 0 auto; padding: 24px 20px 60px; background: #0b0f13; color: #e6ebef;
   font: 17px/1.6 "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
@@ -29,7 +34,7 @@ $body
 </body>
 </html>
 "@
-New-Item -ItemType Directory -Force (Join-Path $Out "guide") | Out-Null
-Set-Content -Path (Join-Path $Out "GUIDE.html") -Value $html -Encoding utf8
-Copy-Item (Join-Path $docs "guide/*") (Join-Path $Out "guide")
+Set-Content -Path (Join-Path $Out "$name.html") -Value $html -Encoding utf8
+}
+Copy-Item (Join-Path $docs "guide/*") (Join-Path $Out "guide") -Recurse -Force
 Copy-Item (Join-Path $docs "launcher.png") $Out

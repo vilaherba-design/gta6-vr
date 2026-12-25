@@ -50,7 +50,7 @@ the folder `<game>\mods\viper_vr\` to `vivr\` to keep the settings saved from th
 (calibration).
 
 **How to play**, with drawings (turning VR on, controls, weapons, car, VR menu):
-[play guide](docs/GUIDE.md).
+[play guide](docs/GUIDE.md) · [guía en español](docs/GUIA.md).
 
 [<img src="docs/guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="640">](docs/GUIDE.md#controls)
 

@@ -1,5 +1,7 @@
 # Play guide
 
+*[Español](GUIA.md)*
+
 How to turn VR on, set it up and play. To install the mod, see the
 [README](https://github.com/vilaherba-design/gta6-vr#install-players) or `INSTALL.txt` in the release zip.
 
