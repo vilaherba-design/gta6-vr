@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>In a car</title>
+<rect x="0" y="0" width="1200" height="640" rx="24" fill="#0f1418" stroke="none" stroke-width="2" />
+<text x="600" y="62" font-size="30" fill="#f2f5f7" text-anchor="middle" font-weight="700">In a car</text>
+<g transform="translate(450 265) rotate(0) scale(1.25)">
+<path d="M48 -88C44 -134 -30 -142 -40 -98" fill="none" stroke="#ff7a59" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M60 62L46 138" fill="none" stroke="#f5b14c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M62 -46C62 -100 -62 -112 -72 -44C-80 10 -62 60 -54 110C-48 178 -44 214 -20 222C8 230 28 214 32 170C36 110 62 40 62 -46Z" fill="#26313c" stroke="#566675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="-28" cy="-42" r="33" fill="#151c23" stroke="#6cb8ff" stroke-width="5" />
+<circle cx="-28" cy="-42" r="20" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<circle cx="32" cy="-30" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="32" y="-23" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">Y</text>
+<circle cx="8" cy="22" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="8" y="29" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">X</text>
+<circle cx="-34" cy="34" r="11" fill="#3b4957" stroke="#3b4957" stroke-width="3" />
+<polyline points="-39,31 -29,31" fill="none" stroke="#f2f5f7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+<polyline points="-39,37 -29,37" fill="none" stroke="#f2f5f7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="translate(750 265) rotate(0) scale(1.25)">
+<path d="M-48 -88C-44 -134 30 -142 40 -98" fill="none" stroke="#ff7a59" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M-60 62L-46 138" fill="none" stroke="#3b4957" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M-62 -46C-62 -100 62 -112 72 -44C80 10 62 60 54 110C48 178 44 214 20 222C-8 230 -28 214 -32 170C-36 110 -62 40 -62 -46Z" fill="#26313c" stroke="#566675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="28" cy="-42" r="33" fill="#151c23" stroke="#6cb8ff" stroke-width="5" />
+<circle cx="28" cy="-42" r="20" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<circle cx="-32" cy="-30" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="-32" y="-23" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">B</text>
+<circle cx="-8" cy="22" r="17" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+<text x="-8" y="29" font-size="20" fill="#f2f5f7" text-anchor="middle" font-weight="700">A</text>
+<circle cx="34" cy="34" r="11" fill="#151c23" stroke="#3b4957" stroke-width="3" />
+</g>
+<text x="450" y="582" font-size="20" fill="#a9b6c2" text-anchor="middle" font-weight="700">LEFT HAND</text>
+<text x="750" y="582" font-size="20" fill="#a9b6c2" text-anchor="middle" font-weight="700">RIGHT HAND</text>
+<path d="M442.5 110.0L362 122H322" fill="none" stroke="#ff7a59" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="442.5" cy="110.0" r="5" fill="#ff7a59" stroke="none" stroke-width="2" />
+<text x="310" y="130" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Left trigger</text>
+<text x="310" y="158" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Shoot</text>
+<path d="M387.5 222.5L335 232H322" fill="none" stroke="#6cb8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="387.5" cy="222.5" r="5" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<text x="310" y="240" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Left stick</text>
+<text x="310" y="268" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Forward: accelerate</text>
+<text x="310" y="294" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Back: brake, reverse</text>
+<text x="310" y="320" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Sides: steer</text>
+<path d="M516.25 390.0L399 442H322" fill="none" stroke="#f5b14c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="516.25" cy="390.0" r="5" fill="#f5b14c" stroke="none" stroke-width="2" />
+<text x="310" y="450" font-size="23" fill="#f2f5f7" text-anchor="end" font-weight="700">Left grip (hold)</text>
+<text x="310" y="478" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Pistol in your left hand.</text>
+<text x="310" y="504" font-size="20" fill="#a9b6c2" text-anchor="end" font-weight="400">Let go: put it away</text>
+<path d="M757.5 110.0L838 122H878" fill="none" stroke="#ff7a59" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="757.5" cy="110.0" r="5" fill="#ff7a59" stroke="none" stroke-width="2" />
+<text x="890" y="130" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Right trigger</text>
+<text x="890" y="158" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Handbrake</text>
+<path d="M812.5 222.5L865 232H878" fill="none" stroke="#6cb8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<circle cx="812.5" cy="222.5" r="5" fill="#6cb8ff" stroke="none" stroke-width="2" />
+<text x="890" y="240" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Right stick</text>
+<text x="890" y="268" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Look around. With the</text>
+<text x="890" y="294" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">pistol out, it drives too</text>
+<text x="600" y="618" font-size="21" fill="#f5b14c" text-anchor="middle" font-weight="400">Point with your left hand. Lean to look out of the window.</text>
+</svg>

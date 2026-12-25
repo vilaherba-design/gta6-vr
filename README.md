@@ -49,7 +49,10 @@ runs twice), rename your `viper_vr*.toml` files to `vivr*.toml` to keep your set
 the folder `<game>\mods\viper_vr\` to `vivr\` to keep the settings saved from the VR menu
 (calibration).
 
-**How to play** (controls, turning VR on, the VR menu, settings): [play guide](docs/GUIDE.md).
+**How to play**, with drawings (turning VR on, controls, weapons, car, VR menu):
+[play guide](docs/GUIDE.md).
+
+[<img src="docs/guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="640">](docs/GUIDE.md#controls)
 
 **Linux** (VODKA under Proton, WiVRn instead of Virtual Desktop): [Linux setup](docs/LINUX.md).
 
