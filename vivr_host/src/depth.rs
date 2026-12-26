@@ -135,8 +135,7 @@ pub(crate) fn submitted() -> Option<Depth> {
 // --- The hooks -----------------------------------------------------------------------------------------
 
 type GetProcAddressFn = unsafe extern "system" fn(*mut c_void, *const u8) -> *mut c_void;
-type Evaluate =
-    unsafe extern "system" fn(*mut c_void, *const c_void, *const c_void, *const c_void) -> u32;
+use crate::eyedlss::EvaluateFn as Evaluate;
 
 /// Takes the program's `GetProcAddress` import, to see it ask for the upscaler's entry point.
 pub(crate) fn install() {
@@ -176,6 +175,10 @@ unsafe extern "system" fn hook_get_proc_address(
     }
     let wanted: &[u8] = b"NVSDK_NGX_D3D12_EvaluateFeature";
     let bytes = CStr::from_ptr(name.cast::<c_char>()).to_bytes();
+    // (0.5.60) DLSS's create and release, for a DLSS for each eye.
+    if let Some(hook) = crate::eyedlss::wrap(bytes, found) {
+        return hook;
+    }
     if bytes != wanted && bytes != b"NVSDK_NGX_D3D12_EvaluateFeature_C" {
         return found;
     }
@@ -214,18 +217,36 @@ unsafe extern "system" fn hook_evaluate<const I: usize>(
 ) -> u32 {
     let orig: Evaluate = std::mem::transmute(ORIG_EVALUATE[I].load(Ordering::SeqCst));
     EVALUATES.fetch_add(1, Ordering::Relaxed);
-    if wanted() && !list.is_null() && !params.is_null() {
-        guarded("the DLSS hook", || on_evaluate(list, params));
+    if list.is_null() || params.is_null() {
+        return orig(list, handle, params, callback);
     }
-    orig(list, handle, params, callback)
+    // The frame this upscaling is of: the same for the depth's copy and for the eye's DLSS.
+    let frame = crate::shm::game_frame();
+    if wanted() {
+        guarded("the DLSS hook", || on_evaluate(list, params, frame));
+    }
+    // (0.5.60) Each eye's picture to its own DLSS, when that is on (after the copy above, which
+    // takes the game's motion as it is).
+    let mut plan = None;
+    guarded("the DLSS hook (dlss_per_eye)", || {
+        plan = crate::eyedlss::before(list, handle, params, frame);
+    });
+    match plan {
+        Some(plan) => crate::eyedlss::run(plan, orig, list, params, callback),
+        None => orig(list, handle, params, callback),
+    }
 }
 
-unsafe fn on_evaluate(list: *mut c_void, params: *const c_void) {
+unsafe fn on_evaluate(
+    list: *mut c_void,
+    params: *const c_void,
+    frame: Option<crate::shm::GameFrame>,
+) {
     let Ok(mut st) = STATE.try_lock() else { return };
     if st.failed {
         return;
     }
-    if let Err(e) = copy_depth(&mut st, list, params) {
+    if let Err(e) = copy_depth(&mut st, list, params, frame) {
         st.failed = true;
         log!("depth: no more copies in this run (the picture in the headset stays flat): {e}");
     }
@@ -260,7 +281,7 @@ pub(crate) unsafe fn on_execute(count: u32, lists: *const *mut c_void) {
 // --- NGX's parameter map -------------------------------------------------------------------------------
 
 /// `len` bytes at `at` can be read (and, with `code`, run).
-unsafe fn mem_ok(at: usize, len: usize, code: bool) -> bool {
+pub(crate) unsafe fn mem_ok(at: usize, len: usize, code: bool) -> bool {
     if at < 0x1_0000 || (!code && at % 8 != 0) {
         return false;
     }
@@ -290,7 +311,7 @@ unsafe fn mem_ok(at: usize, len: usize, code: bool) -> bool {
 }
 
 /// The method in `slot` of the object `this`, when everything on the way can be read.
-unsafe fn method(this: *const c_void, slot: usize) -> Option<usize> {
+pub(crate) unsafe fn method(this: *const c_void, slot: usize) -> Option<usize> {
     if !mem_ok(this as usize, 8, false) {
         return None;
     }
@@ -309,7 +330,11 @@ const NGX_SUCCESS: u32 = 1;
 // unsigned long long, in that order or the reverse (Microsoft's compiler turns a run of overloads
 // round). So the D3D12 `Get` is slot 14 with the unsigned one at 11 (`reversed`), or 9 with 12.
 // Both are tried once: the wrong one is another `Get`, whose answer is not a COM object.
-unsafe fn ngx_resource(params: *const c_void, name: &CStr, reversed: bool) -> Option<*mut c_void> {
+pub(crate) unsafe fn ngx_resource(
+    params: *const c_void,
+    name: &CStr,
+    reversed: bool,
+) -> Option<*mut c_void> {
     type Get = unsafe extern "system" fn(*const c_void, *const c_char, *mut *mut c_void) -> u32;
     let f: Get = std::mem::transmute(method(params, if reversed { 14 } else { 9 })?);
     let mut out: *mut c_void = std::ptr::null_mut();
@@ -319,14 +344,14 @@ unsafe fn ngx_resource(params: *const c_void, name: &CStr, reversed: bool) -> Op
 }
 
 /// (0.5.19) A float of the map: the float `Get` is slot 9 (reversed) or 14.
-unsafe fn ngx_f32(params: *const c_void, name: &CStr, reversed: bool) -> Option<f32> {
+pub(crate) unsafe fn ngx_f32(params: *const c_void, name: &CStr, reversed: bool) -> Option<f32> {
     type Get = unsafe extern "system" fn(*const c_void, *const c_char, *mut f32) -> u32;
     let f: Get = std::mem::transmute(method(params, if reversed { 9 } else { 14 })?);
     let mut out = 0f32;
     (f(params, name.as_ptr(), &mut out) == NGX_SUCCESS).then_some(out)
 }
 
-unsafe fn ngx_u32(params: *const c_void, name: &CStr, reversed: bool) -> Option<u32> {
+pub(crate) unsafe fn ngx_u32(params: *const c_void, name: &CStr, reversed: bool) -> Option<u32> {
     type Get = unsafe extern "system" fn(*const c_void, *const c_char, *mut u32) -> u32;
     let f: Get = std::mem::transmute(method(params, if reversed { 11 } else { 12 })?);
     let mut out = 0u32;
@@ -353,7 +378,7 @@ void cs(uint3 id : SV_DispatchThreadID) {
 "#;
 
 /// (0.5.19) The format a shader reads motion vectors of `format` with (none: not read).
-fn motion_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn motion_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     match format {
         DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R16G16_TYPELESS => Some(DXGI_FORMAT_R16G16_FLOAT),
         DXGI_FORMAT_R32G32_FLOAT | DXGI_FORMAT_R32G32_TYPELESS => Some(DXGI_FORMAT_R32G32_FLOAT),
@@ -367,7 +392,7 @@ fn motion_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 }
 
 /// The format a shader reads the depth plane of a texture of `format` with.
-fn depth_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn depth_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     match format {
         DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_R32_FLOAT => {
             Some(DXGI_FORMAT_R32_FLOAT)
@@ -543,6 +568,7 @@ unsafe fn copy_depth(
     st: &mut State,
     list: *mut c_void,
     params: *const c_void,
+    frame: Option<crate::shm::GameFrame>,
 ) -> Result<(), String> {
     // The depth texture of this upscaling (none: an evaluation of something else, as frame
     // generation).
@@ -748,7 +774,7 @@ unsafe fn copy_depth(
 
     st.serial += 1;
     let depth = Depth {
-        frame: crate::shm::game_frame(),
+        frame,
         tex: target,
         serial: st.serial,
         size: (width, height),

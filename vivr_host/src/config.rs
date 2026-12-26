@@ -175,6 +175,9 @@ pub(crate) struct Config {
     /// picture as it is, with the head pose that picture was drawn with (the runtime turns it to
     /// the head now); nothing is moved by depth, so there is no gap and no fill at all.
     pub stereo_alternate_pure: bool,
+    /// (0.5.60) With `stereo_alternate`: each eye's pictures go through a DLSS of their own
+    /// (`eyedlss.rs`), so what DLSS keeps from picture to picture is always of the same eye.
+    pub dlss_per_eye: bool,
     /// The game's interface (HUD, menus, map) on a panel of its own, sharp, while the picture is
     /// around the head (needs larp with `LARP_VR_UI=1`; without it nothing changes).
     pub ui_panel: bool,
@@ -265,6 +268,7 @@ impl Config {
         stereo_hooks: true,
         stereo_alternate: false,
         stereo_alternate_pure: false,
+        dlss_per_eye: false,
         ui_panel: true,
         ui_capture: true,
         ui_distance: 1.5,
@@ -533,6 +537,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "stereo_alternate_pure" | "ojos_alternos_puros" => {
                 parse_bool(v).map(|x| c.stereo_alternate_pure = x).is_some()
             }
+            "dlss_per_eye" | "dlss_por_ojo" => parse_bool(v).map(|x| c.dlss_per_eye = x).is_some(),
             "stereo_fill" => parse_f32(v, 0.0, 1.0).map(|x| c.stereo_fill = x).is_some(),
             "stereo_fill_margin" => parse_f32(v, 0.0, 16.0)
                 .map(|x| c.stereo_fill_margin = x)
@@ -681,6 +686,7 @@ pub(crate) fn load(first: bool) {
         c.square_margin,
         c.square_turn_ms
     );
+    crate::log!("settings (0.5.60): dlss_per_eye={}", c.dlss_per_eye);
     crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
 }
 
@@ -705,6 +711,7 @@ mod tests {
         assert_eq!(parse("vibration = off").0.vibration, 0.0);
         let (c, _, bad) = parse("puredark = si\npuredark_baseline = 0,064\n");
         assert!(c.puredark && (c.puredark_baseline - 0.064).abs() < 1e-6 && bad.is_empty());
+        assert!(parse("dlss_per_eye = true\n").0.dlss_per_eye && !parse("").0.dlss_per_eye);
         assert_eq!(parse("").0.move_dir, MoveDir::Hand);
         assert_eq!(
             parse("direccion_paso = \"cabeza\"").0.move_dir,

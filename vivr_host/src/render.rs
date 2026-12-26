@@ -1444,14 +1444,14 @@ impl Drop for Renderer {
 /// a dump of the game (`dump.rs`; folder in `VR_DUMP`) or, without one, from a made-up scene, and
 /// writes them as BMP files into the folder in `VR_OUT`.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::depth::Depth;
     use std::path::{Path, PathBuf};
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::System::LibraryLoader::LoadLibraryW;
 
-    unsafe fn run(
+    pub(crate) unsafe fn run(
         device: &ID3D12Device,
         queue: &ID3D12CommandQueue,
         f: impl FnOnce(&ID3D12GraphicsCommandList),
@@ -1558,7 +1558,7 @@ mod tests {
     }
 
     /// A texture holding `data` (rows of `width` pixels of 4 bytes), readable by a pixel shader.
-    unsafe fn upload(
+    pub(crate) unsafe fn upload(
         device: &ID3D12Device,
         queue: &ID3D12CommandQueue,
         width: u32,
@@ -1612,11 +1612,12 @@ mod tests {
         tex
     }
 
-    /// The pixels of a render target (rows of 4 bytes a pixel).
-    unsafe fn download(
+    /// The pixels of a texture in `state` (rows of 4 bytes a pixel).
+    pub(crate) unsafe fn download(
         device: &ID3D12Device,
         queue: &ID3D12CommandQueue,
         tex: &ID3D12Resource,
+        state: D3D12_RESOURCE_STATES,
     ) -> Vec<u8> {
         let desc = tex.GetDesc();
         let mut fp = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
@@ -1631,7 +1632,7 @@ mod tests {
         run(device, queue, |list| {
             list.ResourceBarrier(&[crate::capture::transition(
                 tex,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                state,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
             list.CopyTextureRegion(
@@ -1645,7 +1646,7 @@ mod tests {
             list.ResourceBarrier(&[crate::capture::transition(
                 tex,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                state,
             )]);
         });
         let mut at: *mut c_void = std::ptr::null_mut();
@@ -2028,7 +2029,7 @@ mod tests {
                         &out.join(format!("{name}_{eye}.bmp")),
                         eye_w,
                         eye_h,
-                        &download(&device, &queue, tex),
+                        &download(&device, &queue, tex, D3D12_RESOURCE_STATE_RENDER_TARGET),
                     );
                 }
             };
@@ -2074,7 +2075,7 @@ mod tests {
                 &out.join("mono.bmp"),
                 eye_w,
                 eye_h,
-                &download(&device, &queue, &both),
+                &download(&device, &queue, &both, D3D12_RESOURCE_STATE_RENDER_TARGET),
             );
         }
     }
