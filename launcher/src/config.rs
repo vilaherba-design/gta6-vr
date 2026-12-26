@@ -15,7 +15,11 @@ pub const CALIDADES: [(&str, &str, f32); 4] = [
 /// The smooth profile: a smaller picture, nearer to the shape each eye sees. Measured on an RTX 4090 it saves
 /// about 3.5 ms a frame; the title's quality levels, all at their lowest, only 1 ms. The engine takes few sizes
 /// (it refuses 3200x1800, for one).
-pub const FLUIDO: &[(&str, &str)] = &[("LARP_RESOLUTION", "2880x1920")];
+pub const FLUIDO: &[(&str, &str)] = &[
+    ("LARP_RESOLUTION", "2880x1920"),
+    // The window of another size is not remembered for the game without the headset.
+    ("LARP_WINDOW_MEMORY", "0"),
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
