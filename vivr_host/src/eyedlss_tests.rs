@@ -114,7 +114,7 @@ fn clip_space_of_one_camera_to_another() {
     let now = camera([100.0, 50.0, 1.7], 0.4, -0.1);
     let mut then = camera([99.7, 50.2, 1.68], 0.35, -0.06);
     then.fov_deg = 80.0;
-    let m = clip_to_clip(&now, &then, 1.0).unwrap();
+    let m = clip_to_clip(&now, &then, 1.0, 1).unwrap();
     for p in [[95.0, 60.0, 2.0], [99.0, 51.0, 1.5], [60.0, 900.0, 80.0]] {
         let (uv, d) = seen(&now, p);
         let c = [uv[0] * 2.0 - 1.0, 1.0 - uv[1] * 2.0, d, 1.0];
@@ -129,10 +129,12 @@ fn clip_space_of_one_camera_to_another() {
     let mut tile = then;
     tile.m[12] += 32.0;
     tile.m[13] -= 64.0;
-    let t = clip_to_clip(&now, &tile, 1.0).unwrap();
+    let t = clip_to_clip(&now, &tile, 1.0, 1).unwrap();
     assert!(m.iter().zip(t).all(|(a, b)| (a - b).abs() < 1e-2));
     then.m[12] += 12.0;
-    assert!(clip_to_clip(&now, &then, 1.0).is_none());
+    assert!(clip_to_clip(&now, &then, 1.0, 1).is_none());
+    // As far in two frames: a fast plane.
+    assert!(clip_to_clip(&now, &then, 1.0, 2).is_some());
 }
 
 /// The pass itself on a Direct3D 12 device (Windows' own software one will do): a wall and, half a
@@ -162,13 +164,15 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
             -0.005 * k,
         )
     });
+    // Where in the pixel each picture was drawn: all its points moved by this (pixels).
+    const JITTER: [[f64; 2]; 3] = [[0.0, 0.0], [0.45, -0.4], [-0.45, 0.4]];
     let board = |k: usize| [0.01 * k as f64, 0.0, 0.006 * k as f64];
     // What the pixel of picture `k` sees: the point and whether it is of the board.
     let hit = |k: usize, x: usize, y: usize| -> ([f64; 3], bool) {
         let (a, at) = axes(&cams[k]);
         let t = (99f64.to_radians() * 0.5).tan();
-        let u = ((x as f64 + 0.5) / W as f64 * 2.0 - 1.0) * t * SHAPE;
-        let v = (1.0 - (y as f64 + 0.5) / H as f64 * 2.0) * t;
+        let u = ((x as f64 + 0.5 - JITTER[k][0]) / W as f64 * 2.0 - 1.0) * t * SHAPE;
+        let v = (1.0 - (y as f64 + 0.5 - JITTER[k][1]) / H as f64 * 2.0) * t;
         let ray: [f64; 3] = std::array::from_fn(|i| a[0][i] * u + a[1][i] + a[2][i] * v);
         let on = |far: f64| {
             let s = (far - at[1]) / ray[1];
@@ -213,7 +217,7 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
         .collect();
 
     // SAFETY: Direct3D 12 calls on objects made here.
-    let out = unsafe {
+    let joined_with = |sign: f64| unsafe {
         LoadLibraryW(w!("d3d12.dll")).unwrap();
         let factory: windows::Win32::Graphics::Dxgi::IDXGIFactory4 =
             windows::Win32::Graphics::Dxgi::CreateDXGIFactory1().unwrap();
@@ -243,11 +247,11 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
             let depth = tex(DXGI_FORMAT_R32_FLOAT, depth);
             let motion = tex(DXGI_FORMAT_R16G16_FLOAT, motion);
             let consts = Constants {
-                to_own: clip_to_clip(&cams[2], &cams[0], 1.0).unwrap(),
-                to_before: clip_to_clip(&cams[2], &cams[1], 1.0).unwrap(),
+                to_own: clip_to_clip(&cams[2], &cams[0], 1.0, 2).unwrap(),
+                to_before: clip_to_clip(&cams[2], &cams[1], 1.0, 1).unwrap(),
                 size: [W as u32, H as u32],
                 scale,
-                grid: [0.0; 2],
+                grid: [0, 1].map(|a| (sign * (JITTER[1][a] - JITTER[2][a])) as f32),
                 join: i as u32,
                 unused: 0,
             };
@@ -258,32 +262,45 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
         download(&device, &queue, &joined.unwrap(), READABLE)
     };
 
-    let (mut wrong, mut hidden, mut board_pixels, mut worst) = (0, 0, 0, 0f64);
-    for y in 0..H {
-        for x in 0..W {
-            let h = hit(2, x, y);
-            let want = to(2, 0, h);
-            let i = (y * W + x) * 4;
-            let got: [f64; 2] = std::array::from_fn(|k| {
-                let b = [out[i + 2 * k], out[i + 2 * k + 1]];
-                f64::from(unhalf(u16::from_le_bytes(b)) * scale[k])
-            });
-            let off = (got[0] - want[0]).hypot(got[1] - want[1]);
-            worst = worst.max(off);
-            wrong += usize::from(off > 0.5);
-            board_pixels += usize::from(h.1);
-            // The wall where the board was in front of it for the other eye.
-            let m = to(2, 1, h);
-            let (qx, qy) = (x as f64 + 0.5 + m[0], y as f64 + 0.5 + m[1]);
-            if !h.1 && qx >= 0.0 && qy >= 0.0 && qx < W as f64 && qy < H as f64 {
-                hidden += usize::from(hit(1, qx as usize, qy as usize).1);
+    // Pixels more than half a pixel off, and what the scene has of what it is to test.
+    let judge = |out: &[u8]| {
+        let (mut wrong, mut hidden, mut board_pixels, mut worst) = (0, 0, 0, 0f64);
+        for y in 0..H {
+            for x in 0..W {
+                let h = hit(2, x, y);
+                let want = to(2, 0, h);
+                let i = (y * W + x) * 4;
+                let got: [f64; 2] = std::array::from_fn(|k| {
+                    let b = [out[i + 2 * k], out[i + 2 * k + 1]];
+                    f64::from(unhalf(u16::from_le_bytes(b)) * scale[k])
+                });
+                let off = (got[0] - want[0]).hypot(got[1] - want[1]);
+                worst = worst.max(off);
+                wrong += usize::from(off > 0.5);
+                board_pixels += usize::from(h.1);
+                // The wall where the board was in front of it for the other eye.
+                let m = to(2, 1, h);
+                let q: [f64; 2] = std::array::from_fn(|a| {
+                    [x, y][a] as f64 + 0.5 + m[a] + JITTER[1][a] - JITTER[2][a]
+                });
+                if !h.1 && q[0] >= 0.0 && q[1] >= 0.0 && q[0] < W as f64 && q[1] < H as f64 {
+                    hidden += usize::from(hit(1, q[0] as usize, q[1] as usize).1);
+                }
             }
         }
-    }
-    println!("{wrong} of {} pixels off by more than half a pixel (worst {worst:.2}); board {board_pixels}, wall hidden from the other eye {hidden}", W * H);
-    // The scene does test what it says.
-    assert!(board_pixels > 5000 && hidden > 500);
+        println!("{wrong} of {} pixels off by more than half a pixel (worst {worst:.2}); board {board_pixels}, wall hidden from the other eye {hidden}", W * H);
+        // The scene does test what it says.
+        assert!(board_pixels > 5000 && hidden > 500);
+        (wrong, worst)
+    };
+    let (wrong, worst) = judge(&joined_with(1.0));
+    let (turned, _) = judge(&joined_with(-1.0));
     assert!(wrong * 1000 <= W * H, "{wrong} pixels wrong, worst {worst}");
+    // The offsets inside the pixel are taken the right way round.
+    assert!(
+        wrong < turned,
+        "{wrong} wrong, the other way round {turned}"
+    );
 }
 
 /// A 16-bit float (values the motion takes: no infinities).

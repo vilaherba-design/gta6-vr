@@ -148,6 +148,8 @@ struct State {
     watch: Watch,
     gpu: Option<Gpu>,
     failed: bool,
+    /// Second DLSSs no longer used, and the upscalings left until no list can still use them.
+    retired: Vec<(usize, u32)>,
     /// The last picture went through here (so the next one must be told if it does not).
     active: bool,
     /// How NGX's parameter map lays out its overloads (`depth.rs`), once known.
@@ -167,6 +169,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     watch: Watch { seen: 0, anew: 0 },
     gpu: None,
     failed: false,
+    retired: Vec::new(),
     active: false,
     reversed: None,
     said_first: false,
@@ -232,6 +235,10 @@ unsafe extern "system" fn hook_release(handle: *mut c_void) -> u32 {
         let mut st = state();
         if let Some(i) = st.pairs.iter().position(|p| p.game == handle as usize) {
             twin = st.pairs.swap_remove(i).twin;
+            if st.pairs.is_empty() {
+                // Another upscaler may come next: its offsets are its own.
+                SPLIT.store(false, Ordering::Relaxed);
+            }
         }
     });
     if let Some(twin) = twin {
@@ -251,6 +258,7 @@ pub(crate) struct Plan {
     reset: Option<i32>,
     motion: Option<*mut c_void>,
     specular: Option<*mut c_void>,
+    frame_ms: Option<f32>,
 }
 
 /// Just before DLSS runs, inside the engine's own NGX lock. `None`: run it as it is.
@@ -262,15 +270,17 @@ pub(crate) unsafe fn before(
 ) -> Option<Plan> {
     let cfg = config::get();
     let on = cfg.dlss_per_eye && cfg.stereo_alternate;
-    if !on && !SPLIT.load(Ordering::Relaxed) && !ACTIVE.load(Ordering::Relaxed) {
+    if !on && !ACTIVE.load(Ordering::Relaxed) {
         return None;
     }
     let mut st = state();
     let st = &mut *st;
     let on = on && !st.failed;
+    st.let_go();
     if !on && !st.active {
         SPLIT.store(false, Ordering::Relaxed);
-        ACTIVE.store(false, Ordering::Relaxed);
+        // (Until the last second DLSS is gone, this goes on being asked.)
+        ACTIVE.store(!st.retired.is_empty(), Ordering::Relaxed);
         return None;
     }
     if on {
@@ -302,7 +312,7 @@ pub(crate) unsafe fn before(
     });
     st.step += 1;
     st.active = on;
-    ACTIVE.store(on, Ordering::Relaxed);
+    ACTIVE.store(true, Ordering::Relaxed);
     SPLIT.store(view.is_some(), Ordering::Relaxed);
     if asked_reset != 0 {
         st.pairs[index].reset = [true; 2];
@@ -336,6 +346,7 @@ pub(crate) unsafe fn before(
         reset: None,
         motion: None,
         specular: None,
+        frame_ms: None,
     };
     let kept = st.kept.take();
     let mut path = way(
@@ -343,6 +354,8 @@ pub(crate) unsafe fn before(
         st.step,
         kept.map(|k| k.step),
     );
+    // (A jump of the camera is no sign of that: only the order the pictures come in.)
+    let out_of_turn = path == Way::Anew;
     if let Some(now) = view {
         let own = st.pairs[index].last[side].and_then(|l| l.1);
         match pass(
@@ -360,6 +373,12 @@ pub(crate) unsafe fn before(
                 plan.motion = ngx_resource(params, c"MotionVectors", reversed);
                 ngx_set_resource(params, c"MotionVectors", joined, reversed);
                 plan.specular = drop_specular(st, params, reversed);
+                // Two frames since this DLSS's last picture (as larp-vr tells it).
+                plan.frame_ms = ngx_f32(params, c"FrameTimeDeltaInMsec", reversed)
+                    .filter(|v| v.is_finite() && *v > 0.0);
+                if let Some(ms) = plan.frame_ms {
+                    ngx_set_f32(params, c"FrameTimeDeltaInMsec", ms * 2.0, reversed);
+                }
             }
             // A jump of the camera, or another size: what is kept is of no use.
             Ok(None) if path == Way::Join => path = Way::Anew,
@@ -387,7 +406,7 @@ pub(crate) unsafe fn before(
         TWIN.fetch_add(1, Ordering::Relaxed);
         plan.handle = pair.twin.map_or(handle, |t| t as *const c_void);
     }
-    if view.is_some() && st.watch.note(path == Way::Anew) {
+    if view.is_some() && st.watch.note(out_of_turn) {
         st.give_up(
             "the two eyes' pictures do not come by turns (DLSS had to begin anew too often)",
         );
@@ -396,6 +415,9 @@ pub(crate) unsafe fn before(
         // The last one through here: from the next on nothing is touched.
         for p in &mut st.pairs {
             p.last = [None; 2];
+            if let Some(twin) = p.twin.take() {
+                st.retired.push((twin, RETIRE_AFTER));
+            }
         }
     }
     Some(plan)
@@ -416,6 +438,9 @@ pub(crate) unsafe fn run(
     }
     if let Some(specular) = plan.specular {
         ngx_set_resource(params, c"GBuffer.SpecularMvec", specular, plan.reversed);
+    }
+    if let Some(ms) = plan.frame_ms {
+        ngx_set_f32(params, c"FrameTimeDeltaInMsec", ms, plan.reversed);
     }
     if !succeeded(r) && plan.handle != plan.game {
         crate::guarded("the DLSS hook (dlss_per_eye)", || {
@@ -489,7 +514,30 @@ unsafe fn drop_specular(
     Some(given)
 }
 
+/// Upscalings after which every list that used a DLSS or a texture has run (a few frames are
+/// under way at most).
+const RETIRE_AFTER: u32 = 120;
+
 impl State {
+    /// Called at each upscaling (so inside the engine's NGX lock): releases the second DLSSs
+    /// whose time has come.
+    unsafe fn let_go(&mut self) {
+        if self.retired.is_empty() {
+            return;
+        }
+        let orig = ORIG_RELEASE.load(Ordering::SeqCst);
+        self.retired.retain_mut(|(twin, left)| {
+            *left = left.saturating_sub(1);
+            if *left == 0 && orig != 0 {
+                let orig: ReleaseFn = std::mem::transmute(orig);
+                let r = orig(*twin as *mut c_void);
+                log!("dlss_per_eye: the right eye's DLSS is not used any more: released ({r:#x})");
+                return false;
+            }
+            true
+        });
+    }
+
     fn give_up(&mut self, why: &str) {
         self.failed = true;
         self.kept = None;
@@ -518,7 +566,7 @@ static ORIG_QUERY: AtomicUsize = AtomicUsize::new(0);
 static QUERY_TRIED: AtomicBool = AtomicBool::new(false);
 /// The eyes alternate and have a DLSS each, as of the last picture.
 static SPLIT: AtomicBool = AtomicBool::new(false);
-/// As `State::active`, to be read without the lock.
+/// `State::active`, or a second DLSS still to be released; to be read without the lock.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Offsets handed out shared by the two frames of a pair (for the log).
 pub(crate) static SHARED: AtomicU64 = AtomicU64::new(0);
@@ -616,6 +664,14 @@ unsafe fn ngx_set_i32(params: *const c_void, name: &CStr, value: i32, reversed: 
     }
 }
 
+unsafe fn ngx_set_f32(params: *const c_void, name: &CStr, value: f32, reversed: bool) {
+    type Set = unsafe extern "system" fn(*const c_void, *const c_char, f32);
+    if let Some(f) = method(params, if reversed { 1 } else { 6 }) {
+        let f: Set = std::mem::transmute(f);
+        f(params, name.as_ptr(), value);
+    }
+}
+
 unsafe fn ngx_set_resource(params: *const c_void, name: &CStr, value: *mut c_void, reversed: bool) {
     type Set = unsafe extern "system" fn(*const c_void, *const c_char, *mut c_void);
     if let Some(f) = method(params, if reversed { 6 } else { 1 }) {
@@ -629,13 +685,14 @@ unsafe fn ngx_set_resource(params: *const c_void, name: &CStr, value: *mut c_voi
 /// The frames' places are counted from a point that moves with the camera in whole tiles of this
 /// size (m; vivr `viewport.rs`, `TILE_M`).
 const TILE_M: f64 = 32.0;
-/// A camera that went further than this between two frames (m) jumped.
+/// A camera that went further than this from one frame to the next (m) jumped. (Twice this for two
+/// frames is as far as a distance can be told apart from the next tile's.)
 const JUMP_M: f64 = 8.0;
 
 /// Clip space of the camera `now` to clip space of `then` (row vectors, depth 1 at the near
 /// plane), for points of the world that do not move. `aspect`: the picture's, for a frame without
-/// its own. `None`: the camera jumped.
-fn clip_to_clip(now: &Cam, then: &Cam, aspect: f64) -> Option<[f32; 16]> {
+/// its own; `frames`: how many frames apart the two are. `None`: the camera jumped.
+fn clip_to_clip(now: &Cam, then: &Cam, aspect: f64, frames: u32) -> Option<[f32; 16]> {
     let (a, b) = (now.view_to_world(), then.view_to_world());
     let row = |m: &[f32; 16], i: usize| [0, 1, 2].map(|k| f64::from(m[i * 4 + k]));
     let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -644,7 +701,8 @@ fn clip_to_clip(now: &Cam, then: &Cam, aspect: f64) -> Option<[f32; 16]> {
     for v in &mut moved[..2] {
         *v -= (*v / TILE_M).round() * TILE_M;
     }
-    if dot(moved, moved) > JUMP_M * JUMP_M {
+    let most = JUMP_M * f64::from(frames);
+    if dot(moved, moved) > most * most {
         return None;
     }
     // (1 / tan across, 1 / tan up, and depth = b / distance - a.)
@@ -699,7 +757,7 @@ cbuffer C : register(b0) {
     row_major float4x4 to_before;
     uint2 size;
     float2 scale;   // the motion's units to pixels
-    float2 grid;    // this picture's offset inside the pixel less the one's before
+    float2 grid;    // the offset inside the pixel of the picture before less this one's
     uint join;
     uint unused;
 };
@@ -813,6 +871,8 @@ struct Gpu {
     /// The motion (pixels) and depth kept: the last picture's first, then the one to write.
     keep: Vec<ID3D12Resource>,
     size: (u32, u32),
+    /// Textures of sizes before, and the picture they were last used in.
+    old: Vec<(usize, Vec<ID3D12Resource>)>,
     next: usize,
 }
 
@@ -895,7 +955,7 @@ unsafe fn pass(
     let fresh = gpu.ensure(width, height)?;
     let ways = match (own, kept) {
         (Some(own), Some(k)) if join && !fresh && k.render == render => {
-            clip_to_clip(now, &own, aspect).zip(clip_to_clip(now, &k.cam, aspect))
+            clip_to_clip(now, &own, aspect, 2).zip(clip_to_clip(now, &k.cam, aspect, 1))
         }
         _ => None,
     };
@@ -904,8 +964,10 @@ unsafe fn pass(
         to_before: ways.map_or([0.0; 16], |w| w.1),
         size: render,
         scale,
+        // (A point is drawn at its place plus the offset, as the game's projection and vodka's
+        // `jitter_pixels` have it; the motion has no offsets in it.)
         grid: kept.map_or([0.0; 2], |k| {
-            [jitter[0] - k.jitter[0], jitter[1] - k.jitter[1]]
+            [k.jitter[0] - jitter[0], k.jitter[1] - jitter[1]]
         }),
         join: u32::from(ways.is_some()),
         unused: 0,
@@ -1015,19 +1077,23 @@ impl Gpu {
             joined: Vec::new(),
             keep: Vec::new(),
             size: (0, 0),
+            old: Vec::new(),
             next: 0,
         })
     }
 
     /// Our textures at this size; whether they are new (nothing kept in them).
     unsafe fn ensure(&mut self, width: u32, height: u32) -> Result<bool, String> {
+        let next = self.next;
+        self.old
+            .retain(|(at, _)| next.wrapping_sub(*at) < RETIRE_AFTER as usize);
         if self.size == (width, height) && self.keep.len() == 2 {
             return Ok(false);
         }
-        // Lists not yet run may still use the old ones: kept rather than freed under the card
-        // (a size change happens a few times a run).
-        std::mem::forget(std::mem::take(&mut self.joined));
-        std::mem::forget(std::mem::take(&mut self.keep));
+        // Lists not yet run may still use the old ones: kept for some pictures more.
+        let mut old = std::mem::take(&mut self.joined);
+        old.append(&mut self.keep);
+        self.old.push((self.next, old));
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             ..Default::default()
