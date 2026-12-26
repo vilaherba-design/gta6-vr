@@ -47,6 +47,7 @@ mod render;
 mod rumble;
 mod shm;
 mod titleui;
+mod turnwide;
 mod view;
 mod wheel;
 mod xr;

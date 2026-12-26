@@ -39,6 +39,9 @@ pub(crate) struct Config {
     pub square_view: bool,
     /// How much wider than that (1: just that), for the head's turns.
     pub square_margin: f32,
+    /// (0.5.52) In a turn of the head to a side, wider still: by what the head turns in this long
+    /// (ms, about what a picture takes to the eyes). 0: never.
+    pub square_turn_ms: f32,
     /// Vertical field of view asked of the game, degrees; 0: the headset's, times `fov_margin`.
     pub fov_v_deg: f32,
     pub fov_margin: f32,
@@ -209,6 +212,7 @@ impl Config {
         fov_v_deg: 0.0,
         square_view: true,
         square_margin: 1.2,
+        square_turn_ms: 80.0,
         fov_margin: 1.10,
         image_scale: 1.0,
         fov_horizontal: false,
@@ -378,6 +382,9 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "square_view" | "vista_cuadrada" => parse_bool(v).map(|x| c.square_view = x).is_some(),
             "square_margin" => parse_f32(v, 1.0, 1.5)
                 .map(|x| c.square_margin = x)
+                .is_some(),
+            "square_turn_ms" => parse_f32(v, 0.0, 200.0)
+                .map(|x| c.square_turn_ms = x)
                 .is_some(),
             "fov_margin" => parse_f32(v, 0.8, 1.5).map(|x| c.fov_margin = x).is_some(),
             "image_scale" => parse_f32(v, 0.5, 2.0).map(|x| c.image_scale = x).is_some(),
@@ -669,9 +676,10 @@ pub(crate) fn load(first: bool) {
         if runtime.is_empty() { "(the system's)" } else { runtime.as_str() }
     );
     crate::log!(
-        "settings (0.5.51): square_view={} square_margin={}",
+        "settings (0.5.52): square_view={} square_margin={} square_turn_ms={}",
         c.square_view,
-        c.square_margin
+        c.square_margin,
+        c.square_turn_ms
     );
     crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
 }

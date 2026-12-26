@@ -169,7 +169,7 @@ struct Session
     ID3D12CommandQueue *queue = nullptr;
     UINT w, h, rw, rh;
     DXGI_FORMAT fmt;
-    float prevX = 0, prevY = 0, prevFov = 0;
+    float prevX = 0, prevY = 0, prevFov = 0, prevAspect = 0;
     UINT64 seq = 0;
     int eye = -1;
     Resource *result = nullptr;
@@ -322,7 +322,8 @@ extern "C" int vivr_pd_warp(ID3D12Device *device, ID3D12CommandQueue *queue, Lis
         setView(cam.dest, other, proj);
         cam.ui = cam.src;
         auto &f = s.inputs[eye];
-        bool continuous = s.eye == 1 - eye && seq == s.seq + 1 && fabsf(fov - s.prevFov) < .01f;
+        bool continuous = s.eye == 1 - eye && seq == s.seq + 1 && fabsf(fov - s.prevFov) < .01f &&
+                          fabsf(aspect - s.prevAspect) < .01f; // (0.5.52: the view widens in a turn.)
         const float dx = continuous && jittered ? s.prevX - jx : 0;
         const float dy = continuous && jittered ? s.prevY - jy : 0;
         s.prepare.record(device, list, depth, motion, df, mv, f, rw, rh, color, fmt, w, h, jx, jy, scaleX, scaleY, dx,
@@ -349,6 +350,7 @@ extern "C" int vivr_pd_warp(ID3D12Device *device, ID3D12CommandQueue *queue, Lis
         s.prevX = jx;
         s.prevY = jy;
         s.prevFov = fov;
+        s.prevAspect = aspect;
         s.seq = seq;
         s.eye = eye;
         s.result = *out = s.filled.tex;

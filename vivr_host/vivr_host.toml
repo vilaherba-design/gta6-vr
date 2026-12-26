@@ -31,6 +31,12 @@ square_view = true
 # your head fast; less = sharper.
 square_margin = 1.2
 
+# While you turn your head to a side the game draws wider still, so that no black shows at the edge:
+# by as much as the head turns in this many milliseconds (about what a picture takes to reach your
+# eyes). The view is back to the usual one just after the turn. 0 = never wider. It needs vivr
+# 0.9.191 or later. (0 to 200)
+square_turn_ms = 80
+
 # true if the game's field of view number turns out to be the horizontal one.
 fov_horizontal = false
 

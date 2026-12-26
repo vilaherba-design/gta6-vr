@@ -45,6 +45,8 @@ use crate::{depth, larpui, log, manifest, pad, shm, DISABLED};
 const HISTORY: usize = 512;
 /// The mod clamps the field of view it is asked for to this (degrees).
 const GAME_FOV_MIN: f32 = 60.0;
+/// (0.5.52) The widest shape asked of the game: vivr takes them up to 2.6 (viewport.rs).
+const SHAPE_MOST: f32 = 2.5;
 const GAME_FOV_MAX: f32 = 120.0;
 /// Pictures in a row that must agree before the view changes between VR and the flat screen.
 const MODE_STREAK: u32 = 3;
@@ -653,6 +655,8 @@ struct Session<'a> {
     /// the picture is around the head with the interface out of it.
     square: f32,
     square_ok: bool,
+    /// (0.5.52) Wider while the head turns (`square_turn_ms`).
+    turn_wide: crate::turnwide::TurnWide,
     pose_published: bool,
     last_head_seq: u32,
     /// (0.5.18) The head pose given to the game, smoothed (`head_filter`).
@@ -867,6 +871,7 @@ impl<'a> Session<'a> {
             game_fov_deg: 0.0,
             square: 0.0,
             square_ok: false,
+            turn_wide: crate::turnwide::TurnWide::default(),
             pose_published: false,
             last_head_seq: 0,
             head_filter: crate::headfilter::HeadFilter::default(),
@@ -1189,6 +1194,7 @@ impl<'a> Session<'a> {
         head: Option<Pose>,
         placed: bool,
         eyes: Option<(f32, f32, f32)>,
+        at: xr::Time,
     ) {
         let wanted = if cfg.fov_v_deg > 0.0 {
             cfg.fov_v_deg
@@ -1230,7 +1236,22 @@ impl<'a> Session<'a> {
                     half_v.tan()
                 );
             }
-            let half_h = (half_v.tan() * square.unwrap_or(16.0 / 9.0)).atan();
+            // (0.5.52) Wider while the head turns: the picture must still cover the eyes when it
+            // gets to them. (Not in the log above: it would be a line at each turn.)
+            let shape = match (square, eyes) {
+                (Some(usual), Some((_, _, side))) => {
+                    let tv = half_v.tan();
+                    self.turn_wide
+                        .step(head, at.as_nanos(), side, usual * tv, cfg.square_turn_ms)
+                        .min(SHAPE_MOST * tv)
+                        / tv
+                }
+                _ => {
+                    self.turn_wide.reset();
+                    16.0 / 9.0
+                }
+            };
+            let half_h = (half_v.tan() * shape).atan();
             fov = [-half_h, half_h, half_v, -half_v];
             flags |= shm::FLAG_FOV;
         }
@@ -2400,7 +2421,7 @@ impl<'a> Session<'a> {
         if let Some((ipd, _, _)) = eyes {
             self.ipd = ipd;
         }
-        self.publish(&cfg, head, placed, eyes);
+        self.publish(&cfg, head, placed, eyes, ahead);
         // (0.5.18) `aim_eye`: while aiming the parallax goes to the other eye over 120 ms (idea from
         // larp-vr's aiming eye, GPL-3.0, github.com/egaliTechnology/larp-vr, vrstereo.hlsl).
         {
@@ -2913,6 +2934,14 @@ impl<'a> Session<'a> {
                         f.map_or(0, |f| f.eye)
                     );
                 }
+            }
+            if self.square != 0.0 {
+                log!(
+                    "stats: view shape: {:.3}, wider in a turn of the head {} times so far; last picture {:.3}",
+                    self.square,
+                    self.turn_wide.times,
+                    self.shown.as_ref().map_or(0.0, |s| s.aspect)
+                );
             }
             if cfg.puredark {
                 log!(
