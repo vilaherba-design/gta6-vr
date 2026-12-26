@@ -373,6 +373,21 @@ fn own_matrix(m: [f32; 16], axes: &[[f32; 3]; 3], eye: [f32; 3]) -> Option<([f32
     Some((out, deg, libm::sqrtf(x * x + y * y + z * z)))
 }
 
+/// The place the frames are counted from moves with the camera on the screen, in whole tiles (seen
+/// in the game, 26-12-2026: a jump of 32.00 m in x as the camera changed).
+const TILE_M: f32 = 32.0;
+
+/// `eye` counted from where this frame is: the game's camera, at `game`, is taken to be within
+/// half a tile of the character on each axis (with the wheel open it is the one behind them).
+fn same_tile(eye: f32, game: f32) -> f32 {
+    let by = libm::roundf((game - eye) / TILE_M) * TILE_M;
+    if by.is_finite() {
+        eye + by
+    } else {
+        eye
+    }
+}
+
 /// Puts our view on the frame. Returns the pose it was made with, or `None` with nothing changed.
 ///
 /// # Safety
@@ -387,6 +402,7 @@ unsafe fn put_own(frame: usize) -> Option<u32> {
     let eye = at + r * o.off[0] + f * o.off[1] + u * o.off[2];
     let eye = [eye.x - o.origin[0], eye.y - o.origin[1], eye.z];
     let m = core::ptr::read_unaligned(frame as *const [f32; 16]);
+    let eye = [same_tile(eye[0], m[12]), same_tile(eye[1], m[13]), eye[2]];
     let (out, deg, far) = own_matrix(m, &o.axes, eye)?;
     let ours = (0..12).all(|k| {
         let v = m[k / 3 * 4 + k % 3].to_bits();
@@ -1173,6 +1189,16 @@ mod tests {
         game[0] = 0.5;
         assert!(own_matrix(game, &axes, [0.0; 3]).is_none());
         assert!(own_matrix(ident(), &[[0.0; 3]; 3], [0.0; 3]).is_none());
+    }
+
+    #[test]
+    fn our_own_view_is_counted_from_where_the_frame_is() {
+        // As seen: the character at -27.87, the game's camera a few metres off, a tile further.
+        assert!((same_tile(-27.87, 7.5) - 4.13).abs() < 1e-3);
+        assert!((same_tile(-1.80, -30.0) - -33.80).abs() < 1e-3);
+        // The same tile: nothing changes.
+        assert_eq!(same_tile(25.71, 21.0), 25.71);
+        assert_eq!(same_tile(25.71, f32::NAN), 25.71);
     }
 
     #[test]
