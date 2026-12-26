@@ -294,12 +294,13 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
         (wrong, worst)
     };
     let (wrong, worst) = judge(&joined_with(1.0));
-    let (turned, _) = judge(&joined_with(-1.0));
+    let (_, turned) = judge(&joined_with(-1.0));
     assert!(wrong * 1000 <= W * H, "{wrong} pixels wrong, worst {worst}");
-    // The offsets inside the pixel are taken the right way round.
+    // The offsets inside the pixel are taken the right way round: the other way the edges are off
+    // (by a part of a pixel: 0.30 against 0.04 on Windows' software device).
     assert!(
-        wrong < turned,
-        "{wrong} wrong, the other way round {turned}"
+        worst < 0.1 && worst * 2.0 < turned,
+        "worst {worst}, the other way round {turned}"
     );
 }
 
