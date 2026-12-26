@@ -24,7 +24,7 @@ How to turn VR on, set it up and play. To install the mod, see the
 
 ## The launcher (VODKA)
 
-`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It works with `vodka.exe` and
+`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA (except DLSS 5, below). It works with `vodka.exe` and
 `vodka-continued.exe`. It comes in English and
 Spanish, following Windows.
 
@@ -39,6 +39,9 @@ Spanish, following Windows.
   page). The choice is applied each time you press Play.
 - **Other mods:** also load the mods in VODKA's own `mods` folder. Take any older `vivr` files out of
   it first.
+- **DLSS 5:** if it is on in VODKA, the launcher turns it off for that VR session only. It puts the setting
+  back as soon as the game has read it; if something closes badly before that, it does so the next time you
+  open the launcher. To keep it on in VR too, set `"dlss5": true` in `gta6-vr.json` with the launcher closed.
 
 ## Turning VR on
 

@@ -1,8 +1,10 @@
-//! Launcher of the GTA VI VR mod (vivr) on VODKA. Changes nothing in VODKA or the game.
+//! Launcher of the GTA VI VR mod (vivr) on VODKA. Changes nothing in VODKA or the game, except DLSS 5 while the
+//! game starts (`dlss5.rs`), which it puts back.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bajar;
 mod config;
+mod dlss5;
 mod estado;
 mod idioma;
 mod jugar;
@@ -241,15 +243,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 v.set_mensaje(format!("{} {e}", t("No he podido escribir los ajustes del mod:", "Could not write the mod's settings:")).into());
                 return;
             }
+            let dlss5 = if a.ajustes.dlss5 {
+                dlss5::reponer(&a.casa)
+            } else {
+                dlss5::apagar(&a.casa, &a.ajustes.vodka.join("data"))
+            };
             match jugar::arrancar(&a.ajustes, &a.mods(), &a.registro()) {
                 Ok(p) => {
                     a.juego = Some(p);
                     v.set_jugando(true);
-                    v.set_mensaje(t("Abriendo el juego. Al empezar prepara la imagen y puede tardar varios minutos: no lo cierres.", "Opening the game. It prepares the picture first and that can take several minutes: do not close it.").into());
+                    // Not a reason to stay without playing: DLSS 5 only makes VR slower.
+                    v.set_mensaje(match dlss5 {
+                        Ok(()) => t("Abriendo el juego. Al empezar prepara la imagen y puede tardar varios minutos: no lo cierres.", "Opening the game. It prepares the picture first and that can take several minutes: do not close it.").into(),
+                        Err(e) => format!("{} {e}", t("Abriendo el juego, pero no he podido cambiar el ajuste de DLSS 5:", "Opening the game, but the DLSS 5 setting could not be changed:")).into(),
+                    });
                 }
-                Err(e) => v.set_mensaje(format!("{} {e}", t("No he podido abrir el juego:", "Could not open the game:")).into()),
+                Err(e) => {
+                    let _ = dlss5::reponer(&a.casa);
+                    v.set_mensaje(format!("{} {e}", t("No he podido abrir el juego:", "Could not open the game:")).into());
+                }
             }
         });
+    }
+
+    // What a session that ended badly left changed.
+    {
+        let a = app.borrow();
+        dlss5::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
     }
 
     // `GTA6-VR.exe --jugar`: starts the game without a click (for a shortcut).
@@ -287,10 +307,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     .into(),
                 );
             }
+            let jugando = a.juego.is_some();
+            dlss5::vigilar(&a.casa, &a.registro(), || {
+                jugando || sistema::vodka_abierto()
+            });
             if a.juego.is_none() {
                 pintar(&v, &a);
             }
         });
     }
-    v.run()
+    let r = v.run();
+    // Window closed while the game was still starting: without a window, until DLSS 5 is back as it was.
+    let a = app.borrow();
+    while dlss5::pendiente(&a.casa) && sistema::vodka_abierto() {
+        dlss5::vigilar(&a.casa, &a.registro(), || true);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    dlss5::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
+    r
 }

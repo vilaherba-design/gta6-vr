@@ -16,11 +16,12 @@ Cómo activar la VR, ajustarla y jugar con el mod. Para instalarlo, mira el
 
 ## El lanzador (VODKA)
 
-`GTA6-VR.exe` abre el juego con lo que necesita la VR, sin cambiar nada en VODKA. Vale para `vodka.exe` y para `vodka-continued.exe`. Sale en español si tu Windows está en español.
+`GTA6-VR.exe` abre el juego con lo que necesita la VR, sin cambiar nada en VODKA salvo el DLSS 5 (abajo). Vale para `vodka.exe` y para `vodka-continued.exe`. Sale en español si tu Windows está en español.
 
 - **Verde, amarillo, rojo:** listo, se puede jugar pero falta algo, o hay algo que arreglar antes.
 - **3D normal:** una imagen para los dos ojos, con la profundidad calculada a partir de ella.
 - **3D de ojos alternos (experimental):** el juego dibuja un ojo cada vez y la profundidad es más real. Va más fluido con el complemento de PureDark, que se descarga desde el propio lanzador.
+- **DLSS 5:** si lo tienes encendido en VODKA, el lanzador lo apaga solo para esa partida en VR. Vuelve a encender el ajuste en cuanto el juego lo ha leído, y si algo se cierra de golpe antes, lo hace al abrir otra vez el lanzador. Para dejarlo encendido también en VR, pon `"dlss5": true` en `gta6-vr.json` con el lanzador cerrado.
 
 ## Activar la VR
 
