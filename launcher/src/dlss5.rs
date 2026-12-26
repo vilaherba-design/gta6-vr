@@ -4,7 +4,7 @@
 //! it reads once, when the game starts. So the key is set to `off` just before starting and put back as soon as
 //! VODKA's log says that it has read the file, or when the game has closed. What has to be put back is written
 //! to `dlss5-pendiente.json` first: if the launcher, the game or the PC stops in between, the next run of the
-//! launcher does it.
+//! launcher does it. If the game restarts itself later on, the new one reads the user's own value again.
 
 use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
@@ -52,25 +52,54 @@ fn con_valor(texto: &str, valor: &str) -> Option<String> {
     Some(format!("{}{valor}{}", &texto[..r.start], &texto[r.end..]))
 }
 
-/// Writes a file through another one beside it, so that a cut never leaves it half written.
-fn escribir(archivo: &Path, texto: &str) -> io::Result<()> {
+/// Writes a file through another one beside it, so that a cut never leaves it half written. With `antes`, only
+/// if the file still says that: VODKA's own change made meanwhile is not lost.
+fn escribir(archivo: &Path, antes: Option<&str>, texto: &str) -> io::Result<()> {
+    // The process number: two launchers never write to the same one.
     let mut nombre = archivo.as_os_str().to_owned();
-    nombre.push(".gta6vr");
+    nombre.push(format!(".{}.gta6vr", std::process::id()));
     let nuevo = PathBuf::from(nombre);
-    let r = std::fs::File::create(&nuevo)
-        .and_then(|mut f| {
-            f.write_all(texto.as_bytes())?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&nuevo, archivo));
+    let r = (|| {
+        let mut f = std::fs::File::create(&nuevo)?;
+        f.write_all(texto.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        if antes.is_some_and(|a| std::fs::read_to_string(archivo).ok().as_deref() != Some(a)) {
+            return Err(io::Error::other("the file changed while saving"));
+        }
+        std::fs::rename(&nuevo, archivo)
+    })();
     if r.is_err() {
         let _ = std::fs::remove_file(&nuevo);
     }
     r
 }
 
+fn anotar(casa: &Path, cambios: &[Cambio]) -> io::Result<()> {
+    let texto = serde_json::to_string_pretty(cambios).map_err(io::Error::other)?;
+    escribir(&nota(casa), None, &texto)
+}
+
+/// What the note says. One that cannot be understood is put aside: it must not block every later session.
+fn anotado(casa: &Path) -> io::Result<Vec<Cambio>> {
+    let nota = nota(casa);
+    let texto = match std::fs::read(&nota) {
+        Ok(t) => t,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&texto) {
+        Ok(c) => Ok(c),
+        Err(_) => {
+            std::fs::rename(&nota, nota.with_extension("mal"))?;
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Whether there is something that can be put back now.
 pub fn pendiente(casa: &Path) -> bool {
-    nota(casa).is_file()
+    nota(casa).is_file() && anotado(casa).is_ok_and(|c| c.iter().any(|c| c.archivo.is_file()))
 }
 
 /// Turns DLSS 5 off in the settings of every title in VODKA's `data` that has it on.
@@ -82,11 +111,15 @@ pub fn apagar(casa: &Path, datos: &Path) -> io::Result<()> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let mut cambios = Vec::new();
-    let mut nuevos = Vec::new();
+    // Files that are not there now (another disk, a moved folder) stay in the note.
+    let mut cambios = anotado(casa)?;
+    let mut textos = Vec::new();
     for carpeta in carpetas {
-        let archivo = carpeta?.path().join("settings.ini");
-        if !archivo.is_file() {
+        let carpeta = carpeta?;
+        let archivo = carpeta.path().join("settings.ini");
+        // `00000000` is where VODKA kept a title without a number. It may copy that file to the title's folder
+        // when it starts, and the copy would keep the `off`.
+        if carpeta.file_name() == "00000000" || !archivo.is_file() {
             continue;
         }
         let texto = std::fs::read_to_string(&archivo)?;
@@ -98,16 +131,21 @@ pub fn apagar(casa: &Path, datos: &Path) -> io::Result<()> {
         {
             continue;
         }
-        nuevos.extend(con_valor(&texto, "off"));
-        cambios.push(Cambio { archivo, valor });
+        if let Some(nuevo) = con_valor(&texto, "off") {
+            cambios.retain(|c| c.archivo != archivo);
+            cambios.push(Cambio {
+                archivo: archivo.clone(),
+                valor,
+            });
+            textos.push((archivo, texto, nuevo));
+        }
     }
-    if cambios.is_empty() {
+    if textos.is_empty() {
         return Ok(());
     }
-    let texto = serde_json::to_string_pretty(&cambios).map_err(io::Error::other)?;
-    escribir(&nota(casa), &texto)?;
-    for (c, nuevo) in cambios.iter().zip(&nuevos) {
-        if let Err(e) = escribir(&c.archivo, nuevo) {
+    anotar(casa, &cambios)?;
+    for (archivo, antes, nuevo) in &textos {
+        if let Err(e) = escribir(archivo, Some(antes), nuevo) {
             let _ = reponer(casa);
             return Err(e);
         }
@@ -115,28 +153,42 @@ pub fn apagar(casa: &Path, datos: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Puts back what [`apagar`] changed. On an error the note stays, to try again later.
+fn reponer_uno(c: &Cambio) -> io::Result<()> {
+    let ahora = std::fs::read_to_string(&c.archivo)?;
+    // Any other value was chosen meanwhile in the game's menu: it stays.
+    let apagado = donde(&ahora).is_some_and(|r| ahora[r].eq_ignore_ascii_case("off"));
+    match con_valor(&ahora, &c.valor) {
+        Some(nuevo) if apagado => escribir(&c.archivo, Some(&ahora), &nuevo),
+        _ => Ok(()),
+    }
+}
+
+/// Puts back what [`apagar`] changed. What fails stays in the note, to try again later; a file that is not
+/// there is not an error.
 pub fn reponer(casa: &Path) -> io::Result<()> {
-    let nota = nota(casa);
-    let texto = match std::fs::read_to_string(&nota) {
-        Ok(t) => t,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let cambios: Vec<Cambio> = serde_json::from_str(&texto).map_err(io::Error::other)?;
-    for c in cambios {
-        let ahora = match std::fs::read_to_string(&c.archivo) {
-            Ok(t) => t,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
+    let cambios = anotado(casa)?;
+    if cambios.is_empty() {
+        return match std::fs::remove_file(nota(casa)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         };
-        // Any other value was chosen meanwhile in the game's menu: it stays.
-        let apagado = donde(&ahora).is_some_and(|r| ahora[r].eq_ignore_ascii_case("off"));
-        if let (true, Some(nuevo)) = (apagado, con_valor(&ahora, &c.valor)) {
-            escribir(&c.archivo, &nuevo)?;
+    }
+    let mut quedan = Vec::new();
+    let mut fallo = Ok(());
+    for c in &cambios {
+        if let Err(e) = reponer_uno(c) {
+            quedan.push(c.clone());
+            if e.kind() != ErrorKind::NotFound {
+                fallo = Err(e);
+            }
         }
     }
-    std::fs::remove_file(nota)
+    if quedan.is_empty() {
+        std::fs::remove_file(nota(casa))?;
+    } else if quedan != cambios {
+        anotar(casa, &quedan)?;
+    }
+    fallo
 }
 
 /// Whether VODKA's log already has the line it writes after reading `settings.ini`:
@@ -258,6 +310,48 @@ mod tests {
         vigilar(&casa, &registro, || false);
         assert_eq!((pendiente(&casa), lee(&ini).as_str()), (false, INI));
         vigilar(&casa, &registro, || panic!("nothing to put back"));
+        std::fs::remove_dir_all(&casa).unwrap();
+    }
+
+    #[test]
+    fn un_archivo_que_falla_no_frena_a_los_demas() {
+        let (casa, datos, ini) = montar("fallos", INI);
+        let otro = datos.join("0000BEEF").join("settings.ini");
+        std::fs::create_dir_all(otro.parent().unwrap()).unwrap();
+        std::fs::write(&otro, INI).unwrap();
+        apagar(&casa, &datos).unwrap();
+        // One cannot be read, the other goes back; the note keeps the first.
+        std::fs::write(&otro, [0xff, 0xfe, 0]).unwrap();
+        assert!(reponer(&casa).is_err());
+        assert_eq!((pendiente(&casa), lee(&ini).as_str()), (true, INI));
+        // It is not there for now: nothing to wait for, and another session can start.
+        let lejos = casa.join("away");
+        std::fs::write(&otro, INI.replace("= on ;", "= off ;")).unwrap();
+        std::fs::rename(&otro, &lejos).unwrap();
+        assert!(!pendiente(&casa));
+        apagar(&casa, &datos).unwrap();
+        reponer(&casa).unwrap();
+        assert_eq!(lee(&ini), INI);
+        std::fs::rename(&lejos, &otro).unwrap();
+        assert!(pendiente(&casa));
+        reponer(&casa).unwrap();
+        assert_eq!((pendiente(&casa), lee(&otro).as_str()), (false, INI));
+        // A broken note is put aside.
+        std::fs::write(nota(&casa), "{").unwrap();
+        apagar(&casa, &datos).unwrap();
+        reponer(&casa).unwrap();
+        assert_eq!((nota(&casa).exists(), lee(&ini).as_str()), (false, INI));
+        std::fs::remove_dir_all(&casa).unwrap();
+    }
+
+    #[test]
+    fn la_carpeta_sin_numero_no_se_toca() {
+        let (casa, datos, _) = montar("sin-numero", "hdr = on\n");
+        let cero = datos.join("00000000").join("settings.ini");
+        std::fs::create_dir_all(cero.parent().unwrap()).unwrap();
+        std::fs::write(&cero, INI).unwrap();
+        apagar(&casa, &datos).unwrap();
+        assert_eq!((pendiente(&casa), lee(&cero).as_str()), (false, INI));
         std::fs::remove_dir_all(&casa).unwrap();
     }
 }
