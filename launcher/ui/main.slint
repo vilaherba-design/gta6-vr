@@ -57,9 +57,9 @@ component Boton inherits Rectangle {
 export component Ventana inherits Window {
     title: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR";
     preferred-width: 700px;
-    preferred-height: 770px;
+    preferred-height: 700px;
     min-width: 600px;
-    min-height: 760px;
+    min-height: 690px;
     background: Tono.fondo;
     default-font-family: "Segoe UI";
 
@@ -90,8 +90,8 @@ export component Ventana inherits Window {
     init => { Palette.color-scheme = ColorScheme.dark; }
 
     VerticalLayout {
-        padding: 28px;
-        spacing: 18px;
+        padding: 22px;
+        spacing: 14px;
 
         HorizontalLayout {
             Text { text: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR"; color: Tono.texto; font-size: 28px; font-weight: 700; }
@@ -105,7 +105,7 @@ export component Ventana inherits Window {
             VerticalLayout {
                 padding-top: 6px; padding-bottom: 6px; padding-left: 18px; padding-right: 18px;
                 for f[i] in root.filas: Rectangle {
-                    height: 50px;
+                    height: 42px;
                     if i > 0: Rectangle { y: 0; height: 1px; background: Tono.borde; }
                     HorizontalLayout {
                         spacing: 14px;
@@ -162,7 +162,7 @@ export component Ventana inherits Window {
                 padding-left: 128px;
                 Text {
                     text: root.perfil == 0
-                        ? (Idioma.es ? "La imagen más nítida, a 3840x2160." : "The sharpest picture, at 3840x2160.")
+                        ? (Idioma.es ? "La imagen tal como la tienes en el juego." : "The picture as you have it in the game.")
                         : (Idioma.es ? "El juego dibuja una imagen más pequeña, a 2880x1920: algo más blanda, con más fps." : "The game draws a smaller picture, at 2880x1920: a little softer, with more fps.");
                     color: Tono.suave; font-size: 13px; wrap: word-wrap;
                 }

@@ -21,8 +21,8 @@
 //!    made too, unless the panel is in the headset (then the picture goes without the HUD).
 //!
 //! On the host's side (the real Direct3D 12 device): the clear of our texture carries a colour
-//! no title uses ([`MAGIC`]); the hook of `ClearRenderTargetView`, with the view the runtime made
-//! just before it on the same thread (`CreateRenderTargetView`), names our texture's host
+//! no title uses ([`MAGIC`]); the hook of `ClearRenderTargetView`, with the views the runtime made
+//! on the same thread (`CreateRenderTargetView`), names our texture's host
 //! resource. `larpui::latest` hands it to the capture like the one larp's patch hands over.
 //!
 //! (0.5.53) With an output other than 3840x2160 the runtime has the title draw its interface as a
@@ -500,7 +500,10 @@ unsafe extern "system" fn hook_create_device(
     let hr = orig(adapter, params, iid, out);
     if hr.is_ok() && !out.is_null() && !(*out).is_null() {
         let device = *out;
-        NEWER.store(!iid.is_null() && *iid == IID_DEVICE_NEWER, Ordering::SeqCst);
+        // (Never back to false: the runtime does not go back either.)
+        if !iid.is_null() && *iid == IID_DEVICE_NEWER {
+            NEWER.store(true, Ordering::SeqCst);
+        }
         crate::guarded("the title device hook", || on_device(device));
     }
     hr
@@ -1035,9 +1038,19 @@ fn plane_of_view(handle: u64) -> Option<usize> {
 
 /// View `handle` was made, of the interface plane's buffer `of` or of something else.
 fn note_plane_view(handle: u64, of: Option<usize>) {
-    let known = PLANE_VIEWS
-        .iter()
-        .find(|v| v.0.load(Ordering::Acquire) == handle);
+    let find = || {
+        PLANE_VIEWS
+            .iter()
+            .find(|v| v.0.load(Ordering::Acquire) == handle)
+    };
+    // The usual view, of something else and never the plane's: no lock.
+    if of.is_none() && find().is_none() {
+        return;
+    }
+    // One writer at a time: the title makes views on several threads.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _g = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let known = find();
     match (known, of) {
         (Some(v), Some(k)) => v.1.store(k, Ordering::Release),
         (Some(v), None) => v.0.store(0, Ordering::Release),
@@ -1108,10 +1121,14 @@ unsafe fn take_plane(planes: &[Plane]) -> Option<usize> {
     let resource = *planes[1 - picture].resources;
     COMPOSITES.fetch_add(1, Ordering::Relaxed);
     let k = plane_of(resource as usize).or_else(|| new_plane(resource))?;
-    if PLANES[k].host.load(Ordering::Acquire) == 0 {
+    // All of its buffers or none: with only one of them the HUD would blink in the picture.
+    if PLANES
+        .iter()
+        .any(|p| p.title.load(Ordering::Acquire) != 0 && p.host.load(Ordering::Acquire) == 0)
+    {
         static TRIES: AtomicU32 = AtomicU32::new(0);
         if TRIES.fetch_add(1, Ordering::Relaxed) == 600 {
-            log!("ui: 600 pictures and the HUD plane's buffer {k} is not found on the host: the HUD stays in the picture");
+            log!("ui: 600 pictures and the HUD plane's buffers are not all found on the host: the HUD stays in the picture");
         }
         return None;
     }
@@ -1189,6 +1206,18 @@ unsafe fn plane_found(k: usize, resource: usize) {
         PLANE_HOLDS.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(r.clone());
         p.host.store(resource, Ordering::Release);
         log!("ui: the HUD plane's buffer {k} found on the host ({resource:#x}): the HUD goes to the panel");
+    }
+}
+
+/// The runtime's resource of our own texture, named by its clear.
+unsafe fn ours_found(resource: usize) {
+    if HOST_RAW.load(Ordering::Acquire) == resource {
+        return;
+    }
+    if let Some(r) = ID3D12Resource::from_raw_borrowed(&(resource as *mut c_void)) {
+        *HOST_TEXTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
+        HOST_RAW.store(resource, Ordering::Release);
+        log!("ui: our HUD texture found on the host ({resource:#x}): the HUD goes to the panel");
     }
 }
 
@@ -1312,9 +1341,46 @@ unsafe fn ensure_ours(target: This) -> Option<Ours> {
 
 // --- The host's device ----------------------------------------------------------------------------------
 
+/// Views remembered per thread: more than the runtime keeps for one (64, and 8 for passing use).
+const HOST_VIEWS: usize = 128;
+
+/// The render target views the runtime made on a thread: handle and resource, and the next place.
+/// (0.5.53) All of them, not only the last: the runtime makes a view once and uses it again, so
+/// the clear that names a resource may come long after its view was made.
+struct HostViews {
+    made: [(usize, usize); HOST_VIEWS],
+    next: usize,
+}
+
+impl HostViews {
+    const fn new() -> Self {
+        Self {
+            made: [(0, 0); HOST_VIEWS],
+            next: 0,
+        }
+    }
+
+    /// A view made at `handle`, over whatever was there.
+    fn note(&mut self, handle: usize, resource: usize) {
+        if let Some(v) = self.made.iter_mut().find(|v| v.0 == handle) {
+            v.1 = resource;
+            return;
+        }
+        self.made[self.next] = (handle, resource);
+        self.next = (self.next + 1) % HOST_VIEWS;
+    }
+
+    /// The resource the view at `handle` shows (`None`: not made on this thread, or of nothing).
+    fn resource(&self, handle: usize) -> Option<usize> {
+        self.made
+            .iter()
+            .find(|v| v.0 == handle && v.1 != 0)
+            .map(|v| v.1)
+    }
+}
+
 thread_local! {
-    /// The last render target view the runtime made on this thread: handle, resource.
-    static LAST_VIEW: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    static VIEWS_MADE: RefCell<HostViews> = const { RefCell::new(HostViews::new()) };
 }
 
 /// The host device the swap chain is made on: its render target views and clears are watched.
@@ -1371,7 +1437,7 @@ unsafe extern "system" fn hook_host_create_rtv(
 ) {
     let orig: HostCreateRtv = std::mem::transmute(S_HOST_CREATE_RTV.original(table_of(this)));
     orig(this, resource, desc, handle);
-    LAST_VIEW.set((handle, resource as usize));
+    VIEWS_MADE.with_borrow_mut(|v| v.note(handle, resource as usize));
 }
 
 unsafe extern "system" fn hook_host_clear_rtv(
@@ -1385,19 +1451,14 @@ unsafe extern "system" fn hook_host_clear_rtv(
     if !color.is_null() {
         let c = std::slice::from_raw_parts(color, 4);
         if let Some(of) = magic_of([0, 1, 2, 3].map(|i| c[i].to_bits())) {
-            let (h, resource) = LAST_VIEW.get();
-            if h == handle && resource != 0 && of > 0 {
-                plane_found(of - 1, resource);
-            } else if h == handle && resource != 0 && HOST_RAW.load(Ordering::Acquire) != resource {
-                if let Some(r) = ID3D12Resource::from_raw_borrowed(&(resource as *mut c_void)) {
-                    *HOST_TEXTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
-                    HOST_RAW.store(resource, Ordering::Release);
-                    log!("ui: our HUD texture found on the host ({resource:#x}): the HUD goes to the panel");
-                }
-            } else if h != handle {
-                static SAID: AtomicBool = AtomicBool::new(false);
-                if !said(&SAID) {
-                    log!("ui: our HUD texture's clear came without its view on this thread: not found yet");
+            match VIEWS_MADE.with_borrow(|v| v.resource(handle)) {
+                Some(resource) if of > 0 => plane_found(of - 1, resource),
+                Some(resource) => ours_found(resource),
+                None => {
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !said(&SAID) {
+                        log!("ui: a clear of the HUD's came without its view on this thread: not found yet");
+                    }
                 }
             }
             let zero = [0f32; 4];
@@ -1424,6 +1485,22 @@ mod tests {
             magic_of([MAGIC[0], 0, 0, MAGIC[3] + 1 + PLANE_BUFFERS as u32]),
             None
         );
+    }
+
+    #[test]
+    fn a_view_is_known_long_after_it_was_made() {
+        let mut v = HostViews::new();
+        v.note(0x10, 0xA0);
+        for i in 1..HOST_VIEWS {
+            v.note(0x1000 + i, 0xB0);
+        }
+        assert_eq!(v.resource(0x10), Some(0xA0));
+        // Made again at the same place for another resource, then for none.
+        v.note(0x10, 0xC0);
+        assert_eq!(v.resource(0x10), Some(0xC0));
+        v.note(0x10, 0);
+        assert_eq!(v.resource(0x10), None);
+        assert_eq!(v.resource(0x20), None);
     }
 
     #[test]
