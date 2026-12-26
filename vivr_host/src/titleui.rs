@@ -199,7 +199,8 @@ pub(crate) fn mark_hidden() {
     SHOWN_MS.store(0, Ordering::Relaxed);
 }
 
-fn panel_shown() -> bool {
+/// The panel was in the headset in the last second: the interface is left out of the picture.
+pub(crate) fn panel_shown() -> bool {
     // SAFETY: no arguments.
     let now = unsafe { GetTickCount64() };
     now.saturating_sub(SHOWN_MS.load(Ordering::Relaxed)) < 1000

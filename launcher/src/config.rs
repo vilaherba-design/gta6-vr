@@ -6,12 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// DLSS quality: the size the game draws at before upscaling.
 pub const CALIDADES: [(&str, &str, f32); 4] = [
-    (
-        "Rendimiento (recomendado)",
-        "Performance (recommended)",
-        0.5,
-    ),
-    ("Equilibrado", "Balanced", 0.58),
+    ("Rendimiento", "Performance", 0.5),
+    ("Equilibrado (recomendado)", "Balanced (recommended)", 0.58),
     ("Calidad", "Quality", 0.67),
     ("Ultra rendimiento", "Ultra performance", 0.33),
 ];
@@ -37,7 +33,7 @@ impl Default for Ajustes {
         Ajustes {
             vodka: local.join("VODKA"),
             juego: PathBuf::new(),
-            calidad: 0,
+            calidad: 1,
             mods_de_vodka: false,
             ojos_alternos: false,
         }
@@ -51,7 +47,7 @@ impl Ajustes {
             .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         if a.calidad >= CALIDADES.len() {
-            a.calidad = 0;
+            a.calidad = Ajustes::default().calidad;
         }
         a
     }

@@ -289,6 +289,8 @@ fn torso_ease(from: f32, to: f32, now: u64) -> f32 {
 }
 /// The viewport hook was asked for (lead.rs).
 static LEAD_HOOK: AtomicBool = AtomicBool::new(false);
+/// The hook of the view's shape was asked for (viewport.rs, 0.9.190).
+static SHAPE_HOOK: AtomicBool = AtomicBool::new(false);
 static SCREEN_HOOK: AtomicBool = AtomicBool::new(false);
 /// 0.9.158: when the script last said the body may turn to the view (us; 0: it may not).
 static TURN_OK_US: AtomicU64 = AtomicU64::new(0);
@@ -438,6 +440,14 @@ struct Pose {
     fov_left: [f32; 4],
     /// The distance between the eyes the headset gives (m; 0: not known).
     ipd: f32,
+}
+
+/// The shape (width over height, as tangents) of the view the headset asks the game to draw. Host
+/// 0.5.51 or later says a narrower one than 16:9 when it can show it (`square_view`).
+fn shape_of(p: &Pose) -> Option<f32> {
+    let [left, right, up, down] = p.fov_left.map(libm::tanf);
+    let (w, h) = (right - left, up - down);
+    (p.flags & FLAG_FOV != 0 && w > 0.1 && h > 0.1).then(|| w / h)
 }
 
 type OpenFileMappingW = unsafe extern "system" fn(u32, i32, *const u16) -> *mut c_void;
@@ -2871,6 +2881,13 @@ impl Frame {
             }
             self.head_kind = 2;
             viewport::set_eye_distance(p.ipd);
+            // (0.9.190) As wide as the headset sees, no more (viewport.rs, `set_shape`).
+            viewport::set_shape(
+                (self.config.fov_from_headset && !self.config.larpvr_view)
+                    .then(|| shape_of(&p))
+                    .flatten()
+                    .map(|aspect| (aspect, self.applied_fov)),
+            );
             return (head_basis(p.orient), Some(p));
         }
         if self.had_headset {
@@ -5414,7 +5431,8 @@ fn dot_axes(r: Rotation) -> [Vec3; 3] {
 }
 
 /// Where a place of the world is on the UI's 1920 x 1080 screen, seen from `view` (its fov is the
-/// vertical one, degrees; the picture is 16:9). `None` behind the eyes or outside the picture.
+/// vertical one, degrees; the picture is 16:9: the host asks for a narrower view, viewport.rs, only
+/// with the interface out of the picture). `None` behind the eyes or outside the picture.
 fn dot_screen(view: &viper::CameraView, place: Vec3) -> Option<(f32, f32)> {
     let [right, fwd, up] = dot_axes(view.rotation);
     let d = place - view.position;
@@ -7918,6 +7936,14 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         match viewport::ensure() {
             Ok(how) => viper::log!("vr lead: viewport hook {how}: the headset's movement can go on the picture once the frame is checked"),
             Err(e) => viper::log!("vr lead: no viewport hook ({e}): the camera stays at the eye point, without the headset's movement"),
+        }
+    }
+    // The view as wide as the headset sees (viewport.rs): its hook, once the headset asks for it.
+    if viewport::shape_wanted() && !SHAPE_HOOK.swap(true, Ordering::AcqRel) {
+        // SAFETY: a script run, the game's code as loaded.
+        match unsafe { viewport::install_shape() } {
+            Ok(how) => viper::log!("vr shape: hook {how}: {}", viewport::shape_note()),
+            Err(e) => viper::log!("vr shape: no hook ({e}): the picture stays 16:9"),
         }
     }
     // A sharp picture while our camera has the screen (sharp.rs).

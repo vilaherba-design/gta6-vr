@@ -92,7 +92,7 @@ fn between(
     side: f32,
     old: &crate::cam::Cam,
     aspect: f32,
-    height: f32,
+    width: f32,
 ) -> Option<[f32; 17]> {
     let (a, b) = (now.view_to_world(), old.view_to_world());
     let row = |m: &[f32; 16], i: usize| [m[i * 4], m[i * 4 + 1], m[i * 4 + 2]];
@@ -102,6 +102,7 @@ fn between(
     if dot(way, way) >= 25.0
         || dot(row(&a, 2), row(&b, 2)) <= 0.9
         || (now.fov_deg - old.fov_deg).abs() > 0.1
+        || (now.aspect - old.aspect).abs() > 0.001
     {
         return None;
     }
@@ -115,7 +116,8 @@ fn between(
     }
     p[12] = half * aspect;
     p[13] = half;
-    p[14] = -side * height / (2.0 * half * now.near);
+    // (In pixels to a side: by the width, a view narrower than its picture has them closer.)
+    p[14] = -side * width / (2.0 * half * aspect * now.near);
     p[15] = now.near;
     Some(p)
 }
@@ -309,7 +311,8 @@ impl Afw {
         };
         copy(&frame.tex, &crop);
         let (rw, rh) = depth.used;
-        let aspect = rw as f32 / rh.max(1) as f32;
+        // (0.5.51) The view's own shape when it was drawn narrower than the picture (`square_view`).
+        let aspect = crate::capture::view_aspect(cam.aspect, rw, rh);
         // (0.5.24) The made eye's own last real picture, its depth and its camera, for the gaps.
         let old = other.and_then(|o| {
             let (od, ocam) = (o.depth.as_ref()?, o.cam.filter(|c| c.sane())?);
@@ -321,7 +324,7 @@ impl Afw {
                 && od.tex.GetDesc().Format == depth.tex.GetDesc().Format;
             let side = if eye == 0 { baseline } else { -baseline };
             let params = same
-                .then(|| between(&cam, side, &ocam, aspect, frame.height as f32))
+                .then(|| between(&cam, side, &ocam, aspect, cw as f32))
                 .flatten()?;
             Some((o.tex.clone(), od.tex.clone(), od.jitter, params))
         });
@@ -525,13 +528,14 @@ mod tests {
             m: [
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, 0.0, 1.0,
             ],
+            aspect: 0.0,
         }
     }
 
     #[test]
     fn a_still_head_finds_the_same_place() {
         // The left eye's frame, the right eye's old one 64 mm to its right: nothing moved.
-        let p = between(&cam(1, 0.0), 0.064, &cam(2, 0.064), 1.5, 1000.0).unwrap();
+        let p = between(&cam(1, 0.0), 0.064, &cam(2, 0.064), 1.5, 1500.0).unwrap();
         for (i, want) in [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
             .iter()
             .enumerate()
@@ -539,13 +543,24 @@ mod tests {
             assert!((p[i] - want).abs() < 1e-5, "{i}: {}", p[i]);
         }
         assert!((p[12] - 1.5).abs() < 1e-5 && (p[13] - 1.0).abs() < 1e-5);
+        // At the near plane (5 cm) 64 mm are 1.28 of the half height: 640 of 500 pixels.
+        assert!((p[14] + 640.0).abs() < 1e-2, "{}", p[14]);
+        // The same picture with a view half as wide: twice the pixels.
+        let p = between(&cam(1, 0.0), 0.064, &cam(2, 0.064), 0.75, 1500.0).unwrap();
+        assert!((p[14] + 1280.0).abs() < 1e-2, "{}", p[14]);
     }
 
     #[test]
     fn a_step_to_the_right_moves_the_point_and_a_jump_is_refused() {
         // The head went 10 cm right: from the old camera the point is 10 cm more to the right.
-        let p = between(&cam(1, 0.1), 0.064, &cam(2, 0.064), 1.5, 1000.0).unwrap();
+        let p = between(&cam(1, 0.1), 0.064, &cam(2, 0.064), 1.5, 1500.0).unwrap();
         assert!((p[3] - 0.1).abs() < 1e-5);
-        assert!(between(&cam(1, 9.0), 0.064, &cam(2, 0.064), 1.5, 1000.0).is_none());
+        assert!(between(&cam(1, 9.0), 0.064, &cam(2, 0.064), 1.5, 1500.0).is_none());
+        // The view's shape changed between the two: the old picture is of no use.
+        let narrow = crate::cam::Cam {
+            aspect: 1.08,
+            ..cam(2, 0.064)
+        };
+        assert!(between(&cam(1, 0.0), 0.064, &narrow, 1.5, 1500.0).is_none());
     }
 }

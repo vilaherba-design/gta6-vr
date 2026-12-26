@@ -86,20 +86,9 @@ pub(crate) fn screen_pose(anchor: Pose, distance: f32) -> Pose {
     }
 }
 
-/// Tangents of the half angles (horizontal, vertical) a picture of `width` x `height` drawn with
-/// the field of view `fov_deg` (vertical, or horizontal with `horizontal`) covers, times `scale`.
-pub(crate) fn fov_tangents(
-    fov_deg: f32,
-    width: u32,
-    height: u32,
-    horizontal: bool,
-    scale: f32,
-) -> (f32, f32) {
-    let aspect = if width > 0 && height > 0 {
-        width as f32 / height as f32
-    } else {
-        16.0 / 9.0
-    };
+/// Tangents of the half angles (horizontal, vertical) a picture whose view has the shape
+/// `aspect` (width over height), drawn with the field of view `fov_deg` (vertical, or horizontal with `horizontal`) covers, times `scale`.
+pub(crate) fn fov_tangents(fov_deg: f32, aspect: f32, horizontal: bool, scale: f32) -> (f32, f32) {
     let t = (fov_deg.clamp(10.0, 170.0).to_radians() * 0.5).tan();
     let (th, tv) = if horizontal {
         (t, t / aspect)
@@ -107,6 +96,16 @@ pub(crate) fn fov_tangents(
         (t * aspect, t)
     };
     (th * scale, tv * scale)
+}
+
+/// (0.5.51) The shape (width over height) of the view to ask of the game, whose vertical half angle
+/// has the tangent `tv`, for eyes that see up to the tangent `side` to a side: just what they see,
+/// and `margin` times that for the head's turns while the picture is on its way. `None`: not
+/// known, or no narrower than the picture's own `widest`.
+pub(crate) fn square_aspect(side: f32, tv: f32, margin: f32, widest: f32) -> Option<f32> {
+    let aspect = side * margin / tv;
+    (side > 0.3 && tv > 0.3 && aspect.is_finite() && aspect < widest * 0.95)
+        .then_some(aspect.max(0.75))
 }
 
 /// How far sideways (as a part of the picture's width) one eye sees something at depth 1 (the
@@ -321,10 +320,24 @@ mod tests {
 
     #[test]
     fn tangents_follow_the_shape() {
-        let (th, tv) = fov_tangents(90.0, 1920, 1080, false, 1.0);
+        let (th, tv) = fov_tangents(90.0, 16.0 / 9.0, false, 1.0);
         assert!((tv - 1.0).abs() < 1e-5 && (th - 16.0 / 9.0).abs() < 1e-4);
-        let (th, tv) = fov_tangents(90.0, 1920, 1080, true, 2.0);
+        let (th, tv) = fov_tangents(90.0, 16.0 / 9.0, true, 2.0);
         assert!((th - 2.0).abs() < 1e-5 && (tv - 2.0 * 9.0 / 16.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_view_is_no_wider_than_the_eyes_see() {
+        let wide = 16.0 / 9.0;
+        let a = square_aspect(1.2, 1.1708, 1.06, wide).unwrap();
+        // What is asked covers the eyes, with the margin.
+        let (th, tv) = fov_tangents(99.0, a, false, 1.0);
+        assert!((th - 1.2 * 1.06).abs() < 1e-3 && (tv - 1.1708).abs() < 1e-3);
+        // As wide as the picture already, or nothing known: the picture's own.
+        assert_eq!(square_aspect(2.0, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(0.0, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(f32::NAN, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(1.2, 0.0, 1.06, wide), None);
     }
 
     #[test]
