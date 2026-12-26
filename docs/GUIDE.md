@@ -33,6 +33,9 @@ Spanish, following Windows.
 - **Green, yellow, red:** ready, playable with something missing, or something to fix first.
 - **Picture:** how large the game draws before DLSS enlarges it. Performance is the
   recommended one.
+- **Profile:** Most detail leaves the picture as you have it. Smooth (more fps) draws that VR session at
+  2880x1920 instead of 3840x2160: a few more frames per second for slightly softer leaves and distance.
+  Your game without the headset does not change.
 - **3D > Normal:** one picture for both eyes, with depth worked out from it.
 - **3D > Alternate eyes (experimental):** the game draws one eye at a time, for truer depth. It moves
   more smoothly with PureDark's add-on: press **Download PureDark** (9 MB, from its author's GitHub

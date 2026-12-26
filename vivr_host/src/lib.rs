@@ -47,6 +47,7 @@ mod render;
 mod rumble;
 mod shm;
 mod titleui;
+mod turnwide;
 mod view;
 mod wheel;
 mod xr;
@@ -90,8 +91,8 @@ pub unsafe extern "system" fn DllMain(
             log!("vivr_host {VERSION} loaded into {}", logger::exe_name());
             config::load(true);
             // (0.5.19) The camera block the mod opens (only memory calls: allowed here).
-            if config::get().puredark && !cam::create() {
-                log!("puredark: could not make Local\\VivrCam1");
+            if !cam::create() {
+                log!("could not make Local\\VivrCam1 (the frames' cameras)");
             }
             hooks::install();
             titleui::install();

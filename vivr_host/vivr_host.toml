@@ -22,6 +22,21 @@ image_scale = 1.0
 fov_v_deg = 0
 fov_margin = 1.00
 
+# The game's picture is 16:9, but each eye sees about a square: close to half of what is drawn is
+# never seen. true = the game draws only what the eyes see, with the same pixels (a sharper
+# picture). It needs vivr 0.9.190 or later and the interface on its panel (ui_panel = true).
+square_view = true
+
+# How much wider than what the eyes see (1.0 to 1.5). More = no black at the sides when you turn
+# your head fast; less = sharper.
+square_margin = 1.2
+
+# While you turn your head to a side the game draws wider still, so that no black shows at the edge:
+# by as much as the head turns in this many milliseconds (about what a picture takes to reach your
+# eyes). The view is back to the usual one just after the turn. 0 = never wider. It needs vivr
+# 0.9.191 or later. (0 to 200)
+square_turn_ms = 80
+
 # true if the game's field of view number turns out to be the horizontal one.
 fov_horizontal = false
 
@@ -60,8 +75,8 @@ stereo_max = 0.03
 # Search fineness (8 to 160). More = cleaner edges but more GPU work.
 stereo_steps = 48
 
-# Maximum width of each eye's picture, in pixels (0 = the game's). Less = faster.
-stereo_width = 2880
+# Maximum width of each eye's picture, in pixels (0 = the game's, the sharpest). Less = faster.
+stereo_width = 0
 
 # true = shows the depth in black and white (white = close) instead of the picture. For checks.
 stereo_show_depth = false
@@ -155,7 +170,8 @@ move_dir = "head"
 
 # --- HUD panel ---------------------------------------------------------------------------
 # The host takes the game's HUD and menus out of the picture itself and shows them on a sharp
-# panel (tested on VODKA; meant for any larp). false = the HUD stays in the game picture.
+# panel (tested on VODKA; meant for any larp). false = the HUD stays in the game picture. (0.5.53) Also
+# with an output other than 3840x2160, where the game hands its HUD over as a plane of its own.
 ui_capture = true
 # Metres up (negative = down) from eye height, distance and width of the panel.
 ui_height = -0.24

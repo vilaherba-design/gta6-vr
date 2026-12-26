@@ -6,7 +6,8 @@
 //! newest count); then 8 slots of 96 bytes at 16 + (count % 8) * 96: 0 count (written last, 0
 //! while the slot is written), 4 eye (0 none, 1 left, 2 right), 8 vertical fov (degrees), 12 near,
 //! 16 far, 20 the VRP1 pose seq, 24..88 the frame's matrix (rows right, forward, up, place; world,
-//! Z up). The count is the same as the frame's stamp in VRG1 (`shm::game_frame`).
+//! Z up), 88 (version 2, vivr 0.9.190) the aspect the frame was drawn with when it is not the
+//! picture's own (f32, width over height; 0: the picture's). The count is the same as the frame's stamp in VRG1 (`shm::game_frame`).
 //!
 //! The other eye's picture is made from this camera (PureDark AFW, `afw.rs`).
 
@@ -38,6 +39,9 @@ pub(crate) struct Cam {
     pub pose_seq: u32,
     /// Rows right, forward, up, place (world, Z up), as the game keeps them.
     pub m: [f32; 16],
+    /// (0.5.51) The aspect (width over height, as tangents) the frame was drawn with when it is
+    /// narrower than the picture (`square_view`); 0: the picture's own.
+    pub aspect: f32,
 }
 
 impl Cam {
@@ -94,12 +98,17 @@ pub(crate) fn create() -> bool {
         if base == 0 {
             return false;
         }
-        std::ptr::write_volatile((base + 4) as *mut u32, 1);
+        std::ptr::write_volatile((base + 4) as *mut u32, 2);
         fence(Ordering::SeqCst);
         std::ptr::write_volatile(base as *mut u32, MAGIC);
         BLOCK.store(base, Ordering::Release);
     }
     true
+}
+
+/// The block is there.
+pub(crate) fn ready() -> bool {
+    BLOCK.load(Ordering::Acquire) != 0
 }
 
 /// The camera of the frame with stamp `count`, if the mod wrote it and it is still in the ring.
@@ -127,6 +136,7 @@ pub(crate) fn lookup(count: u32) -> Option<Cam> {
             far: f32::from_bits(rd(16)),
             pose_seq: rd(20),
             m,
+            aspect: f32::from_bits(rd(88)),
         };
         fence(Ordering::Acquire);
         if rd(0) == count {
@@ -152,6 +162,7 @@ mod tests {
             m: [
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0, 1.0,
             ],
+            aspect: 0.0,
         };
         assert!(c.sane());
         let v = c.view_to_world();

@@ -82,6 +82,7 @@ pub(crate) struct Pending {
     used: (u32, u32),
     serial: u64,
     fov_deg: f32,
+    aspect: f32,
     /// The eye the mod drew it for (0 none, 1 left, 2 right).
     eye: u8,
     /// In a pair: 1 the first (subfolder a), 2 the second (b); 0 not a pair.
@@ -164,7 +165,7 @@ pub(crate) unsafe fn record(
     back: &ID3D12Resource,
     back_desc: &D3D12_RESOURCE_DESC,
     depth: Option<&Depth>,
-    fov_deg: f32,
+    (fov_deg, aspect): (f32, f32),
     eye: u8,
 ) -> Option<Pending> {
     let depth = depth?;
@@ -202,6 +203,7 @@ pub(crate) unsafe fn record(
         used: depth.used,
         serial: depth.serial,
         fov_deg,
+        aspect,
         eye,
         pair_at,
     })
@@ -264,8 +266,8 @@ pub(crate) fn finish(p: Pending, fence: ID3D12Fence, value: u64) {
                 let color_name = format!("estereo_color_{cw}x{ch}_f{}.raw", p.color_format);
                 let depth_name = format!("estereo_depth_{dw}x{dh}.f32");
                 let info = format!(
-                    "color = {color_name}\ncolor_width = {cw}\ncolor_height = {ch}\ncolor_format = {}\ndepth = {depth_name}\ndepth_width = {dw}\ndepth_height = {dh}\ndepth_used_width = {}\ndepth_used_height = {}\ndepth_serial = {}\nfov_deg = {}\neye = {}\n",
-                    p.color_format, p.used.0, p.used.1, p.serial, p.fov_deg, p.eye
+                    "color = {color_name}\ncolor_width = {cw}\ncolor_height = {ch}\ncolor_format = {}\ndepth = {depth_name}\ndepth_width = {dw}\ndepth_height = {dh}\ndepth_used_width = {}\ndepth_used_height = {}\ndepth_serial = {}\nfov_deg = {}\naspect = {}\neye = {}\n",
+                    p.color_format, p.used.0, p.used.1, p.serial, p.fov_deg, p.aspect, p.eye
                 );
                 let ok = std::fs::write(out.join(&color_name), &color).is_ok()
                     && std::fs::write(out.join(&depth_name), &depth).is_ok()

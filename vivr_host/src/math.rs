@@ -86,20 +86,9 @@ pub(crate) fn screen_pose(anchor: Pose, distance: f32) -> Pose {
     }
 }
 
-/// Tangents of the half angles (horizontal, vertical) a picture of `width` x `height` drawn with
-/// the field of view `fov_deg` (vertical, or horizontal with `horizontal`) covers, times `scale`.
-pub(crate) fn fov_tangents(
-    fov_deg: f32,
-    width: u32,
-    height: u32,
-    horizontal: bool,
-    scale: f32,
-) -> (f32, f32) {
-    let aspect = if width > 0 && height > 0 {
-        width as f32 / height as f32
-    } else {
-        16.0 / 9.0
-    };
+/// Tangents of the half angles (horizontal, vertical) a picture whose view has the shape
+/// `aspect` (width over height), drawn with the field of view `fov_deg` (vertical, or horizontal with `horizontal`) covers, times `scale`.
+pub(crate) fn fov_tangents(fov_deg: f32, aspect: f32, horizontal: bool, scale: f32) -> (f32, f32) {
     let t = (fov_deg.clamp(10.0, 170.0).to_radians() * 0.5).tan();
     let (th, tv) = if horizontal {
         (t, t / aspect)
@@ -107,6 +96,28 @@ pub(crate) fn fov_tangents(
         (t * aspect, t)
     };
     (th * scale, tv * scale)
+}
+
+/// (0.5.51) The shape (width over height) of the view to ask of the game, whose vertical half angle
+/// has the tangent `tv`, for eyes that see up to the tangent `side` to a side: just what they see,
+/// and `margin` times that for the head's turns while the picture is on its way. `None`: not
+/// known, or no narrower than the picture's own `widest`.
+pub(crate) fn square_aspect(side: f32, tv: f32, margin: f32, widest: f32) -> Option<f32> {
+    let aspect = side * margin / tv;
+    (side > 0.3 && tv > 0.3 && aspect.is_finite() && aspect < widest * 0.95)
+        .then_some(aspect.max(0.75))
+}
+
+/// (0.5.54) The shape as it is asked of the mod. vivr takes them up to 2.6 (viewport.rs), and 16:9 is
+/// how it is told to leave the game's own: one that is really wanted goes a little over it (with a
+/// picture that is not 16:9 the game's own would be narrower).
+pub(crate) fn asked_shape(shape: f32) -> f32 {
+    const NONE: f32 = 16.0 / 9.0;
+    if (shape - NONE).abs() < 0.02 {
+        NONE + 0.02
+    } else {
+        shape.min(2.5)
+    }
 }
 
 /// How far sideways (as a part of the picture's width) one eye sees something at depth 1 (the
@@ -273,9 +284,43 @@ pub(crate) fn part_of(width: u32, height: u32, part: [f32; 4]) -> ([i32; 2], [i3
     )
 }
 
+/// Height over width of the game's interface as it is laid out for its own 16:9 pictures.
+pub(crate) const UI_SHAPE: f32 = 9.0 / 16.0;
+
+/// (0.5.53) Where a part of the 16:9 interface (left, top, right, bottom, 0 to 1) is in the one of a
+/// picture whose height over width is `shape`. In a taller picture its things are as big and stay by
+/// the edge they are at (the upper half's by the top, the lower half's by the bottom); in a wider
+/// one they are taken as where they were.
+pub(crate) fn part_in(part: [f32; 4], shape: f32) -> [f32; 4] {
+    if !shape.is_finite() || shape <= UI_SHAPE {
+        return part;
+    }
+    let k = UI_SHAPE / shape;
+    let [left, top, right, bottom] = part;
+    if top + bottom < 1.0 {
+        [left, top * k, right, bottom * k]
+    } else {
+        [left, 1.0 - (1.0 - top) * k, right, 1.0 - (1.0 - bottom) * k]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrist_parts_stay_by_their_edge() {
+        let (radar, ammo) = ([0.0, 0.75, 0.25, 1.0], [0.75, 0.0, 1.0, 0.125]);
+        assert_eq!(part_in(radar, UI_SHAPE), radar);
+        assert_eq!(part_in(ammo, 0.4), ammo);
+        // 3:2: 27/32 of the height each.
+        let k = 27.0 / 32.0;
+        let at = part_in(radar, 2.0 / 3.0);
+        assert!((at[1] - (1.0 - 0.25 * k)).abs() < 1e-6 && at[3] == 1.0);
+        assert_eq!([at[0], at[2]], [0.0, 0.25]);
+        let at = part_in(ammo, 2.0 / 3.0);
+        assert!(at[1] == 0.0 && (at[3] - 0.125 * k).abs() < 1e-6);
+    }
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
@@ -321,10 +366,24 @@ mod tests {
 
     #[test]
     fn tangents_follow_the_shape() {
-        let (th, tv) = fov_tangents(90.0, 1920, 1080, false, 1.0);
+        let (th, tv) = fov_tangents(90.0, 16.0 / 9.0, false, 1.0);
         assert!((tv - 1.0).abs() < 1e-5 && (th - 16.0 / 9.0).abs() < 1e-4);
-        let (th, tv) = fov_tangents(90.0, 1920, 1080, true, 2.0);
+        let (th, tv) = fov_tangents(90.0, 16.0 / 9.0, true, 2.0);
         assert!((th - 2.0).abs() < 1e-5 && (tv - 2.0 * 9.0 / 16.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_view_is_no_wider_than_the_eyes_see() {
+        let wide = 16.0 / 9.0;
+        let a = square_aspect(1.2, 1.1708, 1.06, wide).unwrap();
+        // What is asked covers the eyes, with the margin.
+        let (th, tv) = fov_tangents(99.0, a, false, 1.0);
+        assert!((th - 1.2 * 1.06).abs() < 1e-3 && (tv - 1.1708).abs() < 1e-3);
+        // As wide as the picture already, or nothing known: the picture's own.
+        assert_eq!(square_aspect(2.0, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(0.0, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(f32::NAN, 1.17, 1.06, wide), None);
+        assert_eq!(square_aspect(1.2, 0.0, 1.06, wide), None);
     }
 
     #[test]
@@ -417,5 +476,15 @@ mod tests {
             d = f.step((0.6, 0.0), 0.35, 0.011);
         }
         assert!((d.0 - 0.6).abs() < 0.03 && !f.gliding, "{d:?}");
+    }
+
+    #[test]
+    fn a_shape_near_the_words_for_none_is_asked_a_little_wider() {
+        for a in [1.775, 16.0 / 9.0, 1.79] {
+            let got = asked_shape(a);
+            assert!(got > a && got - 16.0 / 9.0 > 0.01, "{a}: {got}");
+        }
+        assert_eq!(asked_shape(1.41), 1.41);
+        assert_eq!(asked_shape(3.0), 2.5);
     }
 }

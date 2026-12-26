@@ -74,6 +74,7 @@ fn pintar(v: &Ventana, app: &App) {
     v.set_calidad(app.ajustes.calidad as i32);
     v.set_mods_de_vodka(app.ajustes.mods_de_vodka);
     v.set_tresd(app.ajustes.ojos_alternos as i32);
+    v.set_perfil(app.ajustes.fluido as i32);
     v.set_listo(!falta);
     if app.juego.is_none() {
         v.set_jugando(false);
@@ -109,6 +110,10 @@ fn main() -> Result<(), slint::PlatformError> {
             "Alternate eyes (experimental)",
         )),
     ])));
+    v.set_perfiles(ModelRc::new(VecModel::from(vec![
+        SharedString::from(t("Máximo detalle", "Most detail")),
+        SharedString::from(t("Fluido (más fps)", "Smooth (more fps)")),
+    ])));
     pintar(&v, &app.borrow());
 
     let cambiar = {
@@ -143,6 +148,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let c = cambiar.clone();
         v.on_elegir_tresd(move |i| c(&|a| a.ojos_alternos = i == 1));
+    }
+    {
+        let c = cambiar.clone();
+        v.on_elegir_perfil(move |i| c(&|a| a.fluido = i == 1));
     }
     {
         let c = cambiar.clone();

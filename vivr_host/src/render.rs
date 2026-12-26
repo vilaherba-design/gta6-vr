@@ -1779,6 +1779,7 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(1920);
         let mut fov_deg = 104.0f32;
+        let mut shape = 0.0f32;
         let fill: f32 = std::env::var("VR_FILL")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1826,6 +1827,7 @@ mod tests {
                 if let Some(f) = info_value(&info, "fov_deg").filter(|f| *f >= 30.0) {
                     fov_deg = f;
                 }
+                shape = info_value(&info, "aspect").unwrap_or(0.0);
                 (
                     color,
                     (w, h),
@@ -1844,7 +1846,8 @@ mod tests {
             eye_width,
             (u64::from(h) * u64::from(eye_width) / u64::from(w)) as u32,
         );
-        let (th, _) = crate::math::fov_tangents(fov_deg, w, h, false, 1.0);
+        let aspect = crate::capture::view_aspect(shape, w, h);
+        let (th, _) = crate::math::fov_tangents(fov_deg, aspect, false, 1.0);
         let stereo = Stereo {
             k: crate::math::stereo_shift(0.064 * strength, near, th),
             max_shift,
@@ -1946,6 +1949,7 @@ mod tests {
                 eye: eye_of_dump,
                 stamp: 0,
                 cam: None,
+                aspect,
             };
             // The other eye's last picture, from its own dump (same sizes).
             let other: Option<Frame> = other_dump.as_ref().map(|dir| {
@@ -1999,6 +2003,7 @@ mod tests {
                     eye: 3 - eye_of_dump.clamp(1, 2),
                     stamp: 0,
                     cam: None,
+                    aspect,
                 }
             });
             let mut value = 0u64;

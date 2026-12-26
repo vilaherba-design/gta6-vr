@@ -58,6 +58,21 @@ pub(crate) struct Frame {
     /// frame with (`cam.rs`; for PureDark AFW).
     pub stamp: u32,
     pub cam: Option<crate::cam::Cam>,
+    /// (0.5.51) The shape of the view in the picture (width over height, as tangents): narrower
+    /// than the picture's own with `square_view`.
+    pub aspect: f32,
+}
+
+/// The shape of the view in a picture of `width` x `height`: `drawn`, what the mod says it gave the
+/// game's camera, or the picture's own (0, or a number that is no shape).
+pub(crate) fn view_aspect(drawn: f32, width: u32, height: u32) -> f32 {
+    if (0.5..3.0).contains(&drawn) {
+        drawn
+    } else if width > 0 && height > 0 {
+        width as f32 / height as f32
+    } else {
+        16.0 / 9.0
+    }
 }
 
 /// A copy of the game's interface (premultiplied alpha), in the same slot as its picture.
@@ -68,6 +83,9 @@ pub(crate) struct Ui {
     pub height: u32,
     /// A typed format to read it with.
     pub format: DXGI_FORMAT,
+    /// (0.5.53) Height over width of the picture it covers whole: its own is another when it came
+    /// as a plane (always 3840x2160: `titleui.rs`).
+    pub shape: f32,
 }
 
 /// What the present side and the headset thread share.
@@ -159,7 +177,14 @@ struct Capture {
     /// The depth copy the last presents went with, and for how many presents it has not changed.
     depth_serial: u64,
     depth_age: u32,
+    /// (0.5.51) What the last frame's camera said of its shape (`Cam::aspect`), and the pictures
+    /// since then that came without a camera.
+    drawn_aspect: f32,
+    no_cam: u32,
 }
+
+/// Pictures without a camera until the last one's shape is no longer taken for theirs.
+const NO_CAM_MOST: u32 = 60;
 
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 
@@ -203,9 +228,9 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         return;
     }
     shm::create();
-    // (0.5.19) The camera block the mod writes each frame's camera into (PureDark AFW).
-    if crate::config::get().puredark && !crate::cam::create() {
-        log!("puredark: could not make Local\\VivrCam1 (no cameras, so no PureDark)");
+    // (0.5.19) The camera block the mod writes each frame's camera into (PureDark AFW, `square_view`).
+    if !crate::cam::create() {
+        log!("could not make Local\\VivrCam1 (no cameras, so no PureDark and no narrower view)");
     }
 
     // The headset thread works on the game's device: it learns of it (or of a new one) here.
@@ -256,6 +281,8 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         logged_first: false,
         depth_serial: 0,
         depth_age: 0,
+        drawn_aspect: 0.0,
+        no_cam: 0,
     });
     drop(cap);
     crate::xr::start();
@@ -670,7 +697,22 @@ unsafe fn copy_frame(
         ),
     ]);
     gpu.list.CopyResource(tex, &back);
-    let ui = copy_ui(gpu, slot);
+    let shape = desc.Height as f32 / desc.Width.max(1) as f32;
+    let ui = copy_ui(gpu, slot, shape);
+    // (0.5.51) Always: the camera also says the shape of the view (`square_view`). Without it (the
+    // game builds no frame for a moment) the picture is still the last one: so is its shape.
+    let cam = crate::cam::lookup(then.count);
+    cap.no_cam = if cam.is_some() {
+        0
+    } else {
+        cap.no_cam.saturating_add(1)
+    };
+    if let Some(c) = &cam {
+        cap.drawn_aspect = c.aspect;
+    } else if cap.no_cam > NO_CAM_MOST {
+        cap.drawn_aspect = 0.0;
+    }
+    let aspect = view_aspect(cap.drawn_aspect, desc.Width as u32, desc.Height);
     // A dump asked for (`dump.rs`): this picture and its depth are also read back, to files.
     let dumping = if dump::armed() {
         dump::record(
@@ -679,7 +721,7 @@ unsafe fn copy_frame(
             &back,
             &desc,
             depth.as_ref(),
-            then.fov_deg,
+            (then.fov_deg, aspect),
             then.eye,
         )
     } else {
@@ -723,11 +765,8 @@ unsafe fn copy_frame(
         ui,
         eye: then.eye,
         stamp: then.count,
-        cam: if crate::config::get().puredark {
-            crate::cam::lookup(then.count)
-        } else {
-            None
-        },
+        aspect,
+        cam,
     };
     // Published even if the headset thread holds the lock for a moment: the copy is already on
     // the queue, and that thread holds the lock for a few assignments only.
@@ -759,8 +798,9 @@ unsafe fn copy_frame(
 
 /// The interface larp handed over for this present (`larpui.rs`), copied into the UI slot that
 /// goes with picture slot `slot`, in the open list (on the swap chain's queue, so after larp's
-/// own copy). None when there is none new, or it cannot be read.
-unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
+/// own copy). None when there is none new, or it cannot be read. `shape`: the picture's height
+/// over its width.
+unsafe fn copy_ui(gpu: &mut Gpu, slot: usize, shape: f32) -> Option<Ui> {
     if !crate::config::get().ui_panel {
         return None;
     }
@@ -796,7 +836,8 @@ unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
     }
     gpu.ui_frame = handed.frame;
     let tex = gpu.ui_ring[slot].clone();
-    // larp keeps its copies in the common state between uses.
+    // larp keeps its copies in the common state between uses; the title leaves a plane it presents
+    // in the present state, which is the same one.
     gpu.list.ResourceBarrier(&[
         transition(
             &source,
@@ -830,6 +871,7 @@ unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
         width: desc.Width as u32,
         height: desc.Height,
         format,
+        shape,
     })
 }
 

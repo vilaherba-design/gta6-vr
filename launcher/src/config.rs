@@ -6,14 +6,19 @@ use serde::{Deserialize, Serialize};
 
 /// DLSS quality: the size the game draws at before upscaling.
 pub const CALIDADES: [(&str, &str, f32); 4] = [
-    (
-        "Rendimiento (recomendado)",
-        "Performance (recommended)",
-        0.5,
-    ),
-    ("Equilibrado", "Balanced", 0.58),
+    ("Rendimiento", "Performance", 0.5),
+    ("Equilibrado (recomendado)", "Balanced (recommended)", 0.58),
     ("Calidad", "Quality", 0.67),
     ("Ultra rendimiento", "Ultra performance", 0.33),
+];
+
+/// The smooth profile: a smaller picture, nearer to the shape each eye sees. Measured on an RTX 4090 it saves
+/// about 3.5 ms a frame; the title's quality levels, all at their lowest, only 1 ms. The engine takes few sizes
+/// (it refuses 3200x1800, for one).
+pub const FLUIDO: &[(&str, &str)] = &[
+    ("LARP_RESOLUTION", "2880x1920"),
+    // The window of another size is not remembered for the game without the headset.
+    ("LARP_WINDOW_MEMORY", "0"),
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -27,6 +32,8 @@ pub struct Ajustes {
     pub mods_de_vodka: bool,
     /// The 3D: `false` normal (one picture and its depth), `true` alternate eyes (`tresd.rs`).
     pub ojos_alternos: bool,
+    /// The smooth profile, for more frames ([`FLUIDO`]).
+    pub fluido: bool,
     /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`dlss5.rs`). Only in the file.
     pub dlss5: bool,
 }
@@ -39,9 +46,10 @@ impl Default for Ajustes {
         Ajustes {
             vodka: local.join("VODKA"),
             juego: PathBuf::new(),
-            calidad: 0,
+            calidad: 1,
             mods_de_vodka: false,
             ojos_alternos: false,
+            fluido: false,
             dlss5: false,
         }
     }
@@ -54,7 +62,7 @@ impl Ajustes {
             .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         if a.calidad >= CALIDADES.len() {
-            a.calidad = 0;
+            a.calidad = Ajustes::default().calidad;
         }
         a
     }

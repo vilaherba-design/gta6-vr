@@ -68,6 +68,8 @@ export component Ventana inherits Window {
     in-out property <int> calidad;
     in property <[string]> modos;
     in-out property <int> tresd;
+    in property <[string]> perfiles;
+    in-out property <int> perfil;
     in-out property <bool> mods-de-vodka;
     in property <bool> listo;
     in-out property <bool> jugando;
@@ -83,12 +85,13 @@ export component Ventana inherits Window {
     callback elegir-calidad(int);
     callback elegir-mods(bool);
     callback elegir-tresd(int);
+    callback elegir-perfil(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
     VerticalLayout {
-        padding: 28px;
-        spacing: 18px;
+        padding: 22px;
+        spacing: 14px;
 
         HorizontalLayout {
             Text { text: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR"; color: Tono.texto; font-size: 28px; font-weight: 700; }
@@ -102,7 +105,7 @@ export component Ventana inherits Window {
             VerticalLayout {
                 padding-top: 6px; padding-bottom: 6px; padding-left: 18px; padding-right: 18px;
                 for f[i] in root.filas: Rectangle {
-                    height: 50px;
+                    height: 42px;
                     if i > 0: Rectangle { y: 0; height: 1px; background: Tono.borde; }
                     HorizontalLayout {
                         spacing: 14px;
@@ -140,6 +143,29 @@ export component Ventana inherits Window {
                 model: root.calidades;
                 current-index <=> root.calidad;
                 selected => { root.elegir-calidad(self.current-index); }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 14px;
+                Text { text: Idioma.es ? "Perfil" : "Profile"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.perfiles;
+                    current-index <=> root.perfil;
+                    enabled: !root.jugando;
+                    selected => { root.elegir-perfil(self.current-index); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 128px;
+                Text {
+                    text: root.perfil == 0
+                        ? (Idioma.es ? "La imagen tal como la tienes en el juego." : "The picture as you have it in the game.")
+                        : (Idioma.es ? "El juego dibuja una imagen más pequeña, a 2880x1920: algo más blanda, con más fps." : "The game draws a smaller picture, at 2880x1920: a little softer, with more fps.");
+                    color: Tono.suave; font-size: 13px; wrap: word-wrap;
+                }
             }
         }
         VerticalLayout {

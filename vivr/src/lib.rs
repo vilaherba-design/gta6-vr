@@ -258,6 +258,17 @@ fn steady(off: f32, d: f32) -> f32 {
     }
 }
 
+/// (0.9.191) Whether a cut of the game's camera from the heading `from` to `to` put it where the
+/// player looks (`look`): the game takes its camera there as it starts to aim (seen at a rifle's
+/// scope: 96, 97, 97 and 76 deg, each to within 4 deg of the look). The view hangs from that camera
+/// and would turn as much again, away from what the player aims at.
+fn cut_to_look(from: f32, to: f32, look: f32) -> bool {
+    let (before, after) = (wrap_angle(from - look).abs(), wrap_angle(to - look).abs());
+    after < CUT_TO_LOOK && after < before * 0.5
+}
+/// The barrel at a scope, or an aim just begun, may be this far from the head's look (radians).
+const CUT_TO_LOOK: f32 = 0.35;
+
 /// Where an armed body should face: the head's heading, pulled towards the gun hand held out
 /// ahead (within 90 deg of the head).
 fn torso_target(face: f32, now: u64) -> f32 {
@@ -289,6 +300,8 @@ fn torso_ease(from: f32, to: f32, now: u64) -> f32 {
 }
 /// The viewport hook was asked for (lead.rs).
 static LEAD_HOOK: AtomicBool = AtomicBool::new(false);
+/// The hook of the view's shape was asked for (viewport.rs, 0.9.190).
+static SHAPE_HOOK: AtomicBool = AtomicBool::new(false);
 static SCREEN_HOOK: AtomicBool = AtomicBool::new(false);
 /// 0.9.158: when the script last said the body may turn to the view (us; 0: it may not).
 static TURN_OK_US: AtomicU64 = AtomicU64::new(0);
@@ -438,6 +451,14 @@ struct Pose {
     fov_left: [f32; 4],
     /// The distance between the eyes the headset gives (m; 0: not known).
     ipd: f32,
+}
+
+/// The shape (width over height, as tangents) of the view the headset asks the game to draw. Host
+/// 0.5.51 or later says a narrower one than 16:9 when it can show it (`square_view`).
+fn shape_of(p: &Pose) -> Option<f32> {
+    let [left, right, up, down] = p.fov_left.map(libm::tanf);
+    let (w, h) = (right - left, up - down);
+    (p.flags & FLAG_FOV != 0 && w > 0.1 && h > 0.1).then(|| w / h)
 }
 
 type OpenFileMappingW = unsafe extern "system" fn(u32, i32, *const u16) -> *mut c_void;
@@ -2514,6 +2535,8 @@ struct Frame {
     /// view (radians, added to its heading), its heading at the last call, and when the player (or
     /// this mod's own push of the stick) last turned it or held a gun's trigger (us).
     steady_off: f32,
+    /// 0.9.191: the last cut of the game's camera to the look, kept off the view (radians).
+    cut_kept: f32,
     steady_prev: Option<f32>,
     /// 0.9.152: the heading given last, and whether to go on with it whatever the game's camera did
     /// meanwhile (a short camera of the game's own, `OtherView`, the player where they were).
@@ -2737,6 +2760,7 @@ impl Frame {
             aim_last_us: 0,
             aim_call_us: 0,
             steady_off: 0.0,
+            cut_kept: 0.0,
             steady_prev: None,
             steady_held: None,
             steady_resume: false,
@@ -2871,6 +2895,13 @@ impl Frame {
             }
             self.head_kind = 2;
             viewport::set_eye_distance(p.ipd);
+            // (0.9.190) As wide as the headset sees, no more (viewport.rs, `set_shape`).
+            viewport::set_shape(
+                (self.config.fov_from_headset && !self.config.larpvr_view)
+                    .then(|| shape_of(&p))
+                    .flatten()
+                    .map(|aspect| (aspect, self.applied_fov)),
+            );
             return (head_basis(p.orient), Some(p));
         }
         if self.had_headset {
@@ -3060,7 +3091,9 @@ impl Frame {
         if let Some(p) = self.steady_prev {
             if can && quiet && stick.is_some() && self.aligning_since == 0 {
                 let d = wrap_angle(gp_yaw - p);
-                self.steady_off = if d.abs() >= AIM_MAX_STEP && self.turned_by_using(now_us) {
+                self.steady_off = if d.abs() >= AIM_MAX_STEP
+                    && (self.turned_by_using(now_us) || self.cut_to_aim(now_us, p, gp_yaw))
+                {
                     wrap_angle(self.steady_off - d)
                 } else {
                     steady(self.steady_off, d)
@@ -3124,6 +3157,45 @@ impl Frame {
         self.target
             .map(|t| t.ped)
             .filter(|&p| viper_rt::engine::local_ped() == p)
+    }
+
+    /// (0.9.191) A big turn of the game's camera, to where the player looks, with the player
+    /// standing where they were: its aim starting ([`cut_to_look`]), not a scene or a new place.
+    /// So is the cut that takes it back after.
+    fn cut_to_aim(&mut self, now_us: u64, from: f32, to: f32) -> bool {
+        // (`chute_us` is of the last `steady_tick`: what is known is of just before.)
+        if now_us.saturating_sub(self.chute_us) > AIM_GAP_US {
+            self.cut_kept = 0.0;
+            return false;
+        }
+        let (Some(ped), Some(at)) = (self.here(), self.steady_at) else {
+            return false;
+        };
+        // SAFETY: inside the hook; the local player's ped right now.
+        let moved = unsafe { viper_rt::engine::position(ped) } - at;
+        let flat = Vec3::new(self.look.x, self.look.y, 0.0);
+        if !(moved.length() < 1.0 && flat.length() > 0.1) {
+            self.cut_kept = 0.0;
+            return false;
+        }
+        let d = wrap_angle(to - from);
+        let (there, back) = (
+            cut_to_look(from, to, heading_of(flat)),
+            self.cut_kept != 0.0 && wrap_angle(d + self.cut_kept).abs() < CUT_TO_LOOK,
+        );
+        if there || back {
+            viper::log!(
+                "vr steady view: a cut of the game's camera kept off the view: {:.1} deg, {}",
+                d.to_degrees(),
+                if there {
+                    "to where the player looks"
+                } else {
+                    "back from there"
+                }
+            );
+        }
+        self.cut_kept = if there { d } else { 0.0 };
+        there || back
     }
 
     /// 0.9.167: whether a big turn of the game's camera now comes from the player starting or
@@ -5414,7 +5486,8 @@ fn dot_axes(r: Rotation) -> [Vec3; 3] {
 }
 
 /// Where a place of the world is on the UI's 1920 x 1080 screen, seen from `view` (its fov is the
-/// vertical one, degrees; the picture is 16:9). `None` behind the eyes or outside the picture.
+/// vertical one, degrees; the picture is 16:9: the host asks for a narrower view, viewport.rs, only
+/// with the interface out of the picture). `None` behind the eyes or outside the picture.
 fn dot_screen(view: &viper::CameraView, place: Vec3) -> Option<(f32, f32)> {
     let [right, fwd, up] = dot_axes(view.rotation);
     let d = place - view.position;
@@ -7920,6 +7993,14 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             Err(e) => viper::log!("vr lead: no viewport hook ({e}): the camera stays at the eye point, without the headset's movement"),
         }
     }
+    // The view as wide as the headset sees (viewport.rs): its hook, once the headset asks for it.
+    if viewport::shape_wanted() && !SHAPE_HOOK.swap(true, Ordering::AcqRel) {
+        // SAFETY: a script run, the game's code as loaded.
+        match unsafe { viewport::install_shape() } {
+            Ok(how) => viper::log!("vr shape: hook {how}: {}", viewport::shape_note()),
+            Err(e) => viper::log!("vr shape: no hook ({e}): the picture stays 16:9"),
+        }
+    }
     // A sharp picture while our camera has the screen (sharp.rs).
     sharp::keep(g, cfg.sharp && !lost_screen);
     // The game's motion blur off by its own settings while VR is on (postfx.rs).
@@ -8293,6 +8374,23 @@ mod tests {
         }
         assert_eq!(steady(0.5, 2.0), 0.5);
         assert_eq!(steady(0.5, f32::NAN), 0.5);
+    }
+
+    #[test]
+    fn the_games_camera_cut_to_the_look_is_told_from_other_cuts() {
+        let rad = f32::to_radians;
+        // As logged: the head 98.7 deg from the game's camera, and a cut of 97.1.
+        assert!(cut_to_look(rad(0.0), rad(97.1), rad(98.7)));
+        assert!(cut_to_look(
+            rad(150.0),
+            rad(150.0 + 76.3 - 360.0),
+            rad(229.7)
+        ));
+        // A scene that faces somewhere else, a turn away from the look, one from it to it.
+        assert!(!cut_to_look(rad(0.0), rad(140.0), rad(20.0)));
+        assert!(!cut_to_look(rad(20.0), rad(-80.0), rad(20.0)));
+        assert!(!cut_to_look(rad(20.0), rad(25.0), rad(20.0)));
+        assert!(!cut_to_look(0.0, f32::NAN, 0.0) && !cut_to_look(0.0, 1.5, f32::NAN));
     }
 
     #[test]

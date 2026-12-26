@@ -50,6 +50,180 @@ const CODE: [u8; 0x50] = [
     0x48, 0x83, 0xC4, 0x68, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0xFF, 0x25, 0x38, 0x00, 0x00, 0x00,
 ];
 
+// --- The view's shape (0.9.190) -----------------------------------------------------------------
+//
+// The game's picture is 16:9 and each eye of a headset sees about a square: with the picture as high
+// as the eye needs, close to half of its width is of what no eye sees. So while the view is the
+// headset's the main viewport is given a narrower aspect than the picture's: the same pixels, all on
+// what is seen (the host shows the picture that much narrower). Only the camera's projection
+// changes: the picture's size, the interface, the menus and the other viewports stay as they were.
+//
+// The function that makes the viewport (`TARGET_RVA`) takes the screen's aspect at +0x49B
+// (`vmovss xmm6, [image +0x8013340]`), and gives xmm6 to what sets the perspective (+0x527 and
+// +0x70D) and keeps it as the next frame's "previous aspect" (viewport +0x88C), so the motion
+// vectors follow a change. Found by disassembling the function. Between the two is one call that
+// runs every time and fits in a 16-byte line: it is sent through a page that puts our aspect in
+// xmm6 (the callee keeps it) and goes on to the function called.
+
+/// The call between, and where it goes (image offsets, 1.0.2.1).
+const SHAPE_CALL_RVA: usize = 0x87_5341;
+const SHAPE_TARGET_RVA: usize = 0x4FA_0510;
+/// What must be there: the aspect's load, up to its address; and its use as the third parameter
+/// (`vmovaps xmm2, xmm6`) on both ways.
+const SHAPE_CODE: [(usize, [u8; 4]); 3] = [
+    (0x87_531B, [0xC5, 0xFA, 0x10, 0x35]),
+    (0x87_538B, [0xC5, 0xF8, 0x28, 0xD6]),
+    (0x87_557E, [0xC5, 0xF8, 0x28, 0xD6]),
+];
+/// The page: code at 0, where to go on at `ORIG_SLOT`, the aspect (f32 bits, 0: the game's) at
+/// `ASPECT_SLOT`, the mark at `MARK_AT`.
+const ASPECT_SLOT: usize = 0x80;
+const SHAPE_MARK: u64 = u64::from_le_bytes(*b"VRSHAPE\0");
+/// xor eax,eax; xchg [ASPECT_SLOT],eax; test eax,eax; je +4; vmovd xmm6,eax; jmp [ORIG_SLOT].
+/// (rax carries nothing into a call.) The aspect is taken out: it is good for the one viewport it
+/// was put there for. (The function has one caller, `CALL_RVA`; this holds with more too.)
+const SHAPE_PAGE_CODE: [u8; 0x16] = [
+    0x31, 0xC0, 0x87, 0x05, 0x78, 0x00, 0x00, 0x00, 0x85, 0xC0, 0x74, 0x04, 0xC5, 0xF9, 0x6E, 0xF0,
+    0xFF, 0x25, 0x72, 0x00, 0x00, 0x00,
+];
+static SHAPE_PAGE: AtomicUsize = AtomicUsize::new(0);
+/// The aspect wanted (f32 bits, the high half) for frames of a vertical field of view (degrees,
+/// f32 bits, the low half); 0: none. In one piece, so that no frame has half of each.
+static SHAPE: AtomicU64 = AtomicU64::new(0);
+/// Frames it is still good for: the mod says it again on every call while the view is its own.
+static SHAPE_LEFT: AtomicU32 = AtomicU32::new(0);
+const SHAPE_FRAMES: u32 = 8;
+static SHAPE_DONE: AtomicU64 = AtomicU64::new(0);
+/// Aspects that are taken. (0.9.191) Wider than the picture's 16:9 too: the host asks for that for
+/// a moment while the head turns fast (`square_turn_ms`).
+const SHAPE_LEAST: f32 = 0.7;
+const SHAPE_MOST: f32 = 2.6;
+/// This near 16:9 there is nothing to do.
+const SHAPE_OWN: f32 = 16.0 / 9.0;
+const SHAPE_OWN_OFF: f32 = 0.005;
+/// A frame whose vertical field of view is further than this from the one said (degrees) is not
+/// the headset's view (a cut to another camera, a scope).
+const SHAPE_FOV_OFF: f32 = 0.5;
+
+/// The shape of the view the headset asks for: its aspect (width over height, as tangents) for the
+/// frames of the vertical field of view `fov` (degrees). `None`, or an aspect of 16:9: the game's.
+pub fn set_shape(shape: Option<(f32, f32)>) {
+    let shape = shape.filter(|(a, f)| {
+        (SHAPE_LEAST..SHAPE_MOST).contains(a)
+            && (a - SHAPE_OWN).abs() > SHAPE_OWN_OFF
+            && *f >= SCOPE_FOV_MOST
+    });
+    match shape {
+        Some((aspect, fov)) => {
+            let both = u64::from(aspect.to_bits()) << 32 | u64::from(fov.to_bits());
+            SHAPE.store(both, Ordering::Release);
+            SHAPE_LEFT.store(SHAPE_FRAMES, Ordering::Release);
+        }
+        None => SHAPE.store(0, Ordering::Release),
+    }
+}
+
+/// A shape is wanted, its hook is not in, and the viewport's own hook (it needs it) is.
+pub fn shape_wanted() -> bool {
+    SHAPE.load(Ordering::Relaxed) != 0
+        && SHAPE_PAGE.load(Ordering::Relaxed) == 0
+        && PAGE_AT.load(Ordering::Relaxed) != 0
+}
+
+/// The aspect for a frame of the vertical field of view `fov`, given what was asked (`SHAPE`).
+fn shape_for(asked: u64, fov: f32) -> Option<f32> {
+    let [aspect, of] = [(asked >> 32) as u32, asked as u32].map(f32::from_bits);
+    (asked != 0 && (fov - of).abs() <= SHAPE_FOV_OFF).then_some(aspect)
+}
+
+/// Gives the frame being built its aspect, or leaves it the game's. Returns it (0: the game's).
+unsafe fn put_shape(fov: f32, ours: bool) -> f32 {
+    let page = SHAPE_PAGE.load(Ordering::Acquire);
+    if page == 0 {
+        return 0.0;
+    }
+    let left = SHAPE_LEFT.load(Ordering::Acquire);
+    if left != 0 {
+        // (Written again meanwhile: that stays.)
+        let _ = SHAPE_LEFT.compare_exchange(left, left - 1, Ordering::AcqRel, Ordering::Relaxed);
+    }
+    let aspect = if ours && left != 0 {
+        shape_for(SHAPE.load(Ordering::Acquire), fov).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    if aspect != 0.0 {
+        SHAPE_DONE.fetch_add(1, Ordering::Relaxed);
+    }
+    // SAFETY: our own page; read by the game's call that follows on this same thread.
+    core::ptr::write_volatile((page + ASPECT_SLOT) as *mut u32, aspect.to_bits());
+    aspect
+}
+
+/// Puts the shape's hook in, or finds the page of a previous copy.
+///
+/// # Safety
+/// As [`install`].
+pub unsafe fn install_shape() -> Result<&'static str, String> {
+    if SHAPE_PAGE.load(Ordering::Acquire) != 0 {
+        return Ok("already in");
+    }
+    if PAGE_AT.load(Ordering::Acquire) == 0 {
+        return Err("the viewport's own hook is not in".into());
+    }
+    let base = viper_rt::hooks::game_base();
+    for (at, want) in SHAPE_CODE {
+        let mut got = alloc::vec::Vec::new();
+        if crate::camfind::read_bytes(base + at, 4, &mut got) != 4 || got[..] != want {
+            return Err(format!(
+                "the viewport's code is not as known at +{at:#x}: another build?"
+            ));
+        }
+    }
+    let site = base + SHAPE_CALL_RVA;
+    if core::ptr::read_volatile(site as *const u8) != 0xE8 {
+        return Err("no call where the aspect is taken: another build?".into());
+    }
+    let rel = core::ptr::read_unaligned((site + 1) as *const i32);
+    let dest = (site as isize + 5 + rel as isize) as usize;
+    if page_mark(dest) == Some(SHAPE_MARK) {
+        SHAPE_PAGE.store(dest, Ordering::Release);
+        return Ok("found the page of a previous copy");
+    }
+    if dest != base + SHAPE_TARGET_RVA {
+        return Err("the call where the aspect is taken goes somewhere else".into());
+    }
+    if (site & 0xF) + 5 > 16 {
+        return Err("the call straddles a 16-byte line".into());
+    }
+    let page = alloc_near(site).ok_or("no free page within 2 GB of the game's code")?;
+    core::ptr::copy_nonoverlapping(
+        SHAPE_PAGE_CODE.as_ptr(),
+        page as *mut u8,
+        SHAPE_PAGE_CODE.len(),
+    );
+    core::ptr::write_volatile((page + ORIG_SLOT) as *mut usize, dest);
+    core::ptr::write_volatile((page + MARK_AT) as *mut u64, SHAPE_MARK);
+    let new_rel = page as i64 - (site as i64 + 5);
+    if new_rel < i32::MIN as i64 || new_rel > i32::MAX as i64 {
+        return Err("page out of reach".into());
+    }
+    patch_rel(site, rel, new_rel as i32)?;
+    SHAPE_PAGE.store(page, Ordering::Release);
+    Ok("in front of the game's function")
+}
+
+/// For the log: the shape asked for, and the frames drawn with it.
+pub fn shape_note() -> String {
+    let asked = SHAPE.load(Ordering::Relaxed);
+    let [aspect, fov] = [(asked >> 32) as u32, asked as u32].map(f32::from_bits);
+    format!(
+        "view shape: {} (asked {aspect:.3} at {fov:.1} deg, frames {})",
+        if asked == 0 { "the game's" } else { "ours" },
+        SHAPE_DONE.load(Ordering::Relaxed)
+    )
+}
+
 /// Bytes of the frame copied for the log.
 const DUMP: usize = 0x100;
 
@@ -146,7 +320,8 @@ const STAMP_COUNT: usize = 40;
 /// Then `CAM_SLOTS` slots of `CAM_SLOT` bytes at `CAM_HEAD` + (count % CAM_SLOTS) * CAM_SLOT:
 /// 0 count (written last), 4 eye (0 none, 1 left, 2 right), 8 vertical fov (deg), 12 near,
 /// 16 far, 20 the VRP1 pose seq, 24..88 the frame's matrix (rows right, forward, up, place;
-/// world, Z up; 16 f32 as the game keeps them).
+/// world, Z up; 16 f32 as the game keeps them), 88 (0.9.190, version 2) the aspect the frame is
+/// drawn with when it is not the picture's own (f32, width over height; 0: the picture's).
 static CAM_BLOCK: AtomicUsize = AtomicUsize::new(0);
 pub const CAM_MAGIC: u32 = 0x3143_5256; // "VRC1"
 pub const CAM_HEAD: usize = 16;
@@ -161,13 +336,24 @@ pub fn set_cam_block(base: usize) {
     CAM_BLOCK.store(base, Ordering::Release);
 }
 
+/// The host's camera block, if it is there and is one (0: no).
+fn cam_block() -> usize {
+    let base = CAM_BLOCK.load(Ordering::Acquire);
+    // SAFETY: the host's mapping, kept for the life of the process.
+    if base != 0 && unsafe { core::ptr::read_volatile(base as *const u32) } == CAM_MAGIC {
+        base
+    } else {
+        0
+    }
+}
+
 /// Writes the frame's camera (as it will be drawn) into the host's camera block.
 ///
 /// # Safety
 /// `frame` is the game's frame copy of the current call (at least 0x60 bytes).
-unsafe fn publish_cam(frame: usize, eye: u32, seq: u32, count: u32) {
-    let base = CAM_BLOCK.load(Ordering::Acquire);
-    if base == 0 || core::ptr::read_volatile(base as *const u32) != CAM_MAGIC || count == 0 {
+unsafe fn publish_cam(frame: usize, eye: u32, seq: u32, count: u32, aspect: f32) {
+    let base = cam_block();
+    if base == 0 || count == 0 {
         return;
     }
     let slot = base + CAM_HEAD + (count as usize % CAM_SLOTS) * CAM_SLOT;
@@ -188,6 +374,7 @@ unsafe fn publish_cam(frame: usize, eye: u32, seq: u32, count: u32) {
         core::ptr::read_unaligned((frame + FRAME_FAR) as *const u32),
     );
     w(20, seq);
+    w(88, aspect.to_bits());
     for k in 0..16 {
         w(
             24 + k * 4,
@@ -661,7 +848,11 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
             global_cam(delta);
         }
         // 0.9.143: the camera as drawn, for the host (same count as this frame's stamp).
-        publish_cam(frame, eye, seq, STAMPS.load(Ordering::Relaxed));
+        // (0.9.190) Its shape: narrower than the picture only on the headset's own view, and when
+        // the host can be told.
+        let fov = f32::from_bits(DRAWN_FOV.load(Ordering::Relaxed));
+        let aspect = put_shape(fov, seq != 0 && !external && !paused() && cam_block() != 0);
+        publish_cam(frame, eye, seq, STAMPS.load(Ordering::Relaxed), aspect);
     }
     IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
 }
@@ -908,7 +1099,7 @@ pub fn offset_note() -> String {
         if GLOBAL_ON.load(Ordering::Relaxed) != 0 { "on" } else { "off" },
         GLOBAL_WRITES.load(Ordering::Relaxed),
         GLOBAL_REFUSED.load(Ordering::Relaxed),
-        crate::synced::note()
+        format_args!("{}; {}", shape_note(), crate::synced::note())
     )
 }
 
@@ -972,14 +1163,16 @@ unsafe fn install() -> Result<&'static str, String> {
 }
 
 fn mark_at(p: usize) -> bool {
-    if p == 0 {
-        return false;
-    }
+    page_mark(p) == Some(MARK)
+}
+
+/// The mark of the page of ours that would be at `p`.
+fn page_mark(p: usize) -> Option<u64> {
     let mut got = alloc::vec::Vec::new();
-    crate::camfind::read_bytes(p + MARK_AT, 8, &mut got) == 8
-        && u64::from_le_bytes([
-            got[0], got[1], got[2], got[3], got[4], got[5], got[6], got[7],
-        ]) == MARK
+    if p == 0 || crate::camfind::read_bytes(p + MARK_AT, 8, &mut got) != 8 {
+        return None;
+    }
+    got[..].try_into().ok().map(u64::from_le_bytes)
 }
 
 /// A page of executable memory within reach of a rel32 from `site`.
@@ -1142,6 +1335,7 @@ pub fn unload() {
     set_own(None);
     global_cam([0.0; 3]);
     crate::synced::unload();
+    set_shape(None);
     let page = PAGE_AT.swap(0, Ordering::AcqRel);
     if page == 0 {
         return;
@@ -1312,6 +1506,42 @@ mod tests {
         let mut m = ident();
         m[0] = 2.0;
         assert!(tested(m, TEST_TURN, 0).is_none());
+    }
+
+    #[test]
+    fn the_shape_goes_only_on_frames_of_the_headsets_view() {
+        set_shape(Some((1.08, 99.0)));
+        let asked = SHAPE.load(Ordering::Relaxed);
+        assert_eq!(shape_for(asked, 99.0), Some(1.08));
+        assert_eq!(shape_for(asked, 99.3), Some(1.08));
+        // A cut to a camera of the game's; nothing asked.
+        assert_eq!(shape_for(asked, 60.0), None);
+        assert_eq!(shape_for(asked, f32::NAN), None);
+        assert_eq!(shape_for(0, 0.0), None);
+        // Wider than the picture, for a turn of the head.
+        set_shape(Some((2.3, 99.0)));
+        assert_eq!(shape_for(SHAPE.load(Ordering::Relaxed), 99.0), Some(2.3));
+        // The picture's own shape, nonsense, a scope's view: nothing to do.
+        for no in [
+            (16.0 / 9.0, 99.0),
+            (f32::NAN, 99.0),
+            (0.1, 99.0),
+            (3.5, 99.0),
+            (1.08, 12.0),
+        ] {
+            set_shape(Some(no));
+            assert_eq!(SHAPE.load(Ordering::Relaxed), 0, "{no:?}");
+        }
+    }
+
+    #[test]
+    fn the_shape_page_reads_its_slots() {
+        // xchg [rip+0x78],eax (next 8) -> 0x80; jmp [rip+0x72] at 0x10 (next 0x16) -> 0x88.
+        assert_eq!(0x08 + 0x78, ASPECT_SLOT);
+        assert_eq!(0x16 + 0x72, ORIG_SLOT);
+        // je +4 goes over the vmovd to the jmp.
+        assert_eq!(SHAPE_PAGE_CODE[0x0B] as usize + 0x0C, 0x10);
+        assert_eq!((SHAPE_CALL_RVA & 0xF) + 5, 6);
     }
 
     #[test]
