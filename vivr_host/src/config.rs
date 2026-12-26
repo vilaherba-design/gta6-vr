@@ -208,7 +208,7 @@ impl Config {
         delay_frames: 1,
         fov_v_deg: 0.0,
         square_view: true,
-        square_margin: 1.06,
+        square_margin: 1.2,
         fov_margin: 1.10,
         image_scale: 1.0,
         fov_horizontal: false,

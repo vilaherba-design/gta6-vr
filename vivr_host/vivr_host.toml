@@ -29,7 +29,7 @@ square_view = true
 
 # How much wider than what the eyes see (1.0 to 1.5). More = no black at the sides when you turn
 # your head fast; less = sharper.
-square_margin = 1.06
+square_margin = 1.2
 
 # true if the game's field of view number turns out to be the horizontal one.
 fov_horizontal = false
