@@ -12,6 +12,16 @@ pub const CALIDADES: [(&str, &str, f32); 4] = [
     ("Ultra rendimiento", "Ultra performance", 0.33),
 ];
 
+/// What the smooth profile puts in VODKA's settings for the session (`prestado.rs`).
+// PENDING: the values come from the measurements.
+pub const FLUIDO: &[(&str, &str)] = &[
+    ("global_illumination_quality", "medium"),
+    ("tree_quality", "low"),
+];
+
+/// What the smooth profile gives to VODKA in environment variables.
+pub const FLUIDO_ENTORNO: &[(&str, &str)] = &[("LARP_RR", "0")];
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Ajustes {
@@ -23,7 +33,9 @@ pub struct Ajustes {
     pub mods_de_vodka: bool,
     /// The 3D: `false` normal (one picture and its depth), `true` alternate eyes (`tresd.rs`).
     pub ojos_alternos: bool,
-    /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`dlss5.rs`). Only in the file.
+    /// The smooth profile: lower graphics in the VR session, for more frames ([`FLUIDO`]).
+    pub fluido: bool,
+    /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`prestado.rs`). Only in the file.
     pub dlss5: bool,
 }
 
@@ -38,6 +50,7 @@ impl Default for Ajustes {
             calidad: 1,
             mods_de_vodka: false,
             ojos_alternos: false,
+            fluido: false,
             dlss5: false,
         }
     }

@@ -1,13 +1,13 @@
-//! Launcher of the GTA VI VR mod (vivr) on VODKA. Changes nothing in VODKA or the game, except DLSS 5 while the
-//! game starts (`dlss5.rs`), which it puts back.
+//! Launcher of the GTA VI VR mod (vivr) on VODKA. Changes nothing in VODKA or the game, except some
+//! graphics settings while the game starts (`prestado.rs`), which it puts back.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bajar;
 mod config;
-mod dlss5;
 mod estado;
 mod idioma;
 mod jugar;
+mod prestado;
 mod sistema;
 mod tresd;
 
@@ -74,6 +74,7 @@ fn pintar(v: &Ventana, app: &App) {
     v.set_calidad(app.ajustes.calidad as i32);
     v.set_mods_de_vodka(app.ajustes.mods_de_vodka);
     v.set_tresd(app.ajustes.ojos_alternos as i32);
+    v.set_perfil(app.ajustes.fluido as i32);
     v.set_listo(!falta);
     if app.juego.is_none() {
         v.set_jugando(false);
@@ -109,6 +110,10 @@ fn main() -> Result<(), slint::PlatformError> {
             "Alternate eyes (experimental)",
         )),
     ])));
+    v.set_perfiles(ModelRc::new(VecModel::from(vec![
+        SharedString::from(t("Como en VODKA", "As in VODKA")),
+        SharedString::from(t("Fluido (más fps)", "Smooth (more fps)")),
+    ])));
     pintar(&v, &app.borrow());
 
     let cambiar = {
@@ -143,6 +148,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let c = cambiar.clone();
         v.on_elegir_tresd(move |i| c(&|a| a.ojos_alternos = i == 1));
+    }
+    {
+        let c = cambiar.clone();
+        v.on_elegir_perfil(move |i| c(&|a| a.fluido = i == 1));
     }
     {
         let c = cambiar.clone();
@@ -243,23 +252,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 v.set_mensaje(format!("{} {e}", t("No he podido escribir los ajustes del mod:", "Could not write the mod's settings:")).into());
                 return;
             }
-            let dlss5 = if a.ajustes.dlss5 {
-                dlss5::reponer(&a.casa)
-            } else {
-                dlss5::apagar(&a.casa, &a.ajustes.vodka.join("data"))
-            };
+            let prestado = prestado::preparar(
+                &a.casa,
+                &a.ajustes.vodka.join("data"),
+                a.ajustes.dlss5,
+                a.ajustes.fluido,
+            );
             match jugar::arrancar(&a.ajustes, &a.mods(), &a.registro()) {
                 Ok(p) => {
                     a.juego = Some(p);
                     v.set_jugando(true);
-                    // Not a reason to stay without playing: DLSS 5 only makes VR slower.
-                    v.set_mensaje(match dlss5 {
+                    // Not a reason to stay without playing: VR only goes slower.
+                    v.set_mensaje(match prestado {
                         Ok(()) => t("Abriendo el juego. Al empezar prepara la imagen y puede tardar varios minutos: no lo cierres.", "Opening the game. It prepares the picture first and that can take several minutes: do not close it.").into(),
-                        Err(e) => format!("{} {e}", t("Abriendo el juego, pero no he podido cambiar el ajuste de DLSS 5:", "Opening the game, but the DLSS 5 setting could not be changed:")).into(),
+                        Err(e) => format!("{} {e}", t("Abriendo el juego, pero no he podido cambiar sus gráficos para la VR:", "Opening the game, but its graphics could not be changed for VR:")).into(),
                     });
                 }
                 Err(e) => {
-                    let _ = dlss5::reponer(&a.casa);
+                    let _ = prestado::reponer(&a.casa);
                     v.set_mensaje(format!("{} {e}", t("No he podido abrir el juego:", "Could not open the game:")).into());
                 }
             }
@@ -269,7 +279,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // What a session that ended badly left changed.
     {
         let a = app.borrow();
-        dlss5::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
+        prestado::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
     }
 
     // `GTA6-VR.exe --jugar`: starts the game without a click (for a shortcut).
@@ -308,7 +318,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
             }
             let jugando = a.juego.is_some();
-            dlss5::vigilar(&a.casa, &a.registro(), || {
+            prestado::vigilar(&a.casa, &a.registro(), || {
                 jugando || sistema::vodka_abierto()
             });
             if a.juego.is_none() {
@@ -317,12 +327,12 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     let r = v.run();
-    // Window closed while the game was still starting: without a window, until DLSS 5 is back as it was.
+    // Window closed while the game was still starting: without a window, until VODKA's settings are back as they were.
     let a = app.borrow();
-    while dlss5::pendiente(&a.casa) && sistema::vodka_abierto() {
-        dlss5::vigilar(&a.casa, &a.registro(), || true);
+    while prestado::pendiente(&a.casa) && sistema::vodka_abierto() {
+        prestado::vigilar(&a.casa, &a.registro(), || true);
         std::thread::sleep(Duration::from_secs(1));
     }
-    dlss5::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
+    prestado::vigilar(&a.casa, &a.registro(), sistema::vodka_abierto);
     r
 }

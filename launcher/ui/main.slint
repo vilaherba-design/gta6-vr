@@ -57,9 +57,9 @@ component Boton inherits Rectangle {
 export component Ventana inherits Window {
     title: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR";
     preferred-width: 700px;
-    preferred-height: 700px;
+    preferred-height: 770px;
     min-width: 600px;
-    min-height: 690px;
+    min-height: 760px;
     background: Tono.fondo;
     default-font-family: "Segoe UI";
 
@@ -68,6 +68,8 @@ export component Ventana inherits Window {
     in-out property <int> calidad;
     in property <[string]> modos;
     in-out property <int> tresd;
+    in property <[string]> perfiles;
+    in-out property <int> perfil;
     in-out property <bool> mods-de-vodka;
     in property <bool> listo;
     in-out property <bool> jugando;
@@ -83,6 +85,7 @@ export component Ventana inherits Window {
     callback elegir-calidad(int);
     callback elegir-mods(bool);
     callback elegir-tresd(int);
+    callback elegir-perfil(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
@@ -140,6 +143,29 @@ export component Ventana inherits Window {
                 model: root.calidades;
                 current-index <=> root.calidad;
                 selected => { root.elegir-calidad(self.current-index); }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 14px;
+                Text { text: Idioma.es ? "Gráficos" : "Graphics"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.perfiles;
+                    current-index <=> root.perfil;
+                    enabled: !root.jugando;
+                    selected => { root.elegir-perfil(self.current-index); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 128px;
+                Text {
+                    text: root.perfil == 0
+                        ? (Idioma.es ? "Los mismos gráficos que juegas sin gafas." : "The same graphics as without the headset.")
+                        : (Idioma.es ? "Baja lo que menos se nota en las gafas. Solo en VR: sin gafas no cambia nada." : "Lowers what shows least in the headset. Only in VR: nothing changes without it.");
+                    color: Tono.suave; font-size: 13px; wrap: word-wrap;
+                }
             }
         }
         VerticalLayout {
