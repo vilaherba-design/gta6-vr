@@ -94,9 +94,13 @@ static SHAPE: AtomicU64 = AtomicU64::new(0);
 static SHAPE_LEFT: AtomicU32 = AtomicU32::new(0);
 const SHAPE_FRAMES: u32 = 8;
 static SHAPE_DONE: AtomicU64 = AtomicU64::new(0);
-/// Aspects that are taken: from this to just under the picture's own 16:9.
+/// Aspects that are taken. (0.9.191) Wider than the picture's 16:9 too: the host asks for that for
+/// a moment while the head turns fast (`square_turn_ms`).
 const SHAPE_LEAST: f32 = 0.7;
-const SHAPE_MOST: f32 = 1.7;
+const SHAPE_MOST: f32 = 2.6;
+/// This near 16:9 there is nothing to do.
+const SHAPE_OWN: f32 = 16.0 / 9.0;
+const SHAPE_OWN_OFF: f32 = 0.005;
 /// A frame whose vertical field of view is further than this from the one said (degrees) is not
 /// the headset's view (a cut to another camera, a scope).
 const SHAPE_FOV_OFF: f32 = 0.5;
@@ -104,8 +108,11 @@ const SHAPE_FOV_OFF: f32 = 0.5;
 /// The shape of the view the headset asks for: its aspect (width over height, as tangents) for the
 /// frames of the vertical field of view `fov` (degrees). `None`, or an aspect of 16:9: the game's.
 pub fn set_shape(shape: Option<(f32, f32)>) {
-    let shape =
-        shape.filter(|(a, f)| (SHAPE_LEAST..SHAPE_MOST).contains(a) && *f >= SCOPE_FOV_MOST);
+    let shape = shape.filter(|(a, f)| {
+        (SHAPE_LEAST..SHAPE_MOST).contains(a)
+            && (a - SHAPE_OWN).abs() > SHAPE_OWN_OFF
+            && *f >= SCOPE_FOV_MOST
+    });
     match shape {
         Some((aspect, fov)) => {
             let both = u64::from(aspect.to_bits()) << 32 | u64::from(fov.to_bits());
@@ -1511,11 +1518,15 @@ mod tests {
         assert_eq!(shape_for(asked, 60.0), None);
         assert_eq!(shape_for(asked, f32::NAN), None);
         assert_eq!(shape_for(0, 0.0), None);
+        // Wider than the picture, for a turn of the head.
+        set_shape(Some((2.3, 99.0)));
+        assert_eq!(shape_for(SHAPE.load(Ordering::Relaxed), 99.0), Some(2.3));
         // The picture's own shape, nonsense, a scope's view: nothing to do.
         for no in [
             (16.0 / 9.0, 99.0),
             (f32::NAN, 99.0),
             (0.1, 99.0),
+            (3.5, 99.0),
             (1.08, 12.0),
         ] {
             set_shape(Some(no));

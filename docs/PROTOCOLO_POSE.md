@@ -24,7 +24,7 @@ en cada llamada del hook.
 | 24     | f32 x4   | orient       | cuaternión OpenXR (x, y, z, w): +X derecha, +Y arriba, -Z delante |
 | 40     | f32 x3   | pos          | metros, espacio LOCAL de OpenXR |
 | 52     | f32      | ipd          | metros |
-| 56     | f32 x4   | fov_left     | campo de visión con que debe dibujar el juego: angleLeft, angleRight, angleUp, angleDown (radianes). El mod usa `angleUp - angleDown` como FOV vertical (entre 60 y 120 grados). Desde vivr 0.9.190 también usa los horizontales: la forma de la vista es (tan angleRight - tan angleLeft) / (tan angleUp - tan angleDown). El host 0.5.51 pide una más estrecha que 16:9 con `square_view`; con 16:9 (hosts anteriores, o cuando no procede) el mod deja la del juego |
+| 56     | f32 x4   | fov_left     | campo de visión con que debe dibujar el juego: angleLeft, angleRight, angleUp, angleDown (radianes). El mod usa `angleUp - angleDown` como FOV vertical (entre 60 y 120 grados). Desde vivr 0.9.190 también usa los horizontales: la forma de la vista es (tan angleRight - tan angleLeft) / (tan angleUp - tan angleDown). El host 0.5.51 pide una más estrecha que 16:9 con `square_view`; con 16:9 (hosts anteriores, o cuando no procede) el mod deja la del juego. El host 0.5.52 la ensancha un momento, también por encima de 16:9, mientras la cabeza gira rápido (`square_turn_ms`); el mod la acepta hasta 2,6 desde vivr 0.9.191 |
 | 72     | f32 x4   | fov_right    | igual que fov_left |
 | 88     | u32      | eye          | 0 (reservado para AER) |
 | 92     | u32      | frame        | contador de fotogramas de las gafas |
