@@ -7,7 +7,7 @@ You need:
 - GTA VI build 1.0.2.1, legally dumped by you, already working on larp (or VODKA, a larp fork).
 - Meta Quest 3 + Virtual Desktop (VDXR set as the OpenXR runtime). Other OpenXR headsets: untested.
 
-THE EASY WAY (VODKA only)
+THE EASY WAY (VODKA or vodka-continued)
 
 1. Unzip the whole folder anywhere (not inside VODKA). Keep GTA6-VR.exe and "mods" together.
    If you copied an older version into VODKA\mods, delete the vivr files there.
@@ -23,7 +23,7 @@ BY HAND (larp, or VODKA without the launcher)
 
 1. Copy every file in the "mods" folder of this zip into <larp folder>\bin\mods\
    (create bin\mods if it does not exist). Nothing else is needed.
-   With VODKA: copy them into the "mods" folder beside vodka.exe instead.
+   With VODKA or vodka-continued: copy them into the "mods" folder beside its .exe instead.
    - vivr_host.dll / .toml   picture in the headset, controllers, loads the mod
    - vivr.dll / .toml        the VR mod
    - vivr_hud.dll / .toml    HUD for the headset (optional)

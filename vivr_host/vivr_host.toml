@@ -97,6 +97,8 @@ puredark = false
 # on foot while a hand moves fast, when both eyes take the newest one.
 puredark_near = 0.75
 puredark_fast_hand = true
+# With puredark: what the add-on tears of a near hand or gun is put back from the game's picture.
+puredark_near_fix = true
 
 # Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
 fps_lock = "off"
@@ -115,8 +117,12 @@ fps_lock = "off"
 #   Left stick click                  = L3
 #   Right stick quick click           = R3
 #   Menu button (left hand)           = Start
-#   Right stick held + left stick     = d-pad (up, down, left, right)
-#   Right stick held + menu button    = View (Back)
+#   Right stick pressed in and tilted = d-pad (up, down, left, right)
+#   Right stick pressed + menu button = View (Back)
+#   Right stick pressed + left grip   = LB (weapon wheel)
+#   Right stick pressed + right grip  = RB (take cover)
+#   Left trigger + right grip, unarmed = grab the person in front of you
+#   B = bullet time (L3+R3); no button crouches
 controllers = true
 
 # Stick dead zone (0 to 0.5). Raise it if the character walks by itself.
@@ -129,6 +135,8 @@ vibration_limit = true
 
 # With the phone out, the right stick is its direction pad and B goes back.
 phone_stick = true
+# In a vehicle, the right grip takes hold of the wheel and your hand turns it.
+wheel_hand = true
 
 # false = the right grip does NOT reach the game as RB (take cover). The mod still uses it
 # (holsters, two hands).
@@ -150,3 +158,5 @@ ui_capture = true
 ui_height = -0.24
 ui_distance = 1.50
 ui_width = 1.54
+# The radar and your ammo on the back of the left wrist, when you look at it like a watch.
+ui_wrist = true

@@ -18,7 +18,7 @@
 </g>
 <g transform="translate(750 265) rotate(0) scale(1.25)">
 <path d="M-48 -88C-44 -134 30 -142 40 -98" fill="none" stroke="#ff7a59" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
-<path d="M-60 62L-46 138" fill="none" stroke="#3b4957" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M-60 62L-46 138" fill="none" stroke="#f5b14c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
 <path d="M-62 -46C-62 -100 62 -112 72 -44C80 10 62 60 54 110C48 178 44 214 20 222C-8 230 -28 214 -32 170C-36 110 -62 40 -62 -46Z" fill="#26313c" stroke="#566675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
 <circle cx="28" cy="-42" r="33" fill="#151c23" stroke="#6cb8ff" stroke-width="5" />
 <circle cx="28" cy="-42" r="20" fill="#6cb8ff" stroke="none" stroke-width="2" />
@@ -55,4 +55,8 @@
 <text x="890" y="268" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Look around. With the</text>
 <text x="890" y="294" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">pistol out, it drives too</text>
 <text x="600" y="618" font-size="21" fill="#f5b14c" text-anchor="middle" font-weight="400">Point with your left hand. Lean to look out of the window.</text>
+<path d="M683.75 390.0L801 442H878" fill="none" stroke="#f5b14c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<text x="890" y="450" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Right grip (hold)</text>
+<text x="890" y="478" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Hold the wheel and turn</text>
+<text x="890" y="504" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">it with your hand</text>
 </svg>

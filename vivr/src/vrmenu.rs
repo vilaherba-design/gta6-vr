@@ -68,6 +68,8 @@ enum Act {
     Vr,
     /// Measure height and arms (as Ctrl+Shift+Num5) and keep the result.
     Calibrate,
+    /// Where the head looks becomes "ahead" (as Numpad5).
+    Recenter,
     Close,
 }
 
@@ -157,6 +159,11 @@ const M: Src = Src::Mod;
 
 static MAIN: &[Item] = &[
     act("VR on", Act::Vr, "Turns VR on or off (same as Numpad0)."),
+    act(
+        "Recenter",
+        Act::Recenter,
+        "Look straight ahead, standing or sitting as you play, and press A (same as Numpad5).",
+    ),
     page(
         "Picture",
         1,
@@ -236,6 +243,10 @@ static HUD: &[Item] = &[
     num("Height", "ui_height", H, (-2.0, 2.0, 0.05, 2), "m", -0.05, "Moves the panel up or down from your eyes."),
     num("Follow your gaze", "ui_follow_deg", H, (0.0, 90.0, 5.0, 0), "°", 20.0,
         "The panel follows you when you look more than this many degrees to a side (0 = always in front)."),
+    flag("Radar on wrist", "ui_wrist", H, true,
+        "Look at the back of your left wrist, like a watch, to see the radar and your ammo."),
+    flag("Hide the crosshair", "ui_hide_reticle", H, true,
+        "Hides the game's aiming cross in the middle of the panel: you aim with your hand."),
     num("Brightness", "ui_brightness", H, (0.2, 3.0, 0.05, 2), "", 1.0, "The brightness of the panel."),
 ];
 
@@ -260,46 +271,28 @@ static CONTROLS: &[Item] = &[
     },
     flag("Each gun its own", "gun_rumble", M, true,
         "Every kind of gun shakes the controllers its own way, and only the hands that hold it."),
+    flag("Steer by hand", "wheel_hand", H, true,
+        "In a vehicle: close the right grip to take hold of the wheel, and turn it with your hand."),
 ];
 
 static GAME: &[Item] = &[
-    flag(
-        "Sharp picture",
-        "sharp",
-        M,
-        true,
-        "Removes motion blur, depth of field, vignette and aberration while VR is on.",
-    ),
-    flag(
-        "Hide the body",
-        "hide_body",
-        M,
-        false,
-        "Hides the character's whole body while VR is on.",
-    ),
-    flag(
-        "Turn the body",
-        "turn_body",
-        M,
-        true,
-        "Standing still, the body turns to where you look past the angle below.",
-    ),
-    num(
-        "Turn angle",
-        "turn_angle",
-        M,
-        (10.0, 150.0, 5.0, 0),
-        "°",
-        45.0,
-        "How far you must look to a side, standing still, for the body to turn.",
-    ),
-    flag(
-        "Sidestep",
-        "strafe",
-        M,
-        true,
-        "On foot, the body keeps facing ahead when you walk sideways or backwards.",
-    ),
+    flag("Sharp picture", "sharp", M, true,
+        "Removes motion blur, depth of field, vignette and aberration while VR is on."),
+    flag("Hide the body", "hide_body", M, false, "Hides the character's whole body while VR is on."),
+    flag("Turn the body", "turn_body", M, true, "Standing still, the body turns to where you look past the angle below."),
+    num("Turn angle", "turn_angle", M, (10.0, 150.0, 5.0, 0), "°", 45.0,
+        "How far you must look to a side, standing still, for the body to turn."),
+    flag("Sidestep", "strafe", M, true, "On foot, the body keeps facing ahead when you walk sideways or backwards."),
+    flag("Food from chest", "body_food", M, true,
+        "Left hand to the left of your chest: close the grip to take out food or medicine you carry, and bring it to your mouth."),
+    flag("Lean on the bike", "bike_lean", M, true,
+        "On a motorbike or a bicycle, lean your body ahead or back to move the rider's weight."),
+    flag("Turn with the chute", "chute_turns", M, true,
+        "Under the parachute the view turns with the body. Off: it stays, and you turn your head."),
+    flag("Doors by hand", "hand_doors", M, true,
+        "Close a grip on a door and move it with your hand, or push it open."),
+    flag("Guide lights", "guides", M, true,
+        "Low on rounds, a ring shows where to take the magazine and where it goes in; also on doors and things in reach."),
 ];
 
 static BODY: &[Item] = &[
@@ -319,7 +312,7 @@ static BODY: &[Item] = &[
     flag("Eye camera (test)", "eye_follow", M, false,
         "Experimental: the view sits at the character's eyes, turned to where you look, smoothed against sickness."),
     flag("Play seated", "seated", M, false,
-        "For playing in a chair: sit up straight and turn it on. The character stands; crouch with the button."),
+        "For playing in a chair: sit up straight and turn it on. The character stands; bend down to lower the view."),
     flag("Climb by hand", "climb_hands", M, true,
         "On a ladder, close your hand on a rung (grip) and pull down to climb, push up to go down. The stick works too."),
 ];
@@ -327,14 +320,13 @@ static BODY: &[Item] = &[
 static WEAPONS: &[Item] = &[
     flag("Two-handed weapons", "two_hand", M, true,
         "With a long gun, your other hand holds the barrel when you bring it close."),
+    flag("Rifle scope", "scope", M, true,
+        "Bring a sniper rifle to your eye and you see through its scope."),
+    num("Scope zoom", "scope_zoom", M, (2.0, 10.0, 0.5, 1), "x", 4.0, "How much the scope of a sniper rifle brings things closer."),
     flag("Aim dot", "aim_dot", M, false, "A dot where the bullet from the gun in your hand will hit (also Ctrl+Num0)."),
     num("Weapon kick", "gun_kick", M, (0.0, 2.0, 0.25, 2), "", 1.0,
         "How hard the gun jumps in your hands when you fire (0 = none). Held with both hands it jumps less."),
-    flag("Magazine in hand", "mag_show", M, true,
-        "Reloading by hand, you see the magazine come up from your belt and go into the gun."),
-    flag("Reload sounds", "reload_sounds", M, true, "The game's magazine sounds when you reload by hand."),
-    flag("Reload only by hand", "reload_only_hand", M, false,
-        "The game no longer reloads for you: take a magazine from your belt with your left hand and put it in the gun."),
+    page("Reloading", 7, "Magazines, slides, pumps and loose rounds, all with your hands."),
     flag("Fingers on each gun", "gun_fingers", M, true, "Your left hand holds every gun with its own grip."),
     flag("Throw by hand", "hand_throw", M, true,
         "Grenades and bottles fly the way your arm throws them: hold the trigger, swing and let go. With the hand still, the game throws."),
@@ -344,10 +336,29 @@ static WEAPONS: &[Item] = &[
         "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
 
+static RELOADING: &[Item] = &[
+    flag("Magazine in hand", "mag_show", M, true,
+        "Reloading by hand, you see the magazine come up from your belt and go into the gun."),
+    flag("Empty one drops", "mag_drops", M, true,
+        "With no rounds left, the empty magazine falls out of the gun and leaves it ready for the new one."),
+    flag("Reload sounds", "reload_sounds", M, true, "The game's magazine sounds when you reload by hand."),
+    flag("Reload only by hand", "reload_only_hand", M, true,
+        "The game no longer reloads for you: take a magazine from your belt with your left hand and put it in the gun."),
+    flag("Pull the slide", "rack_slide", M, true,
+        "A pistol loaded from empty: draw the slide back with your left hand before you can fire."),
+    flag("Pull the bolt", "pull_bolt", M, true,
+        "A rifle or submachine gun loaded from empty: draw its own handle back with your left hand before you can fire."),
+    flag("Pump the shotgun", "pump_shots", M, true,
+        "A pump shotgun: after every shot, draw the pump back and push it ahead with your left hand."),
+    flag("Rounds one by one", "loose_rounds", M, true,
+        "Shotguns and revolvers take one round at a time from your belt. Off: all of them at once."),
+];
+
 fn page_items(n: u8) -> &'static [Item] {
     match n {
         5 => BODY,
         6 => WEAPONS,
+        7 => RELOADING,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -364,6 +375,7 @@ fn page_title(n: u8) -> &'static str {
         4 => "Game",
         5 => "Body",
         6 => "Weapons",
+        7 => "Reloading",
         _ => "VR",
     }
 }
@@ -1101,11 +1113,23 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "mag_show" => b(crate::magazine::show_on()),
         "reload_sounds" => b(crate::magazine::sounds_on()),
         "reload_only_hand" => b(crate::magazine::only_hand()),
+        "rack_slide" => b(crate::action::slide_on()),
+        "pump_shots" => b(crate::action::pump_on()),
+        "pull_bolt" => b(crate::action::bolt_on()),
+        "mag_drops" => b(crate::magazine::drops_on()),
+        "loose_rounds" => b(crate::action::loose_on()),
         "gun_fingers" => b(crate::fingers::gun_poses()),
         "climb_hands" => b(crate::climb::on()),
         "gun_rumble" => b(crate::kick::rumble()),
         "hand_throw" => b(crate::throw::on()),
         "hand_grab" => b(crate::grab::on()),
+        "hand_doors" => b(crate::door::on()),
+        "guides" => b(crate::guide::on()),
+        "scope" => b(crate::scope::on()),
+        "scope_zoom" => crate::scope::zoom(),
+        "body_food" => b(crate::food::on()),
+        "bike_lean" => b(crate::ride::lean_on()),
+        "chute_turns" => b(crate::ride::chute_turns()),
         "seated" => b(crate::lead::seated()),
         "gun_on_back" => b(crate::offhand::on()),
         "two_hand" => b(crate::twohand::mode() != crate::twohand::OFF),
@@ -1157,14 +1181,38 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::magazine::set_sounds(on);
     } else if item.key == "reload_only_hand" {
         crate::magazine::set_only_hand(on);
+    } else if item.key == "rack_slide" {
+        crate::action::set_slide(on);
+    } else if item.key == "pump_shots" {
+        crate::action::set_pump(on);
+    } else if item.key == "pull_bolt" {
+        crate::action::set_bolt(on);
+    } else if item.key == "mag_drops" {
+        crate::magazine::set_drops(on);
+    } else if item.key == "loose_rounds" {
+        crate::action::set_loose(on);
     } else if item.key == "seated" {
         crate::lead::set_seated(v != 0.0);
     } else if item.key == "climb_hands" {
         crate::climb::set_on(on);
     } else if item.key == "gun_rumble" {
         crate::kick::set_rumble(on);
+    } else if item.key == "scope" {
+        crate::scope::set_on(on);
+    } else if item.key == "scope_zoom" {
+        crate::scope::set_zoom(v);
+    } else if item.key == "guides" {
+        crate::guide::set_on(on);
+    } else if item.key == "hand_doors" {
+        crate::door::set_on(on);
     } else if item.key == "hand_grab" {
         crate::grab::set_on(on);
+    } else if item.key == "bike_lean" {
+        crate::ride::set_lean(on);
+    } else if item.key == "chute_turns" {
+        crate::ride::set_chute_turns(on);
+    } else if item.key == "body_food" {
+        crate::food::set_on(on);
     } else if item.key == "hand_throw" {
         crate::throw::set_on(on);
     } else if item.key == "gun_on_back" {
@@ -1347,6 +1395,14 @@ impl Menu {
                 Kind::Page(p) => self.stack.push((p, 0)),
                 Kind::Act(Act::Close) => self.close(),
                 Kind::Act(Act::Calibrate) => self.calibrate(g),
+                Kind::Act(Act::Recenter) => {
+                    let done = FRAME.with(|f| f.want_recenter = true).is_some();
+                    let _ = g.notify(if done {
+                        "VR: recentered"
+                    } else {
+                        "VR: busy, press again"
+                    });
+                }
                 Kind::Act(Act::Vr) => {
                     if let Err(e) = crate::toggle(g, &self.shared) {
                         viper::log!("vr menu: VR on/off: {e}");
@@ -1873,7 +1929,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..7 {
+        for p in 0..8 {
             let items = page_items(p);
             assert!(items.len() <= 10, "page {p}");
             for it in items {

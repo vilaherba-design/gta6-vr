@@ -61,7 +61,7 @@ pub fn flags() -> u32 {
 }
 
 /// A shot by a gun that feels like this (`arsenal::Gun::feel`).
-fn felt(feel: u32, both: bool) {
+pub fn felt(feel: u32, both: bool) {
     let shots = (FEEL.load(Ordering::Relaxed) >> 16).wrapping_add(1) & 7;
     let f = if feel == 0 { 0 } else { (feel & 15) << 19 };
     FEEL.store(shots << 16 | f | u32::from(both) << 23, Ordering::Relaxed);

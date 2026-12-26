@@ -93,3 +93,26 @@ back_on_respawn = true
 
 # Weapons fire at their real speed at any frame rate (from Fire Rate Fix, by lagman).
 fire_rate = true
+
+# Hands and weapons (all of them also in the VR menu).
+# On foot the game does not reload for you: magazine from the belt to the gun with your left hand.
+reload_only_hand = true
+# Pistols: draw the slide. Rifles: draw the bolt. Pump shotguns: work the pump. Shells one by one.
+rack_slide = true
+pull_bolt = true
+pump_shots = true
+loose_rounds = true
+# The empty magazine falls out by itself.
+mag_drops = true
+# A sniper rifle at your eye shows its scope; how many times it brings things closer (2 to 10).
+scope = true
+scope_zoom = 4.0
+# Rings that show where to take the magazine, and doors and things in reach.
+guides = true
+# Doors moved with your hand.
+hand_doors = true
+# Food and medicine from the left of your chest to your mouth.
+body_food = true
+# Motorbikes: your body's lean moves the rider's weight. Parachute: the view turns with it.
+bike_lean = true
+chute_turns = true

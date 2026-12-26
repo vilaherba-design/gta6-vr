@@ -6,7 +6,7 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: early and experimental (mod 0.9.175, host 0.5.38, HUD 0.2.4, launcher 0.2.0).**
+> **Status: early and experimental (mod 0.9.186, host 0.5.47, HUD 0.2.4, launcher 0.2.1).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
@@ -26,7 +26,7 @@ aiming with your hands, holsters and gestures. See the [roadmap](#roadmap).
 Download the zip from [Releases](../../releases) and follow `INSTALL.txt` inside it. In short:
 
 **With VODKA, the easy way:** unzip the whole folder anywhere, open **`GTA6-VR.exe`**, check that it
-finds VODKA and the game, choose the 3D (normal or alternate eyes) and press Play. Nothing is
+finds VODKA (or vodka-continued) and the game, choose the 3D (normal or alternate eyes) and press Play. Nothing is
 copied into VODKA.
 
 <img src="docs/launcher.png" alt="The launcher: checks, picture quality, 3D mode and Play" width="480">
@@ -35,7 +35,7 @@ copied into VODKA.
 
 1. You need GTA VI **build 1.0.2.1**, legally dumped by you, already working on larp.
 2. Copy everything in the zip's `mods\` folder into `<larp folder>\bin\mods\` (create it if it
-   doesn't exist). With VODKA: into the `mods\` folder beside `vodka.exe`.
+   doesn't exist). With VODKA: into the `mods\` folder beside `vodka.exe` (or `vodka-continued.exe`).
 3. In larp (F10): **frame generation off**, HDR off. Connect the headset with Virtual Desktop
    **before** starting the game, then start the game with larp as usual.
 4. In game, with NumLock on: **Numpad0** turns VR on/off, **Numpad5** recenters, **Ctrl+Alt+M** (or
@@ -131,7 +131,7 @@ The other Ctrl/Shift+numpad keys are developer tests (see the table at the top o
 `vivr/src/lib.rs`).
 
 Controllers (with `controllers = true` in `vivr_host.toml`): sticks, triggers (LT/RT), grips
-(LB/RB), A B X Y, menu = Start; hold the right stick down + left stick = d-pad. The full map is in
+(LB/RB), A B X Y, menu = Start; press the right stick in and tilt it = d-pad. The full map is in
 the example `vivr_host.toml`.
 
 The optional HUD mod (`vivr_hud.dll` + `vivr_hud.toml`): Ctrl+Alt+Num1 on/off, Num2/Num3
@@ -155,8 +155,8 @@ dumps) write to a `vivr_pruebas\` folder in the game folder.
 2. **Quest controllers** as the game's pad ✅.
 3. **Body and arm IK**: both arms and fingers ✅, crouch/lean/room steps ✅ (being tuned).
 4. **Hand aiming** ✅ (shots from the gun, aim dot, two-handed weapons), holsters ✅, reload by
-   hand ✅, gestures.
-5. Driving in VR (first-person car camera ✅), steering wheel, calibration.
+   hand ✅ (each gun its own way), rifle scopes ✅, doors by hand ✅, gestures.
+5. Driving in VR (first-person car camera ✅), steering wheel by hand ✅, calibration ✅.
 
 Good first contributions: testing on other headsets/runtimes, the sleeve/clothes that don't follow
 the moved arm, driving in first person. See [CONTRIBUTING.md](CONTRIBUTING.md).

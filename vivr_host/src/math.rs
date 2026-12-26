@@ -144,6 +144,15 @@ pub(crate) fn choose_format(offered: &[i64]) -> Option<i64> {
     TARGET_FORMATS.iter().copied().find(|f| offered.contains(f))
 }
 
+/// The format keeps blue first.
+pub(crate) fn is_bgra(format: i64) -> bool {
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+    };
+    format == i64::from(DXGI_FORMAT_B8G8R8A8_UNORM.0)
+        || format == i64::from(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB.0)
+}
+
 /// `a` then `b` applied first: the rotation `a * b`.
 pub(crate) fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let [ax, ay, az, aw] = a;
@@ -223,6 +232,45 @@ pub(crate) fn panel_pose(eye: [f32; 3], dir: (f32, f32), distance: f32, up: f32)
         q,
         p: [eye[0] + o[0], eye[1] + o[1], eye[2] + o[2]],
     }
+}
+
+/// How near the head's look and the back of the wrist must point at each other (cosines): to
+/// show what is on it, and to keep it shown.
+const WRIST_FACING: [f32; 2] = [0.70, 0.55];
+const WRIST_LOOKED: [f32; 2] = [0.86, 0.78];
+
+/// The left wrist as a watch: the centre of its face and how it is turned (right: along the
+/// fingers, up: away from the thumb, towards the eyes: out of the back of the hand), from the
+/// controller's grip pose, if the head looks at it.
+pub(crate) fn wrist_pose(hand: Pose, head: Pose, shown: bool) -> Option<Pose> {
+    // OpenXR's grip on a left hand: X out of the palm, Y from the fingers to the wrist, Z away from
+    // the thumb. The face's X, Y and Z are the grip's -Y, Z and -X.
+    let q = qmul(hand.q, [0.5, -0.5, -0.5, 0.5]);
+    let o = rotate(hand.q, [-0.045, 0.13, 0.0]);
+    let p = [hand.p[0] + o[0], hand.p[1] + o[1], hand.p[2] + o[2]];
+    let to = [head.p[0] - p[0], head.p[1] - p[1], head.p[2] - p[2]];
+    let l = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    if !(0.05..1.2).contains(&l) {
+        return None;
+    }
+    let dot = |a: [f32; 3]| (a[0] * to[0] + a[1] * to[1] + a[2] * to[2]) / l;
+    let k = usize::from(shown);
+    let facing = dot(rotate(hand.q, [-1.0, 0.0, 0.0]));
+    let looked = dot(rotate(head.q, [0.0, 0.0, 1.0]));
+    (facing > WRIST_FACING[k] && looked > WRIST_LOOKED[k]).then_some(Pose { q, p })
+}
+
+/// Part of a picture (left, top, right, bottom; 0 to 1) in its pixels: offset and size.
+pub(crate) fn part_of(width: u32, height: u32, part: [f32; 4]) -> ([i32; 2], [i32; 2]) {
+    let at = |v: f32, n: u32| ((v.clamp(0.0, 1.0) * n as f32).round() as i32).min(n as i32);
+    let (x, y) = (at(part[0], width), at(part[1], height));
+    (
+        [x, y],
+        [
+            (at(part[2], width) - x).max(1),
+            (at(part[3], height) - y).max(1),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -316,6 +364,45 @@ mod tests {
         let pose = panel_pose([0.0, 1.0, 0.0], (0.0, 0.0), 2.0, 0.0);
         assert!(close(pose.p, [0.0, 1.0, -2.0]));
         assert!((angle_diff(3.0, -3.0) - (6.0 - std::f32::consts::TAU)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_wrist_is_read_like_a_watch() {
+        // The left forearm across the chest: the fingers to the right, the back of the hand at the
+        // eyes (behind it, +Z), the thumb down. Grip X = -Z, Y = -X, Z = +Y.
+        let hand = Pose {
+            q: [-0.5, 0.5, 0.5, 0.5],
+            p: [0.0, 0.0, -0.4],
+        };
+        assert!(close(rotate(hand.q, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]));
+        assert!(close(rotate(hand.q, [0.0, 1.0, 0.0]), [-1.0, 0.0, 0.0]));
+        let w = wrist_pose(hand, Pose::IDENTITY, false).expect("looked at");
+        assert!(
+            close(rotate(w.q, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0])
+                && close(rotate(w.q, [0.0, 1.0, 0.0]), [0.0, 1.0, 0.0])
+        );
+        assert!(w.p[0] < -0.1);
+        // Looking elsewhere, or the palm at the eyes: nothing.
+        let away = Pose {
+            q: from_yaw(1.2),
+            p: [0.0; 3],
+        };
+        assert!(wrist_pose(hand, away, true).is_none());
+        let palm = Pose {
+            q: qmul(from_yaw(std::f32::consts::PI), hand.q),
+            p: hand.p,
+        };
+        assert!(wrist_pose(palm, Pose::IDENTITY, true).is_none());
+    }
+
+    #[test]
+    fn a_part_stays_in_the_picture() {
+        assert_eq!(
+            part_of(1920, 1080, [0.0, 0.75, 0.25, 1.0]),
+            ([0, 810], [480, 270])
+        );
+        let (o, s) = part_of(1000, 500, [0.9, 0.5, 1.2, 1.1]);
+        assert!(o[0] + s[0] <= 1000 && o[1] + s[1] <= 500);
     }
 
     #[test]

@@ -66,6 +66,7 @@ mod particles;
 mod prompt;
 mod registry;
 mod runtime;
+pub use runtime::set_home_stale_ms;
 pub mod scaleform;
 pub mod schedule;
 pub mod scripts;

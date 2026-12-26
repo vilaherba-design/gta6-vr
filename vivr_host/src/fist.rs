@@ -22,6 +22,8 @@ const SPEED_MAX: f32 = 15.0;
 const TRIGGER_HELD: f32 = 0.45;
 const PULSE: Duration = Duration::from_millis(90);
 const COOLDOWN: Duration = Duration::from_millis(380);
+/// A fight goes on this long after the last punch.
+const FIGHT: Duration = Duration::from_secs(4);
 const BUZZ_FOR: Duration = Duration::from_millis(75);
 pub(crate) const BUZZ: f32 = 0.55;
 /// The mod's word counts while its hook calls go on (as in pad.rs).
@@ -62,7 +64,9 @@ impl Swing {
                 if armed[k] && valid_dt && ready {
                     let d = [rel[0] - o[0], rel[1] - o[1], rel[2] - o[2]];
                     let speed = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / secs;
+                    // (0.5.43) A hand drawn back to the body, as after every punch, is not one.
                     if (SPEED_MIN..=SPEED_MAX).contains(&speed)
+                        && !drawn_back(rel, d)
                         && best.is_none_or(|(_, s)| speed > s)
                     {
                         best = Some((k, speed));
@@ -75,6 +79,15 @@ impl Swing {
         self.cooldown_until = Some(now + COOLDOWN);
         Some(k)
     }
+}
+
+/// Whether a hand at `rel` from the head that moved by `d` was coming back to the body: mostly
+/// towards the shoulders' height over it (25 cm under the eyes).
+fn drawn_back(rel: [f32; 3], d: [f32; 3]) -> bool {
+    let out = [rel[0], rel[1] + 0.25, rel[2]];
+    let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let along = d[0] * out[0] + d[1] * out[1] + d[2] * out[2];
+    along < -0.5 * len(d) * len(out)
 }
 
 /// (0.5.30) A hand counts as fast from this speed (m/s, from the head), measured over about
@@ -135,6 +148,8 @@ struct State {
     buzz_until: [Option<Instant>; 2],
     /// A punch's buzz not yet started by the bridge (puente: larp-vr owns the haptics).
     buzz_new: [bool; 2],
+    /// The last punch.
+    punched: Option<Instant>,
     /// For the log.
     on: bool,
     punches: u32,
@@ -148,8 +163,11 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 /// Whether the mod asks for fists now (its flag, its hook calls going on).
+///
+/// (0.5.42) Not while the player uses something (the triggers are the game's own there), but a
+/// fight going on is not that.
 pub(crate) fn wanted() -> bool {
-    told(shm::GAME_FISTS)
+    told(shm::GAME_FISTS) && (!using() || with(|s| s.punched.is_some_and(|t| t.elapsed() < FIGHT)))
 }
 
 /// Whether the mod says the phone is out now.
@@ -213,6 +231,7 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
         let armed = [0, 1].map(|k| on && triggers[k].is_finite() && triggers[k] >= TRIGGER_HELD);
         if let Some(k) = s.swing.step(now, head, hands, armed) {
             s.pulse_until = Some(now + PULSE);
+            s.punched = Some(now);
             s.buzz_until[k] = Some(now + BUZZ_FOR);
             s.buzz_new[k] = true;
             s.punches += 1;
@@ -352,6 +371,38 @@ mod tests {
                 at(t0, 411),
                 head,
                 [None, Some([0.2, 1.3, -0.30])],
+                [false, true]
+            ),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_hand_drawn_back_does_not_and_a_hook_does() {
+        let (mut s, t0) = (Swing::default(), Instant::now());
+        let head = [0.0, 1.6, 0.0];
+        s.step(t0, head, [None, Some([0.1, 1.45, -0.6])], [false, true]);
+        assert_eq!(
+            s.step(
+                at(t0, 11),
+                head,
+                [None, Some([0.11, 1.44, -0.57])],
+                [false, true]
+            ),
+            None
+        );
+        // Across, from the side to the front.
+        s.step(
+            at(t0, 22),
+            head,
+            [None, Some([0.3, 1.4, -0.4])],
+            [false, true],
+        );
+        assert_eq!(
+            s.step(
+                at(t0, 33),
+                head,
+                [None, Some([0.27, 1.4, -0.42])],
                 [false, true]
             ),
             Some(1)

@@ -150,7 +150,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let (c, w) = (cambiar.clone(), v.as_weak());
         v.on_buscar(move |cual| {
             let vodka = cual == "VODKA";
-            let archivo = if vodka { estado::MOTOR } else { estado::JUEGO };
+            let archivo = if vodka {
+                "vodka-continued.exe / vodka.exe"
+            } else {
+                estado::JUEGO
+            };
             let Some(d) = rfd::FileDialog::new()
                 .set_title(format!(
                     "{} {archivo}",
@@ -160,7 +164,7 @@ fn main() -> Result<(), slint::PlatformError> {
             else {
                 return;
             };
-            if d.join(archivo).is_file() {
+            if (vodka && estado::motor_en(&d).is_some()) || (!vodka && d.join(archivo).is_file()) {
                 c(&|a| {
                     if vodka {
                         a.vodka = d.clone()

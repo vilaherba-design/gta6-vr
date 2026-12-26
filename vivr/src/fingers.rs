@@ -663,6 +663,31 @@ fn far_off(t: Vec3, rest: [f32; 3]) -> bool {
     rest.is_finite() && !((t - rest).length() <= OFF_M)
 }
 
+/// A hanging bone further than this from its place (m) is put back.
+const EXTRA_BACK_M: f32 = 0.10;
+/// Which hanging bones were put back (a bit each), and the last one: bone, how far off (mm).
+static EXTRA_BACK: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static EXTRA_LAST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+/// For the log, from the home thread: once for every new set of bones put back.
+pub fn tell_put_back() {
+    static TOLD: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+    for k in 0..2 {
+        let now = EXTRA_BACK[k].load(Ordering::Relaxed);
+        if now & !TOLD[k].fetch_or(now, Ordering::Relaxed) != 0 {
+            let last = EXTRA_LAST[k].load(Ordering::Relaxed);
+            viper::log!(
+                "vr fingers: {} hand: bones hanging from the fingers were out of place, put back: {now:#x} (bone {}, {} mm off); joints put back {} (most {:.2} m)",
+                ["left", "right"][k],
+                last >> 16,
+                last & 0xffff,
+                JOINT_OFF[k].load(Ordering::Relaxed),
+                f32::from_bits(JOINT_MOST[k].load(Ordering::Relaxed)),
+            );
+        }
+    }
+}
+
 /// The bone's local with its place put back where it belongs if it is far off, and counted.
 fn in_place(k: usize, x: X, rest: [f32; 3]) -> X {
     if !far_off(x.t, rest) {
@@ -898,7 +923,8 @@ pub unsafe fn pose_hand(
     }
     // The left hand on the gun, or on the magazine it carries: that gun's own fingers.
     let on_mag = if k == 0 && gun_poses() {
-        crate::magazine::fingers(now)
+        let slide = || crate::arsenal::of(crate::pose::gh_weapon()).map(|a| &a.on_slide);
+        crate::magazine::fingers(now).or_else(|| crate::action::grasping(now).then(slide).flatten())
     } else {
         None
     };
@@ -1131,10 +1157,26 @@ pub unsafe fn pose_hand(
     // What hangs from the fingers follows them.
     for e in 0..h.n_extra {
         let (b, p) = (h.extra[e], h.extra_parent[e]);
-        let (px, l) = (rd_x(object(p)), rd_x(local(b)));
-        // (A bone for something held is moved by the game: only counted.)
+        let (px, mut l) = (rd_x(object(p)), rd_x(local(b)));
+        // (A bone for something held is moved a little by the game: only counted. One a good way
+        // off draws the finger's skin out to it, 25-12-2026: back to its place.)
         if far_off(l.t, h.extra_place[e]) {
             EXTRA_OFF[k].fetch_add(1, Ordering::Relaxed);
+            let place = Vec3::new(
+                h.extra_place[e][0],
+                h.extra_place[e][1],
+                h.extra_place[e][2],
+            );
+            let off = (l.t - place).length();
+            if !(off <= EXTRA_BACK_M) {
+                l.t = place;
+                wr_x(local(b), l.q, Some(place));
+                EXTRA_LAST[k].store(
+                    u32::from(b) << 16 | (off.clamp(0.0, 60.0) * 1000.0) as u32,
+                    Ordering::Relaxed,
+                );
+                EXTRA_BACK[k].fetch_or(1 << e, Ordering::Relaxed);
+            }
         }
         wr_x(object(b), qmul(px.q, l.q), Some(px.t + rotate(px.q, l.t)));
     }

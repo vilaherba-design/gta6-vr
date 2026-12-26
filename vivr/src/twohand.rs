@@ -30,6 +30,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use viper_rt::math::Vec3;
 
+use crate::action::{self, Act, Kind};
 use crate::head::rotate;
 use crate::kick::{self, Kick};
 
@@ -64,6 +65,8 @@ const HELD_COS: f32 = 0.574;
 const GUN_KEEP_US: u64 = 400_000;
 /// Time to take hold or let go, eased (us).
 const EASE_US: u64 = 150_000;
+/// The left hand gets to a slide or a handle, and off it, in this long.
+const GRAB_US: f32 = 120_000.0;
 /// A pause longer than this starts again (us).
 const GAP_US: u64 = 300_000;
 /// What [`apply`] does is forgotten after this long without [`arrange`] (us).
@@ -83,6 +86,8 @@ pub struct Gun {
     pub dir: Vec3,
     /// The gun's own up (0.9.174), when known.
     pub up: Option<Vec3>,
+    /// From the gun's bone to its muzzle (m; 0: not known).
+    pub len: f32,
 }
 
 /// How the palm (where the controller's grip is) sits from the wrist: `back` m along the
@@ -250,6 +255,11 @@ struct Laid {
     /// other and gave any side at all (0.9.174: a pistol was never reloaded by hand).
     below: Vec3,
     reach: f32,
+    /// From the line of the gun's bone to where the left palm holds it.
+    low: Vec3,
+    /// Where the left palm brings the magazine, when the gun's model says so (0.9.183).
+    load: Option<Vec3>,
+    mouth: Option<Vec3>,
 }
 
 fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
@@ -265,6 +275,18 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
         .map(|u| in_frame(&f, u) * -1.0)
         .and_then(|d| unit(d - dir * d.dot(dir)))
         .unwrap_or(down);
+    let hash = if gun.len > 0.0 {
+        crate::pose::gh_weapon()
+    } else {
+        0
+    };
+    let low = action::hold(hash).map_or(down * BELOW_M, |z| below * -z);
+    let on_it =
+        |v: Vec3| muzzle + dir * (v.x - gun.len) + cross(below * -1.0, dir) * v.y - below * v.z;
+    let (load, mouth) = (
+        action::load(hash).map(on_it),
+        action::mouth(hash).map(on_it),
+    );
     (muzzle.is_finite() && reach.is_finite()).then_some((
         Laid {
             muzzle,
@@ -273,6 +295,9 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
             down,
             below,
             reach,
+            low,
+            load,
+            mouth,
         },
         f,
     ))
@@ -285,7 +310,7 @@ fn hold_place(l: &Laid, left_palm: Vec3) -> (Vec3, f32, bool) {
     if l.reach > LONG_M {
         let (lo, hi) = (-l.reach + HOLD_FROM_M, -HOLD_TO_M);
         let at = crate::within((left_palm - l.muzzle).dot(l.dir), lo, hi);
-        (l.muzzle + l.dir * at + l.down * BELOW_M, at, true)
+        (l.muzzle + l.dir * at + l.low, at, true)
     } else {
         let to = unit(left_palm - l.palm).unwrap_or(l.down);
         (l.palm + to * CUP_M, 0.0, false)
@@ -328,7 +353,7 @@ pub fn arrange(
             // Held: where it was taken (the hand does not slide along the barrel).
             laid.muzzle
                 + laid.dir * crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M)
-                + laid.down * BELOW_M
+                + laid.low
         } else {
             hold_place(laid, *left_palm).0
         };
@@ -391,7 +416,7 @@ pub fn arrange(
     if st.long && laid.reach > LONG_M {
         // Where the left hand holds, as the right hand alone has the gun.
         let at = crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M);
-        let hold = laid.muzzle + laid.dir * at + laid.down * BELOW_M;
+        let hold = laid.muzzle + laid.dir * at + laid.low;
         let (Some(from), Some(to)) = (unit(hold - laid.palm), unit(left_palm - laid.palm)) else {
             return (out, done);
         };
@@ -449,7 +474,7 @@ pub fn test_hands(now_us: u64, gun: Option<Gun>, p: Palm) -> [(Vec3, (Vec3, Vec3
         Some((l, _)) if l.reach > LONG_M => {
             let side = unit(cross(l.dir, l.down)).unwrap_or(Vec3::new(1.0, 0.0, 0.0));
             let at = crate::within(-l.reach * 0.5, -l.reach + HOLD_FROM_M, -HOLD_TO_M);
-            l.muzzle + l.dir * at + l.down * BELOW_M + side * (0.04 * c) + l.down * (0.04 * s)
+            l.muzzle + l.dir * at + l.low + side * (0.04 * c) + l.down * (0.04 * s)
         }
         Some((l, _)) => {
             l.palm + Vec3::new(-CUP_M, 0.0, -0.01) + Vec3::new(0.0, 0.015 * c, 0.015 * s)
@@ -504,6 +529,14 @@ struct Kept {
     /// When both hands and a gun were last given (us): a magazine can be put in by hand.
     ready_us: u64,
     mag: Mag,
+    /// The slide or the pump in the left hand (action.rs).
+    act: Act,
+    /// How much the left hand is drawn to the slide or the handle, and by how far.
+    grab: (f32, Vec3),
+    /// Where the left hand goes next, whether that is the gun, and whether it is there.
+    goal: Option<(Vec3, bool, bool)>,
+    /// Where the slide or the pump waits for it, whether it is there, and when (us).
+    act_goal: Option<(Vec3, bool, u64)>,
     state: State,
     twist: [Twist; 2],
     time_us: u64,
@@ -535,6 +568,17 @@ static KEPT: Cell<Kept> = Cell::new(Kept {
     kick: Kick::NEW,
     ready_us: 0,
     mag: Mag::NEW,
+    act: Act::NEW,
+    grab: (
+        0.0,
+        Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    ),
+    goal: None,
+    act_goal: None,
     state: State::NEW,
     twist: [Twist::NONE; 2],
     time_us: 0,
@@ -612,7 +656,11 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
             }
             None => None,
         };
-        let (mut twist, done) = arrange(&mut k.state, now_us, hands, gun, p, mode);
+        let hash = crate::pose::gh_weapon();
+        let wants = action::wants(hash);
+        // A hand that goes to a pistol's slide does not take hold of the pistol.
+        let slides = wants.is_some_and(|(kind, _)| kind != Kind::Pump);
+        let (mut twist, done) = arrange(&mut k.state, now_us, hands, gun, p, if slides { OFF } else { mode });
         // The shots kick the gun in the hands (kick.rs).
         let how = kick::how();
         if let (true, Some(right), Some(g)) = (how > 0.0, hands[1], gun) {
@@ -650,6 +698,9 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
                 ));
             }
         }
+        // The hand taken to the slide or the handle, and eased off it.
+        let mut at_part = None;
+        let grab_step = now_us.saturating_sub(k.time_us) as f32 / GRAB_US;
         // Reload by hand: the left controller fetched a magazine and put it in (reload.rs).
         if let (true, Some(left), Some(right), Some(g)) = (mode != OFF, hands[0], hands[1], gun) {
             if let (Some((l, _)), Some(f)) = (lay(&right, &g, p), left.turn.and_then(frame)) {
@@ -660,8 +711,40 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
                 if mag_step(&mut k.mag, now_us, palm, &l) {
                     RELOADS.fetch_add(1, Ordering::Relaxed);
                 }
+                let fetched = k.mag.fetched_us != 0;
+                let at = if fetched { mag_place(&l) } else { fetch_place(&l) };
+                let there = (palm - at).length() < INSERT_SEEN_M + 0.06;
+                // (On the gun, not where the palm under it goes.)
+                k.goal = Some((if fetched { l.mouth.unwrap_or(at - l.below * 0.035) } else { at }, fetched, there));
+                // The slide or the pump (action.rs).
+                let back = if g.len > 0.0 {
+                    let (up, bone) = (l.below * -1.0, l.muzzle - l.dir * g.len);
+                    let side = cross(up, l.dir);
+                    let d = palm - bone;
+                    let on_gun = Vec3::new(d.dot(l.dir), d.dot(side), d.dot(up));
+                    let reach = (holds && k.state.long).then(|| (palm - l.palm).length());
+                    let (back, held) = action::step(&mut k.act, hash, on_gun, reach, crate::pose::shots_mine(), now_us);
+                    let place = |v: Vec3| bone + l.dir * v.x + side * v.y + up * v.z;
+                    at_part = held.map(|v| place(v) - palm);
+                    if let Some((kind, at)) = action::wants(hash) {
+                        let back = if kind == Kind::Slide { action::shown(hash, now_us).unwrap_or(0.0) } else { back };
+                        let at = bone + l.dir * (at.x - back) + side * at.y + up * at.z;
+                        let there = if kind == Kind::Pump { holds } else { (palm - at).length() < 0.11 };
+                        k.act_goal = Some((twist[1].wrist(at), there, now_us));
+                    }
+                    back
+                } else {
+                    0.0
+                };
+                // The hand goes back with the pump.
+                twist[0].shift = twist[0].shift - rotate(twist[1].q, l.dir) * (back * ease(k.state.way));
             }
         }
+        k.grab = match at_part {
+            Some(shift) => ((k.grab.0 + grab_step).min(1.0), shift),
+            None => ((k.grab.0 - grab_step).max(0.0), k.grab.1),
+        };
+        twist[0].shift = twist[0].shift + k.grab.1 * ease(k.grab.0);
         k.twist = twist;
         k.time_us = now_us;
         k.calls = k.calls.wrapping_add(1);
@@ -848,11 +931,25 @@ impl Mag {
 /// Reloads asked for by the hand and not yet done.
 static RELOADS: AtomicU32 = AtomicU32::new(0);
 
+/// The gun in the hand is a revolver: its rounds go into the cylinder, ahead of the grip.
+fn cylinder() -> bool {
+    crate::arsenal::of(crate::pose::gh_weapon())
+        .is_some_and(|a| a.short && a.load == crate::arsenal::Load::Cylinder)
+}
+
 fn mag_place(l: &Laid) -> Vec3 {
+    if let Some(at) = l.load {
+        return at;
+    }
     if l.reach > LONG_M {
         l.palm + l.dir * MAG_AHEAD_M + l.below * MAG_BELOW_M
     } else {
-        l.palm + l.below * MAG_GRIP_BELOW_M
+        l.palm
+            + if cylinder() {
+                l.dir * 0.09 + l.below * 0.01
+            } else {
+                l.below * MAG_GRIP_BELOW_M
+            }
     }
 }
 
@@ -893,6 +990,30 @@ pub fn magazine(now_us: u64) -> (bool, u32) {
             k.mag.inserts,
         )
     })
+}
+
+/// For the eyes (guide.rs): where the left hand goes next to reload (the ped's axes), whether that
+/// is the gun (else where a magazine is taken), and whether the palm is about there.
+pub fn reload_goal(now_us: u64) -> Option<(Vec3, bool, bool)> {
+    KEPT.with(|k| {
+        k.goal
+            .filter(|_| now_us.saturating_sub(k.ready_us) < FRESH_US)
+    })
+}
+
+/// For the eyes: where the slide or the pump waits for the left hand, and whether it is there.
+pub fn act_goal(now_us: u64) -> Option<(Vec3, bool)> {
+    KEPT.with(|k| {
+        k.act_goal
+            .filter(|g| now_us.saturating_sub(g.2) < 100_000)
+            .map(|g| (g.0, g.1))
+    })
+}
+
+/// Where a magazine is taken: a little further down than it has to be, on the left of the belt.
+fn fetch_place(l: &Laid) -> Vec3 {
+    let at = l.palm + l.below * (FETCH_M + 0.05) - Vec3::new(0.10, 0.0, 0.0);
+    Vec3::new(at.x, at.y * 0.8, at.z)
 }
 
 /// Whether a magazine can be put in by hand now: both hands are the player's, one with a gun.
@@ -940,6 +1061,7 @@ mod tests {
             muzzle: Vec3::new(0.70, 0.05, 0.0),
             dir: Vec3::new(1.0, 0.0, 0.0),
             up: None,
+            len: 0.0,
         }
     }
 
@@ -948,6 +1070,7 @@ mod tests {
             muzzle: Vec3::new(0.22, 0.06, 0.0),
             dir: Vec3::new(1.0, 0.0, 0.0),
             up: None,
+            len: 0.0,
         }
     }
 

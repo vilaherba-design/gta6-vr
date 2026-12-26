@@ -12,15 +12,18 @@
 //! | L3                  | press the left stick                                     |
 //! | R3                  | press the right stick briefly and let go                 |
 //! | Start (Menu)        | the left hand's menu button                              |
-//! | direction pad       | hold the right stick pressed and push the left stick     |
+//! | direction pad       | press the right stick and tilt it                        |
+//! | LB / RB for sure    | hold the right stick pressed and press that grip         |
 //! | Back (View)         | hold the right stick pressed and press the menu button   |
 //!
-//! B alone also sets [`Pad::focus`]: on foot pad.rs makes it the game's L3+R3 (bullet time)
-//! instead of B (crouch, which in VR is the body's own). B with the right stick held is B.
+//! B also sets [`Pad::focus`]: on foot pad.rs makes it the game's L3+R3 (bullet time) instead of
+//! B (crouch, which in VR is the body's own). B with the right stick held is nothing (0.5.40).
 //!
-//! The right stick's press is the "shift" of this layout: while it is held the left stick is the
-//! direction pad (and does not move the character), and only a short press with nothing else is
-//! passed on as R3, when it is let go.
+//! The right stick's press is the "shift" of this layout: while it is held its own tilt is the
+//! direction pad (0.5.40; it does not turn the view, and the left stick goes on walking or
+//! driving), a grip pressed then is LB or RB whatever pad.rs keeps for the mod ([`Pad::chord`]),
+//! and only a short press with nothing else is passed on as R3, when it is let go. While that LB
+//! (the weapon wheel) is held the right stick is the stick again: it picks in the wheel.
 
 pub const DPAD_UP: u16 = 0x0001;
 pub const DPAD_DOWN: u16 = 0x0002;
@@ -82,6 +85,8 @@ pub struct Pad {
     /// The controllers' B pressed without the shift (the right stick held): bullet time on
     /// foot (pad.rs). Not an XInput button: never reaches the game as it is.
     pub focus: bool,
+    /// LB / RB pressed as a grip with the right stick held: the game's, never the mod's.
+    pub chord: u16,
 }
 
 /// In a vehicle (pad.rs, `stick_drive`): the pad the game gets from `merged` (both pads, after
@@ -170,6 +175,7 @@ impl Pad {
             rx,
             ry,
             focus: self.focus || other.focus,
+            chord: self.chord | other.chord,
         }
     }
 }
@@ -235,8 +241,14 @@ pub fn turn_stick(x: i16, y: i16, d: f32) -> (i16, i16) {
 pub struct Mapper {
     lb: bool,
     rb: bool,
-    /// The direction pad's four directions, each with its own hysteresis.
+    /// Per grip (left, right): it was pressed with the right stick held, and still is.
+    taken: [bool; 2],
+    /// The direction the right stick gives while pressed.
     dpad: u16,
+    /// The right stick gave a direction and has not come back to the middle yet: it turns nothing.
+    away: bool,
+    /// The right stick is not the view's now.
+    stick_taken: bool,
     /// Since when the right stick is pressed (milliseconds).
     shift_since: Option<u64>,
     /// Something else was done while it was pressed: letting go is then no R3 press.
@@ -255,46 +267,39 @@ impl Mapper {
             }
         };
         set(t.a, A);
-        set(t.b, B);
+        set(t.b && !t.right_click, B);
         set(t.x, X);
         set(t.y, Y);
         set(t.left_click, LEFT_THUMB);
 
+        let was = [self.lb, self.rb];
+        let had_wheel = self.taken[0];
         self.lb = unit(t.left_grip) >= if self.lb { GRIP_OFF } else { GRIP_ON };
         self.rb = unit(t.right_grip) >= if self.rb { GRIP_OFF } else { GRIP_ON };
+        for (k, down) in [self.lb, self.rb].into_iter().enumerate() {
+            let new = down && !was[k] && t.right_click;
+            self.taken[k] = down && (self.taken[k] || new);
+        }
+        let mut chorded = self.taken != [false; 2];
         set(self.lb, LEFT_SHOULDER);
         set(self.rb, RIGHT_SHOULDER);
 
-        let (mut lx, mut ly) = stick(t.left_stick, dead_zone);
-        let (rx, ry) = stick(t.right_stick, dead_zone);
+        let (lx, ly) = stick(t.left_stick, dead_zone);
+        let (mut rx, mut ry) = stick(t.right_stick, dead_zone);
+        let (tilt_x, tilt_y) = stick(t.right_stick, 0.0);
+        let wheel = self.taken[0];
 
         if t.right_click {
             self.shift_since.get_or_insert(now_ms);
-            // The left stick is the direction pad, and the character stands still meanwhile.
-            let (x, y) = (unit(t.left_stick[0]), unit(t.left_stick[1]));
-            for (value, bit) in [
-                (y, DPAD_UP),
-                (-y, DPAD_DOWN),
-                (-x, DPAD_LEFT),
-                (x, DPAD_RIGHT),
-            ] {
-                let on = value
-                    >= if self.dpad & bit != 0 {
-                        DPAD_OFF
-                    } else {
-                        DPAD_ON
-                    };
-                self.dpad = if on {
-                    self.dpad | bit
-                } else {
-                    self.dpad & !bit
-                };
-            }
-            (lx, ly) = (0, 0);
+            self.dpad = if wheel {
+                0
+            } else {
+                stick_dpad(tilt_x, tilt_y, self.dpad)
+            };
+            self.away |= self.dpad != 0;
             set(t.menu, BACK);
-            if self.dpad != 0 || t.menu || t.b {
-                self.chord = true;
-            }
+            chorded |= self.dpad != 0 || t.menu || t.b;
+            self.chord |= chorded;
             buttons |= self.dpad;
         } else {
             if let Some(since) = self.shift_since.take() {
@@ -305,6 +310,15 @@ impl Mapper {
             self.chord = false;
             self.dpad = 0;
             set(t.menu, START);
+        }
+        let middle =
+            i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 <= DPAD_OFF * 32767.0;
+        // The stick that picked in the wheel turns nothing until it is back in the middle.
+        self.away |= had_wheel && !wheel;
+        self.away &= !middle || t.right_click;
+        self.stick_taken = !wheel && (t.right_click || self.away);
+        if self.stick_taken {
+            (rx, ry) = (0, 0);
         }
         if now_ms < self.pulse_until {
             buttons |= RIGHT_THUMB;
@@ -319,8 +333,33 @@ impl Mapper {
             rx,
             ry,
             focus: t.b && !t.right_click,
+            chord: if self.taken[0] { LEFT_SHOULDER } else { 0 }
+                | if self.taken[1] { RIGHT_SHOULDER } else { 0 },
         }
     }
+
+    /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
+    pub fn grips_taken(&self) -> [bool; 2] {
+        self.taken
+    }
+
+    /// The right stick is the direction pad (or on its way back): it does not turn the view.
+    pub fn stick_taken(&self) -> bool {
+        self.stick_taken
+    }
+}
+
+/// (0.5.40) The game's menu is open: the grips are LB and RB (its tabs), but not one that was
+/// already closed as it opened (a gun held). `held` remembers those; what to keep back.
+pub fn menu_grips(held: &mut Option<u16>, paused: bool, buttons: u16) -> u16 {
+    let grips = buttons & (LEFT_SHOULDER | RIGHT_SHOULDER);
+    if !paused {
+        *held = None;
+        return 0;
+    }
+    let left = held.unwrap_or(grips) & grips;
+    *held = Some(left);
+    left
 }
 
 #[cfg(test)]
@@ -427,35 +466,141 @@ mod tests {
     }
 
     #[test]
-    fn shift_turns_the_left_stick_into_the_direction_pad() {
+    fn the_right_stick_pressed_and_tilted_is_the_direction_pad() {
         let mut m = Mapper::default();
         let hold = |x: f32, y: f32| Touch {
             right_click: true,
-            left_stick: [x, y],
+            right_stick: [x, y],
+            left_stick: [0.0, 1.0],
             ..Touch::default()
         };
         let p = m.map(&hold(0.0, 1.0), 0, DEAD);
         assert_eq!(p.buttons, DPAD_UP);
-        assert_eq!((p.lx, p.ly), (0, 0));
+        // The view does not turn and the player goes on walking.
+        assert_eq!((p.rx, p.ry, p.ly), (0, 0, 32767));
+        assert!(m.stick_taken());
         // Hysteresis: still up at 0.4, gone at 0.3.
         assert_eq!(m.map(&hold(0.0, 0.4), 10, DEAD).buttons, DPAD_UP);
         assert_eq!(m.map(&hold(0.0, 0.3), 20, DEAD).buttons, 0);
         assert_eq!(m.map(&hold(-1.0, 0.0), 30, DEAD).buttons, DPAD_LEFT);
-        assert_eq!(
-            m.map(&hold(0.8, -0.8), 40, DEAD).buttons,
-            DPAD_RIGHT | DPAD_DOWN
-        );
-        // Let go quickly after a chord: no R3 press, and the stick moves the character again.
+        // Let go of the press with the stick still tilted: no R3, and the view waits for the middle.
+        let up = |x: f32| Touch {
+            right_stick: [x, 0.0],
+            ..Touch::default()
+        };
+        let p = m.map(&up(-0.9), 50, DEAD);
+        assert_eq!((p.buttons, p.rx), (0, 0));
+        m.map(&up(-0.1), 60, DEAD);
+        assert!(!m.stick_taken());
+        assert_eq!(m.map(&up(-1.0), 70, DEAD).rx, -32767);
+    }
+
+    #[test]
+    fn a_grip_with_the_right_stick_pressed_is_the_games() {
+        let mut m = Mapper::default();
+        let t = Touch {
+            right_click: true,
+            right_grip: 1.0,
+            ..Touch::default()
+        };
+        let p = m.map(&t, 0, DEAD);
+        assert_eq!((p.buttons, p.chord), (RIGHT_SHOULDER, RIGHT_SHOULDER));
+        assert_eq!(m.grips_taken(), [false, true]);
+        // Until that grip opens, and no R3 press afterwards.
         let p = m.map(
             &Touch {
-                left_stick: [0.0, 1.0],
+                right_grip: 1.0,
                 ..Touch::default()
             },
             50,
             DEAD,
         );
-        assert_eq!(p.buttons, 0);
-        assert_eq!(p.ly, 32767);
+        assert_eq!((p.buttons, p.chord), (RIGHT_SHOULDER, RIGHT_SHOULDER));
+        let p = m.map(&Touch::default(), 60, DEAD);
+        assert_eq!((p.buttons, p.chord), (0, 0));
+        // One that was closed before (a gun held with it) stays the mod's.
+        let mut m = Mapper::default();
+        m.map(
+            &Touch {
+                right_grip: 1.0,
+                ..Touch::default()
+            },
+            0,
+            DEAD,
+        );
+        assert_eq!(m.map(&t, 10, DEAD).chord, 0);
+    }
+
+    #[test]
+    fn the_partner_menu_and_its_change_of_character() {
+        // Right held on the direction pad opens it, RB with it changes: both at once.
+        let mut m = Mapper::default();
+        let open = Touch {
+            right_click: true,
+            right_stick: [1.0, 0.0],
+            ..Touch::default()
+        };
+        assert_eq!(m.map(&open, 0, DEAD).buttons, DPAD_RIGHT);
+        let p = m.map(
+            &Touch {
+                right_grip: 1.0,
+                ..open
+            },
+            500,
+            DEAD,
+        );
+        assert_eq!(
+            (p.buttons, p.chord),
+            (DPAD_RIGHT | RIGHT_SHOULDER, RIGHT_SHOULDER)
+        );
+    }
+
+    #[test]
+    fn in_the_weapon_wheel_the_right_stick_picks() {
+        let mut m = Mapper::default();
+        let t = Touch {
+            right_click: true,
+            left_grip: 1.0,
+            right_stick: [1.0, 0.0],
+            ..Touch::default()
+        };
+        let p = m.map(&t, 0, DEAD);
+        assert_eq!((p.buttons, p.rx), (LEFT_SHOULDER, 32767));
+        assert!(!m.stick_taken());
+        let p = m.map(
+            &Touch {
+                right_click: false,
+                ..t
+            },
+            500,
+            DEAD,
+        );
+        assert_eq!(
+            (p.buttons, p.rx, p.chord),
+            (LEFT_SHOULDER, 32767, LEFT_SHOULDER)
+        );
+        // Let go with the stick still out: the view waits for the middle.
+        let out = Touch {
+            right_stick: [1.0, 0.0],
+            ..Touch::default()
+        };
+        assert_eq!(m.map(&out, 600, DEAD).rx, 0);
+        m.map(&Touch::default(), 610, DEAD);
+        assert_eq!(m.map(&out, 620, DEAD).rx, 32767);
+    }
+
+    #[test]
+    fn the_grips_are_the_menus_tabs() {
+        // A grip closed as the menu opens waits to be pressed again; the other one works.
+        let mut held = None;
+        assert_eq!(menu_grips(&mut held, false, RIGHT_SHOULDER), 0);
+        assert_eq!(menu_grips(&mut held, true, RIGHT_SHOULDER), RIGHT_SHOULDER);
+        assert_eq!(
+            menu_grips(&mut held, true, RIGHT_SHOULDER | LEFT_SHOULDER),
+            RIGHT_SHOULDER
+        );
+        assert_eq!(menu_grips(&mut held, true, 0), 0);
+        assert_eq!(menu_grips(&mut held, true, RIGHT_SHOULDER), 0);
     }
 
     #[test]
@@ -475,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn b_alone_is_focus_and_b_with_the_shift_is_not() {
+    fn b_alone_is_focus_and_b_with_the_shift_is_nothing() {
         let mut m = Mapper::default();
         let p = m.map(
             &Touch {
@@ -496,7 +641,7 @@ mod tests {
             10,
             DEAD,
         );
-        assert_eq!(p.buttons, B);
+        assert_eq!(p.buttons, 0);
         assert!(!p.focus);
         // Shift + B is a chord: letting go of the stick is no R3 press.
         assert_eq!(m.map(&Touch::default(), 100, DEAD).buttons, 0);
@@ -606,6 +751,7 @@ mod tests {
             rx: 0,
             ry: -30000,
             focus: false,
+            chord: 0,
         };
         let b = Pad {
             buttons: START,
@@ -616,6 +762,7 @@ mod tests {
             rx: 10,
             ry: 10,
             focus: true,
+            chord: 0,
         };
         let m = a.merged(b);
         assert_eq!(m.buttons, A | START);

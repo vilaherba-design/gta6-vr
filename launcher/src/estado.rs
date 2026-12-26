@@ -6,7 +6,9 @@ use crate::config::Ajustes;
 use crate::idioma::t;
 use crate::sistema;
 
-pub const MOTOR: &str = "vodka.exe";
+/// The programs that run the game, the preferred one first: whoever updates to vodka-continued keeps the old
+/// `vodka.exe` in the same folder.
+pub const MOTORES: [&str; 2] = ["vodka-continued.exe", "vodka.exe"];
 pub const JUEGO: &str = "game_scarlett_master.exe";
 /// What the mod needs in its folder.
 pub const NECESARIOS: [&str; 2] = ["vivr.dll", "vivr_host.dll"];
@@ -31,6 +33,14 @@ pub struct Linea {
     pub texto: String,
 }
 
+/// The VODKA program in a folder, if there is one.
+pub fn motor_en(carpeta: &Path) -> Option<PathBuf> {
+    MOTORES
+        .iter()
+        .map(|m| carpeta.join(m))
+        .find(|p| p.is_file())
+}
+
 /// VODKA's version, from the first entry of its CHANGELOG.
 pub fn version_de(changelog: &str) -> Option<String> {
     changelog
@@ -47,7 +57,7 @@ pub fn version_de(changelog: &str) -> Option<String> {
 
 pub fn motor(a: &Ajustes) -> Linea {
     let (id, nombre) = ("VODKA", "VODKA");
-    if !a.vodka.join(MOTOR).is_file() {
+    let Some(programa) = motor_en(&a.vodka) else {
         return Linea {
             id,
             nombre,
@@ -58,11 +68,16 @@ pub fn motor(a: &Ajustes) -> Linea {
             )
             .into(),
         };
-    }
+    };
+    let nombre = if programa.ends_with(MOTORES[0]) {
+        "vodka-continued"
+    } else {
+        nombre
+    };
     let v = std::fs::read_to_string(a.vodka.join("CHANGELOG.md"))
         .ok()
         .and_then(|t| version_de(&t));
-    // SDL3.dll beside vodka.exe silences the headset controllers unless turned off (`jugar.rs` does).
+    // SDL3.dll beside the program silences the headset controllers unless turned off (`jugar.rs` does).
     Linea {
         id,
         nombre,
@@ -223,6 +238,27 @@ mod tests {
         );
         assert_eq!(version_de("## [v1.0]\n").as_deref(), Some("1.0"));
         assert_eq!(version_de("# Changelog\n## Unreleased\n"), None);
+    }
+
+    #[test]
+    fn sirven_los_dos_vodka() {
+        let d = std::env::temp_dir().join(format!("gta6vr-motor-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = Ajustes {
+            vodka: d.clone(),
+            ..Ajustes::default()
+        };
+        assert_eq!((motor_en(&d), motor(&a).nivel), (None, Nivel::Falta));
+        std::fs::write(d.join("vodka.exe"), b"x").unwrap();
+        assert_eq!(motor_en(&d), Some(d.join("vodka.exe")));
+        assert_eq!((motor(&a).nombre, motor(&a).nivel), ("VODKA", Nivel::Bien));
+        std::fs::write(d.join("vodka-continued.exe"), b"x").unwrap();
+        assert_eq!(motor_en(&d), Some(d.join("vodka-continued.exe")));
+        assert_eq!(
+            (motor(&a).nombre, motor(&a).id),
+            ("vodka-continued", "VODKA")
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -139,6 +139,16 @@ pub(crate) fn mark_shown() {
     }
 }
 
+/// The headset went over to the flat screen (the weapon wheel, the pause menu): the interface goes
+/// back into the picture now, not a second later (25-12-2026: the wheel opened empty).
+pub(crate) fn mark_hidden() {
+    crate::titleui::mark_hidden();
+    let at = block();
+    if at != 0 && u32_at(at, 0).load(Ordering::Relaxed) == MAGIC {
+        u64_at(at, 48).store(0, Ordering::Release);
+    }
+}
+
 /// larp's counters: interface composites seen, and of those left out.
 pub(crate) fn counters() -> Option<(u64, u64)> {
     let at = block();

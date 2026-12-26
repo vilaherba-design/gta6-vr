@@ -8,7 +8,7 @@ How to turn VR on, set it up and play. To install the mod, see the
 <img src="guide/start.svg" alt="Four steps: connect the headset with Virtual Desktop, start the game with GTA6-VR.exe, turn VR on with Numpad0, look ahead and recenter with Numpad5" width="900">
 
 **In this guide:** [Turning VR on](#turning-vr-on) · [Controls](#controls) · [Weapons](#weapons) ·
-[Throwing and picking up](#throwing-and-picking-up) · [Car](#in-a-car) · [Ladders](#ladders) ·
+[Throwing and picking up](#throwing-and-picking-up) · [Car](#in-a-car) · [Aircraft and parachute](#in-the-air) · [Ladders](#ladders) ·
 [Phone and food](#phone-food-and-water) · [Your body](#your-body-in-the-room) ·
 [Keyboard](#keyboard-numlock-on) · [VR menu](#the-vr-menu) ·
 [If something goes wrong](#if-something-goes-wrong)
@@ -24,7 +24,8 @@ How to turn VR on, set it up and play. To install the mod, see the
 
 ## The launcher (VODKA)
 
-`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It comes in English and
+`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It works with `vodka.exe` and
+`vodka-continued.exe`. It comes in English and
 Spanish, following Windows.
 
 <img src="launcher.png" alt="The launcher: checks, picture quality, 3D mode and the Play in VR button" width="480">
@@ -62,7 +63,7 @@ screen by itself, and returns to VR afterwards.
 
 <img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
 
-<img src="guide/combos.svg" alt="Button combinations: both sticks held for the VR menu, right stick held plus left stick for the d-pad and the phone, right stick held plus the menu button for the map" width="900">
+<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; right stick plus menu button for the map; right stick plus left grip for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
 
 | Controller | In the game |
 |------------|-------------|
@@ -71,17 +72,25 @@ screen by itself, and returns to VR afterwards.
 | Right trigger | Shoot (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
-| B | Bullet time (the game's L3+R3); set `b_bullet_time = false` in `vivr_host.toml` to make it crouch (B) |
+| B | Bullet time (the game's L3+R3); `b_bullet_time = false` in `vivr_host.toml` turns it off. No button crouches: crouch yourself |
 | Left stick click | L3 |
 | Right stick click (press and let go) | R3 |
 | Menu button (left hand) | Start (pause menu) |
-| Right stick held + left stick | D-pad |
-| Right stick held + menu button | View / Back (map) |
+| Right stick pressed in and tilted | D-pad (up: phone). The left stick goes on walking |
+| Right stick pressed in + menu button | View / Back (map) |
+| Right stick pressed in + left grip | Weapon wheel (LB) |
+| Right stick pressed in + right grip | Take cover, leave cover (RB) |
+| Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
+| Grips, in the pause menu | Previous / next tab |
 | **Both sticks held in for half a second** | **VR menu** |
 | Grips | Take and put away weapons from the body (holsters), pick things up, climb ladders |
 
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
+
+**The weapon wheel:** press the right stick in and close the left grip. Keep the grip closed, let go of
+the stick and point with it at what you want; the right grip changes between weapons and items. Open the
+grip to take it. While the wheel is open the headset shows the game on a flat screen.
 
 ### Weapons
 
@@ -103,7 +112,18 @@ gun shoots where it points in your hand.
 <img src="guide/reload.svg" alt="Reloading: left hand down to the belt, magazine up, into the gun" width="900">
 
 - **Reload by hand:** with the left hand, reach down to the belt for a magazine, then bring it
-  back under the gun. Weapons > "Reload only by hand" stops the game from reloading for you.
+  to the gun. A ring shows where to go: amber means "over there", green means "you are there"
+  (menu > Game > "Guide lights"). On foot the game no longer reloads for you; to have that back, turn
+  off Weapons > Reloading > "Reload only by hand". In a vehicle the game reloads as always.
+- **Each gun its own way** (menu > Weapons > Reloading, each can be turned off):
+  - The empty magazine drops by itself.
+  - A **pistol** loaded from empty: draw the slide back with your left hand.
+  - A **rifle or submachine gun** loaded from empty: draw its handle back with your left hand.
+  - A **pump shotgun**: after every shot, draw the pump back and push it ahead with your left hand.
+  - **Shotguns and revolvers** take one round at a time.
+- **Rifle scopes:** with a sniper rifle, bring it up to your eye and look along it: you see
+  through the scope, and the bullet goes where the cross is. Lower the rifle to leave it.
+  Weapons > "Scope zoom" goes from 2 to 10 times; "Rifle scope" turns it off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
@@ -122,6 +142,12 @@ gun shoots where it points in your hand.
 - **Loose things:** bring an empty hand to something small. If the controller buzzes, close the grip to
   take it; swing and let go to throw it.
 
+### Doors
+
+- **By hand:** put an empty hand on a door, close the grip when the controller buzzes, and pull or push. The
+  door follows your hand. You can also push it with an open hand (menu > Game > "Doors by hand").
+- Locked doors stay locked. Walking into a door still opens it, as always.
+
 ### In a car
 
 <img src="guide/car.svg" alt="What the Quest controllers do in a car" width="900">
@@ -133,6 +159,23 @@ gun shoots where it points in your hand.
 - **Hold the left grip** to draw your pistol, let go to put it away. It is in the left hand: point
   with it and shoot with the **left trigger**. With the gun out the right stick drives too.
 - Getting in and out works as usual (the game's button for it).
+- **Steer by hand:** put your right hand where the wheel is and close the grip. Turn your hand as you would
+  turn the wheel. Let go and the left stick steers again (menu > Controllers > "Steer by hand").
+- **Motorbikes:** lean your body back to lift the front wheel.
+
+### In the air
+
+<img src="guide/aircraft.svg" alt="What the Quest controllers do in a plane or a helicopter" width="900">
+
+- **Planes and helicopters:** the right trigger gives power, the left one takes it away. The left stick
+  flies, X and B turn.
+- **Shooting:** only from armed ones. They start with no weapon chosen: press the right stick in, close the
+  left grip, point at a weapon with the right stick and let go. The right grip shoots.
+
+<img src="guide/parachute.svg" alt="What the Quest controllers do with the parachute" width="900">
+
+- **Parachute:** A opens it while you fall. Each trigger is the brake of its side, and the view turns
+  with you (menu > Game > "Turn with the chute").
 
 ### Ladders
 
@@ -143,9 +186,14 @@ gun shoots where it points in your hand.
 
 ### Phone, food and water
 
-- **Phone:** right stick held in + left stick up takes it out (the d-pad's up). Then the right stick
+- **Phone:** press the right stick in and tilt it up to take it out (the d-pad's up). Then the right stick
   moves through it, **A** chooses and **B** goes back.
 - **Eating, drinking and diving** are the game's RB: the right grip, only while they are possible.
+- **Food from the chest** (menu > Game > "Food from chest"): take your left hand to the left of your chest.
+  When it buzzes, close the grip, take the food out and hold it to your mouth: you get health back. Let go
+  before that and it goes back.
+- **Radar on the wrist** (menu > HUD > "Radar on wrist"): look at the back of your left wrist, like a watch,
+  to see the radar and your ammunition.
 
 ### Your body in the room
 
@@ -182,12 +230,14 @@ Enter, Backspace. You don't walk while the menu is open. Changes apply at once a
 | Page | What you set there |
 |------|--------------------|
 | VR on | VR on / off |
+| Recenter | Where you look becomes "ahead" (as Numpad5) |
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, menu size |
-| HUD | The HUD panel: distance, size, height, follow your gaze, brightness |
-| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle) |
-| Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps |
+| HUD | The HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
+| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle), steer by hand |
+| Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
 | Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated |
-| Weapons | Two-handed weapons, aim dot, kick, magazine in the hand, reload sounds, reload only by hand, throw by hand, pick things up, long gun on the back |
+| Weapons | Two-handed weapons, rifle scope and its zoom, aim dot, kick, throw by hand, pick things up, long gun on the back |
+| Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one |
 
 ## Settings files
 
@@ -202,7 +252,9 @@ hand only for things the menu doesn't have (each line is explained in the file):
 ## Known problems
 
 - Tall ladders, revolvers and flash grenades are untested.
-- Everything new in 0.9.175 has only been tried with a simulated headset.
+- Everything new since 0.9.175 has only been tried with a simulated headset. Shooting with
+  the parachute open has not been tried.
+- The round of the Boomer launcher can't be seen in the hand while reloading.
 - Looking straight down while crouched, a corner of the sleeve can still be cut.
 - The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it
   again.

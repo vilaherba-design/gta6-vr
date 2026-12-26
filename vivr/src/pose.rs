@@ -3325,6 +3325,7 @@ pub fn gun_in_hand() -> Option<crate::twohand::Gun> {
     // along -y in the test): once the gun's bone is learnt, the gun lies along that bone's x as
     // the rest pose has it in the hand, as long as the record says (0.9.71).
     let mut up = None;
+    let mut from_bone = 0.0;
     let (start, dir) = match GRIP.read().filter(|g| g.ok[1] != 0) {
         Some(gr) => {
             let (hq, base) = gh_hold(1, &gr, now, false);
@@ -3333,6 +3334,7 @@ pub fn gun_in_hand() -> Option<crate::twohand::Gun> {
             if x.is_finite() && len.is_finite() && len > 0.05 && len < 1.5 {
                 // (The bone's y is the gun's up: seen in the game, 25-12.)
                 up = Some(to(rotate(hq, Vec3::new(0.0, 1.0, 0.0))));
+                from_bone = len;
                 (base + x * len, x)
             } else {
                 (start, dir)
@@ -3344,6 +3346,7 @@ pub fn gun_in_hand() -> Option<crate::twohand::Gun> {
         muzzle: to(start),
         dir: to(dir),
         up,
+        len: from_bone,
     })
 }
 
@@ -5058,7 +5061,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         .map(|k| (k.q, Vec3::new(k.t[0], k.t[1], k.t[2])));
     crate::magazine::posed(now, left, gun);
     // Both hands as placed now, for what they pick up (grab.rs).
-    if wrote && crate::grab::on() {
+    if wrote && crate::grab::live() {
         crate::grab::hands(
             now,
             [0, 1].map(|k: usize| {

@@ -39,6 +39,14 @@ pub const QUEUED_PRESS_MAX_AGE_MS: u64 = 2000;
 const HOME_MOVES_LOGGED: u32 = 5;
 /// If the home thread hasn't called for this long, the next thread to call becomes home.
 pub const HOME_STALE_MS: u64 = 500;
+static HOME_STALE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(HOME_STALE_MS);
+
+/// (Changed copy.) How long the home thread may stay away before the next thread to call becomes
+/// home. The calls take turns whatever thread they come on ([`BUSY`]), so with a few milliseconds
+/// the timers run once a frame instead of on the minority of frames that land on one thread.
+pub fn set_home_stale_ms(ms: u64) {
+    HOME_STALE.store(ms, Ordering::Relaxed);
+}
 /// How many distinct foreign thread ids get a log line.
 const FOREIGN_THREADS_LOGGED: usize = 8;
 
@@ -77,7 +85,7 @@ impl ThreadGate {
 
     pub(crate) fn admit(&mut self, thread: u32, now: u64, fired: Vec<usize>) -> (Admit, usize) {
         let mut dropped = 0;
-        if thread != self.home && now.saturating_sub(self.home_seen) > HOME_STALE_MS {
+        if thread != self.home && now.saturating_sub(self.home_seen) > HOME_STALE.load(Ordering::Relaxed) {
             // The game stopped running the handler on the home thread (it schedules the job on any
             // worker): this thread takes over, so presses don't wait.
             self.home = thread;

@@ -53,6 +53,14 @@ const CHASE_US: u64 = 1_300_000;
 const CHASE_MOST_US: u64 = 2_500_000;
 const CHASE_THERE_M: f32 = 0.03;
 const CHASE_TAU_S: f32 = 0.10;
+/// (0.9.182) An eye point taken while a scene or a load was still moving the body stayed up to
+/// `RELEVEL_SIDE_M` off for good (seen 25-12-2026: 28 cm behind the head, the neck's inside in
+/// view). The head still (`STEADY_M`) this far from it for this long: the eye point goes to it,
+/// smoothly, until this near.
+const REST_FROM_M: f32 = 0.10;
+const REST_US: u64 = 2_000_000;
+const REST_THERE_M: f32 = 0.02;
+const REST_TAU_S: f32 = 0.35;
 /// Swimming: see [`EyePoint::swim`].
 pub const SWIM_SLACK_M: f32 = 0.12;
 const SWIM_TAU_S: f32 = 0.12;
@@ -318,6 +326,9 @@ pub struct EyePoint {
     /// Since when (us) it goes with the head (0: it does not), and since when the head is far.
     chase_from: u64,
     far_since: u64,
+    /// Since when (us) the still head is a little away, and whether the eye point goes to it.
+    rest_since: u64,
+    resting: bool,
 }
 
 impl EyePoint {
@@ -328,6 +339,8 @@ impl EyePoint {
         relevels: 0,
         chase_from: 0,
         far_since: 0,
+        rest_since: 0,
+        resting: false,
     };
 
     pub fn forget(&mut self) {
@@ -429,11 +442,36 @@ impl EyePoint {
                         }
                     } else {
                         self.away_since = 0;
+                        self.rest(a, s, steady, dt_s, now_us);
                     }
                 }
             }
         }
         self.anchor
+    }
+
+    /// The still head `s` a little away from the anchor `a`, see [`REST_FROM_M`].
+    fn rest(&mut self, a: Vec3, s: Vec3, steady: bool, dt_s: f32, now_us: u64) {
+        let far = (s - a).length();
+        if !steady
+            || far
+                <= if self.resting {
+                    REST_THERE_M
+                } else {
+                    REST_FROM_M
+                }
+        {
+            self.rest_since = 0;
+            self.resting = false;
+            return;
+        }
+        if self.rest_since == 0 {
+            self.rest_since = now_us.max(1);
+        }
+        self.resting |= now_us.saturating_sub(self.rest_since) >= REST_US;
+        if self.resting && dt_s > 0.0 {
+            self.anchor = Some(a + (s - a) * (1.0 - libm::expf(-dt_s / REST_TAU_S)));
+        }
     }
 }
 
@@ -1476,6 +1514,27 @@ mod tests {
         assert!(near(p, Vec3::new(0.0, 0.0, 0.602)));
         let p = head_place(pivot, view_turn(0.0, 0.0), 1.0, top);
         assert!(near(p, top));
+    }
+
+    #[test]
+    fn an_eye_point_taken_off_the_head_goes_to_it_when_still() {
+        let mut e = EyePoint::NEW;
+        e.step(Some(Vec3::new(0.0, -0.23, 0.60)), 0.03, 1);
+        let head = Vec3::new(0.0, 0.05, 0.55);
+        let mut now = 1u64;
+        for _ in 0..200 {
+            now += 30_000;
+            e.follow(Some(head), 0.03, now);
+        }
+        assert!((e.anchor.unwrap() - head).length() < 0.04, "{:?}", e.anchor);
+        // Swaying a few centimetres it stays where it is.
+        let kept = e.anchor;
+        for k in 0..200 {
+            now += 30_000;
+            let x = if k / 20 % 2 == 0 { 0.04 } else { -0.04 };
+            e.follow(Some(head + Vec3::new(x, 0.0, 0.0)), 0.03, now);
+        }
+        assert_eq!(e.anchor, kept);
     }
 
     #[test]

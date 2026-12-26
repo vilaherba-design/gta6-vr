@@ -108,6 +108,11 @@ pub fn turn_frame(b: [Vec3; 3], yaw: f32) -> [Vec3; 3] {
     b.map(|v| r * v.x + f * v.y + u * v.z)
 }
 
+/// The frame `b` turned about its own up: in an aircraft, whose up may be anywhere.
+pub fn turn_in_frame(b: [Vec3; 3], yaw: f32) -> [Vec3; 3] {
+    basis(yaw).map(|v| in_frame(b, v))
+}
+
 /// `v` (in the frame `b`: right, forward, up) in world axes.
 pub fn in_frame(b: [Vec3; 3], v: Vec3) -> Vec3 {
     b[0] * v.x + b[1] * v.y + b[2] * v.z
@@ -133,18 +138,22 @@ pub fn basis_of(r: Rotation) -> [Vec3; 3] {
 }
 
 /// The view's frame in a vehicle facing `veh` (its right, forward, up): its heading, with `tilt`
-/// (0 to 1) of its pitch and roll. `None` for a frame that does not read as a rotation.
-pub fn cockpit(veh: [Vec3; 3], tilt: f32) -> Option<[Vec3; 3]> {
+/// (0 to 1) of its pitch and roll. `None` for a frame that does not read as a rotation, and for a
+/// vehicle on its roof, unless it `flies` (0.9.177: a loop or a steep bank threw the view out).
+pub fn cockpit(veh: [Vec3; 3], tilt: f32, flies: bool) -> Option<[Vec3; 3]> {
     let ok = veh
         .iter()
         .all(|v| v.is_finite() && (v.length() - 1.0).abs() < 0.05)
         && veh[0].dot(veh[1]).abs() < 0.05
-        && veh[2].z > 0.0;
+        && (flies || veh[2].z > 0.0);
     if !ok {
         return None;
     }
-    let r = rotation_of(veh);
     let k = tilt.clamp(0.0, 1.0);
+    if flies && k == 1.0 {
+        return Some(veh);
+    }
+    let r = rotation_of(veh);
     Some(basis_of(Rotation {
         pitch: r.pitch * k,
         roll: r.roll * k,
@@ -404,32 +413,43 @@ mod tests {
             roll: -0.3,
             yaw: 1.2,
         });
-        let full = cockpit(veh, 1.0).unwrap();
+        let full = cockpit(veh, 1.0, false).unwrap();
         for k in 0..3 {
             assert!(near(full[k], veh[k]));
         }
-        let level = cockpit(veh, 0.0).unwrap();
+        let level = cockpit(veh, 0.0, false).unwrap();
         let flat = basis(1.2);
         for k in 0..3 {
             assert!(near(level[k], flat[k]));
         }
         // On its roof or broken: no frame.
-        assert!(cockpit(
-            [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-                Vec3::new(0.0, 0.0, -1.0)
-            ],
-            1.0
-        )
-        .is_none());
+        let over = [
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        ];
+        assert!(cockpit(over, 1.0, false).is_none());
+        // Its own up stays when the view is turned in it; level, it is the same turn.
+        assert!(near(turn_in_frame(over, 0.4)[2], over[2]));
+        let level = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::UP];
+        assert!(turn_in_frame(level, 0.4)
+            .iter()
+            .zip(turn_frame(level, 0.4))
+            .all(|(a, b)| near(*a, b)));
+        // An aircraft may fly on its back.
+        assert!(cockpit(over, 1.0, true)
+            .unwrap()
+            .iter()
+            .zip(over)
+            .all(|(a, b)| near(*a, b)));
         assert!(cockpit(
             [
                 Vec3::new(f32::NAN, 0.0, 0.0),
                 Vec3::new(0.0, 1.0, 0.0),
                 Vec3::UP
             ],
-            1.0
+            1.0,
+            true
         )
         .is_none());
     }
@@ -446,12 +466,12 @@ mod tests {
         assert!(near(basis_of(rot)[1], veh[1]));
         // The head turned 90 degrees left (heading +): the view looks along the car's left.
         let left = basis(core::f32::consts::FRAC_PI_2);
-        let rot = compose_in(cockpit(veh, 0.0).unwrap(), left, 0.0, false);
+        let rot = compose_in(cockpit(veh, 0.0, false).unwrap(), left, 0.0, false);
         assert!(
             (viper_rt::math::wrap_angle(rot.yaw - (-0.8 + core::f32::consts::FRAC_PI_2))).abs()
                 < 1e-4
         );
-        let (y, p) = turn_in(cockpit(veh, 0.0).unwrap(), rot);
+        let (y, p) = turn_in(cockpit(veh, 0.0, false).unwrap(), rot);
         assert!(
             (y - core::f32::consts::FRAC_PI_2).abs() < 1e-3 && p.abs() < 1e-3,
             "{y} {p}"

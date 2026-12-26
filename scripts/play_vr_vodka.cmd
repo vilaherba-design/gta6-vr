@@ -1,13 +1,15 @@
 @echo off
 setlocal
 rem Starts GTA VI with VODKA (a larp fork) and the VR mod (installed in %VODKA_DIR%\mods).
-rem   set VODKA_DIR=<your VODKA folder, the one with vodka.exe>
+rem   set VODKA_DIR=<your VODKA folder, the one with vodka.exe or vodka-continued.exe>
 rem   set GTA6_DIR=<your game folder, the one with game_scarlett_master.exe>
 rem For VR: no frame generation, no F7 first-person view. The HUD goes on its own panel by itself.
 
 if not defined VODKA_DIR (echo Set VODKA_DIR first. & goto fail)
 if not defined GTA6_DIR (echo Set GTA6_DIR first. & goto fail)
-if not exist "%VODKA_DIR%\vodka.exe" (echo vodka.exe not found in "%VODKA_DIR%". & goto fail)
+set "VODKA_EXE=%VODKA_DIR%\vodka-continued.exe"
+if not exist "%VODKA_EXE%" set "VODKA_EXE=%VODKA_DIR%\vodka.exe"
+if not exist "%VODKA_EXE%" (echo Neither vodka-continued.exe nor vodka.exe found in "%VODKA_DIR%". & goto fail)
 if not exist "%GTA6_DIR%\game_scarlett_master.exe" (echo game_scarlett_master.exe not found in "%GTA6_DIR%". & goto fail)
 if not exist "%VODKA_DIR%\mods\vivr_host.dll" (
   echo Warning: no vivr_host.dll in "%VODKA_DIR%\mods": nothing will show in the headset.
@@ -34,7 +36,7 @@ if not defined LARP_UPSCALER_SCALE set "LARP_UPSCALER_SCALE=0.58"
 
 echo The first launch translates all the shaders: it takes a while.
 cd /d "%GTA6_DIR%"
-"%VODKA_DIR%\vodka.exe" run "%GTA6_DIR%\game_scarlett_master.exe" --execute -- -skipToIIS
+"%VODKA_EXE%" run "%GTA6_DIR%\game_scarlett_master.exe" --execute -- -skipToIIS
 echo Exit code: %errorlevel%
 if not defined NOPAUSE pause
 exit /b 0

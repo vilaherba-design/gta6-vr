@@ -36,6 +36,10 @@ pub fn set_on(on: bool) {
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
+/// The hands are needed: for loose things or for what food.rs puts in them.
+pub fn live() -> bool {
+    on() || crate::food::on() || crate::door::on()
+}
 
 /// The game's script commands used here: their hash and their handler (1.0.2.1).
 const ATTACH: (u64, usize) = (0x54F8_6920_9464_42C7, 0x03C0_5B90);
@@ -45,9 +49,13 @@ const DIMENSIONS: (u64, usize) = (0x2FAB_5818_2347_222A, 0x03E8_67B0);
 const PLACE: (u64, usize) = (0x53E2_5C7A_DC65_CCAE, 0x03C1_36D0);
 const TURN: (u64, usize) = (0x0121_BBE1_6337_CEB2, 0x03C1_4D00);
 const WAKE: (u64, usize) = (0x0F1D_F8CF_8EFC_EE52, 0x044F_BB70);
-const FROZEN: (u64, usize) = (0xA848_BFF0_F7C2_B682, 0x03C0_DE10);
-const USED: [(u64, usize); 8] = [
-    ATTACH, DETACH, ATTACHED, DIMENSIONS, PLACE, TURN, WAKE, FROZEN,
+pub const FROZEN: (u64, usize) = (0xA848_BFF0_F7C2_B682, 0x03C0_DE10);
+/// A door's number from its entity, and how far it stands open (number, -1 to 1, bool, int): door.rs.
+pub const DOOR_ID: (u64, usize) = (0x00D3_1BCE_4663_9701, 0x03CD_1AA0);
+pub const DOOR_SET: (u64, usize) = (0x63A4_C87D_28A7_8ABD, 0x03CD_6F80);
+pub const DOOR_STATE: (u64, usize) = (0xC450_2554_656C_40E2, 0x03CD_19D0);
+const USED: [(u64, usize); 11] = [
+    ATTACH, DETACH, ATTACHED, DIMENSIONS, PLACE, TURN, WAKE, FROZEN, DOOR_ID, DOOR_SET, DOOR_STATE,
 ];
 /// They are all where they were: 0 not looked at, 1 yes, 2 no.
 static KNOWN: AtomicU32 = AtomicU32::new(0);
@@ -78,7 +86,7 @@ fn known() -> bool {
 
 /// # Safety
 /// [`known`], on the home thread, with what the command takes.
-unsafe fn run(c: (u64, usize), a: &Args, results: u32) -> Results {
+pub unsafe fn run(c: (u64, usize), a: &Args, results: u32) -> Results {
     raw::invoke(viper_rt::link::game_base() + c.1, a, results)
 }
 
@@ -86,8 +94,10 @@ unsafe fn run(c: (u64, usize), a: &Args, results: u32) -> Results {
 const CLOSED: f32 = 0.6;
 const OPEN: f32 = 0.35;
 /// How far the palm may be from the thing (m), and with it already in reach.
-const REACH: f32 = 0.14;
-const REACH_ON: f32 = 0.18;
+const REACH: f32 = 0.17;
+const REACH_ON: f32 = 0.21;
+/// A thing just let go of gets no ring for this long.
+const QUIET_US: u64 = 800_000;
 /// The longest side and the second one of what a hand takes, and the least (m).
 const LONG: f32 = 1.3;
 const WIDE: f32 = 0.75;
@@ -103,6 +113,8 @@ const MOVED: f32 = 0.0003;
 const FIXED_US: u64 = 30_000_000;
 /// Hands not drawn for this long: let go.
 const FRESH_US: u64 = 400_000;
+/// For how long what was just put in a hand waits for its grip (us).
+const GRACE_US: u64 = 200_000;
 /// How much faster than the hand a thing flies, and the most (m/s); slower swings only drop it.
 const GAIN: f32 = 1.6;
 const MOST: f32 = 22.0;
@@ -112,20 +124,20 @@ const SWING: f32 = 0.8;
 /// reach (as in a holster).
 use crate::holster::{GAME_HOLSTER_L, GAME_HOLSTER_R};
 
-struct Cell<T> {
+pub struct Cell<T> {
     busy: AtomicBool,
     v: UnsafeCell<T>,
 }
 // SAFETY: access only through `with`, one caller at a time.
 unsafe impl<T: Send> Sync for Cell<T> {}
 impl<T> Cell<T> {
-    const fn new(v: T) -> Self {
+    pub const fn new(v: T) -> Self {
         Self {
             busy: AtomicBool::new(false),
             v: UnsafeCell::new(v),
         }
     }
-    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+    pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if self.busy.swap(true, Ordering::Acquire) {
             return None;
         }
@@ -152,7 +164,7 @@ static DRAWN_US: AtomicU64 = AtomicU64::new(0);
 
 /// pose.rs, once the arms are written.
 pub fn hands(now_us: u64, h: [Option<Drawn>; 2]) {
-    if on() && DRAWN.with(|d| *d = h).is_some() {
+    if live() && DRAWN.with(|d| *d = h).is_some() {
         DRAWN_US.store(now_us, Ordering::Release);
     }
 }
@@ -186,7 +198,7 @@ pub fn flags() -> u32 {
         | (if s & 0b1010 != 0 { GAME_HOLSTER_R } else { 0 })
 }
 
-fn conj(q: Q) -> Q {
+pub fn conj(q: Q) -> Q {
     [-q[0], -q[1], -q[2], q[3]]
 }
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
@@ -212,7 +224,7 @@ fn angles(q: Q) -> Vec3 {
 }
 
 /// The point of a thing's box nearest to `p`, all in the thing's axes.
-fn nearest(min: Vec3, max: Vec3, p: Vec3) -> Vec3 {
+pub fn nearest(min: Vec3, max: Vec3, p: Vec3) -> Vec3 {
     Vec3::new(
         p.x.clamp(min.x, max.x),
         p.y.clamp(min.y, max.y),
@@ -251,8 +263,8 @@ fn flight(v: Vec3) -> Vec3 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Thing {
-    ptr: usize,
+pub struct Thing {
+    pub ptr: usize,
     slot: u32,
 }
 
@@ -264,24 +276,33 @@ enum Hand {
     Held(Thing, Pose),
 }
 
-struct Store {
+pub struct Store {
     hand: [Hand; 2],
     near: [Option<Thing>; 2],
+    /// When each hand last had something.
+    had_us: [u64; 2],
     was: [bool; 2],
     /// Boxes of the models seen (their hash, the corners).
     boxes: Vec<(u64, Vec3, Vec3)>,
     /// What did not move when pushed: its model, where it is and when that was.
     fixed: Vec<(u64, Vec3, u64)>,
-    n: u32,
+    /// Put there by [`put`], at this time: let go of, it is gone.
+    mine: [Option<u64>; 2],
+    pub n: u32,
+    /// Doors (door.rs).
+    pub door: [crate::door::Door; 2],
 }
 
 static STORE: Cell<Store> = Cell::new(Store {
     hand: [const { Hand::Empty }; 2],
     near: [None; 2],
+    had_us: [0; 2],
     was: [false; 2],
     boxes: Vec::new(),
     fixed: Vec::new(),
+    mine: [None; 2],
     n: 0,
+    door: [crate::door::Door::NEW; 2],
 });
 static TAKEN: AtomicU32 = AtomicU32::new(0);
 static THROWN: AtomicU32 = AtomicU32::new(0);
@@ -289,24 +310,24 @@ static MISSED: AtomicU32 = AtomicU32::new(0);
 static FIXED: AtomicU32 = AtomicU32::new(0);
 static PLAYER: AtomicUsize = AtomicUsize::new(0);
 
-fn thing(e: &Entity<'_>) -> Thing {
+pub fn thing(e: &Entity<'_>) -> Thing {
     Thing {
         ptr: e.address(),
         slot: e.slot(),
     }
 }
 
-fn alive(t: Thing) -> bool {
+pub fn alive(t: Thing) -> bool {
     engine::Pool::Objects.slot_of(t.ptr) == Some(t.slot)
 }
 
-fn handle(ptr: usize) -> Handle {
+pub fn handle(ptr: usize) -> Handle {
     // SAFETY: a live entity.
     Handle(unsafe { engine::script_handle(ptr) })
 }
 
 /// The box of a model (its corners), read once.
-fn box_of(s: &mut Store, model: u64) -> Option<(Vec3, Vec3)> {
+pub fn box_of(s: &mut Store, model: u64) -> Option<(Vec3, Vec3)> {
     if let Some(b) = s.boxes.iter().find(|b| b.0 == model) {
         return Some((b.1, b.2));
     }
@@ -334,7 +355,7 @@ fn box_of(s: &mut Store, model: u64) -> Option<(Vec3, Vec3)> {
 }
 
 /// A thing in the world: its turn and place.
-fn pose_of(ptr: usize) -> Pose {
+pub fn pose_of(ptr: usize) -> Pose {
     // SAFETY: a live entity.
     unsafe { (quat_of(&engine::basis(ptr)), engine::position(ptr)) }
 }
@@ -355,7 +376,7 @@ fn in_world(ped: Pose, k: usize, h: &Drawn) -> (Pose, Vec3) {
 
 /// Home thread, every few ms.
 pub fn tick(g: &Game<'_>) -> Result<()> {
-    if !on() && STATE.load(Ordering::Relaxed) == 0 {
+    if !live() && STATE.load(Ordering::Relaxed) == 0 {
         return Ok(());
     }
     if !known() {
@@ -371,7 +392,7 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
     let ped = me.entity().address();
     let same = PLAYER.swap(ped, Ordering::Relaxed) == ped;
     let fresh = |t: &AtomicU64| now.saturating_sub(t.load(Ordering::Acquire)) < FRESH_US;
-    let free = on() && same && fresh(&DRAWN_US) && fresh(&GRIP_US);
+    let free = live() && same && fresh(&DRAWN_US) && fresh(&GRIP_US);
     let drawn = DRAWN.with(|d| *d).unwrap_or([None; 2]);
     let body = pose_of(ped);
     let mut state = 0;
@@ -380,14 +401,19 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
         let can = free && grip >= 0.0;
         let closed = can && grip >= if s.was[k] { OPEN } else { CLOSED };
         let mut pressed = closed && !s.was[k];
-        s.was[k] = closed;
+        // A hand that was busy with something else (a gun, a holster, the wheel) and comes free with
+        // its grip still closed takes nothing until it closes anew.
+        s.was[k] = closed || (fresh(&GRIP_US) && grip < 0.0);
         let hand = drawn[k]
             .filter(|_| free)
             .map(|h| (h.bone, in_world(body, k, &h)));
         let next = match core::mem::replace(&mut s.hand[k], Hand::Empty) {
             Hand::Held(t, sits) if alive(t) => {
-                if closed {
+                if closed || s.mine[k].is_some_and(|at| now.saturating_sub(at) < GRACE_US) {
                     Hand::Held(t, sits)
+                } else if s.mine[k].is_some() {
+                    delete(t);
+                    Hand::Empty
                 } else {
                     let v = if can {
                         SWUNG.with(|v| v[k]).unwrap_or(Vec3::new(0.0, 0.0, 0.0))
@@ -436,9 +462,12 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
             _ => Hand::Empty,
         };
         s.hand[k] = next;
-        if matches!(s.hand[k], Hand::Empty) {
-            // What is in reach, looked for ten times a second, a hand at a time.
-            if (s.n as usize + 10 * k) % 20 == 0 || (pressed && s.near[k].is_none()) {
+        if !matches!(s.hand[k], Hand::Held(..)) {
+            s.mine[k] = None;
+        }
+        if on() && matches!(s.hand[k], Hand::Empty) {
+            // What is in reach, looked for about ten times a second (the timer runs once a frame), a hand at a time.
+            if (s.n as usize + 2 * k) % 4 == 0 || (pressed && s.near[k].is_none()) {
                 s.near[k] = match hand.filter(|_| can && !closed || pressed) {
                     Some((_, (_, palm))) => reach(g, s, k, palm, pressed)?,
                     None => None,
@@ -451,6 +480,25 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                 }
             }
         }
+        // Its ring of light (guide.rs); the door's comes from there.
+        if !matches!(s.hand[k], Hand::Empty) {
+            s.had_us[k] = now;
+        }
+        let quiet = now.saturating_sub(s.had_us[k]) > QUIET_US;
+        let spot = s.near[k]
+            .filter(|t| quiet && can && !closed && matches!(s.hand[k], Hand::Empty) && alive(*t))
+            .map(|t| {
+                let (q, at) = pose_of(t.ptr);
+                // SAFETY: a live object.
+                let model = unsafe { engine::model_of(t.ptr) };
+                box_of(s, model).map_or(at, |(lo, hi)| at + rotate(q, (lo + hi) * 0.5))
+            });
+        crate::guide::set_near(k, spot, now);
+        // A door, if there is nothing loose to take.
+        let empty = matches!(s.hand[k], Hand::Empty) && s.near[k].is_none();
+        let palm = hand.filter(|_| can && empty).map(|h| (h.1).1);
+        let door = crate::door::step(g, s, k, now, palm, closed, pressed)?;
+        state |= u32::from(door.0) << k | u32::from(door.1) << (k + 2);
         state |= u32::from(can && s.near[k].is_some()) << k;
         state |= u32::from(!matches!(s.hand[k], Hand::Empty)) << (k + 2);
     }
@@ -587,6 +635,81 @@ fn take(s: &mut Store, ped: usize, t: Thing, bone: u16, h: Pose, palm: Vec3) -> 
     Some(sits)
 }
 
+/// A thing this module made goes.
+fn delete(t: Thing) {
+    if alive(t) {
+        // SAFETY: a live object, made by `put`.
+        unsafe {
+            run(
+                DETACH,
+                Args::new().handle(handle(t.ptr)).bool(true).bool(true),
+                0,
+            );
+            engine::delete_object(t.ptr);
+        }
+    }
+}
+
+/// Home thread: a new thing of this model (loaded) in an empty hand. Whether it is there.
+pub fn put(g: &Game<'_>, k: usize, model: u64) -> bool {
+    if !known() {
+        return false;
+    }
+    STORE
+        .with(|s| {
+            if !matches!(s.hand[k], Hand::Empty) {
+                return false;
+            }
+            let Ok(ped) = g.player().map(|p| p.entity().address()) else {
+                return false;
+            };
+            let now = viper_rt::sys::now_us();
+            if now.saturating_sub(DRAWN_US.load(Ordering::Acquire)) > FRESH_US {
+                return false;
+            }
+            let Some(h) = DRAWN.with(|d| d[k]).flatten() else {
+                return false;
+            };
+            let (bone, palm) = in_world(pose_of(ped), k, &h);
+            if !palm.is_finite() {
+                return false;
+            }
+            // The middle of it at the palm (`take` moves it so that the fist goes round it).
+            let half = box_of(s, model).map_or(0.0, |b| (b.0.z + b.1.z) * 0.5);
+            let ptr = engine::create_object(model, palm - Vec3::new(0.0, 0.0, half), 0.0);
+            let Some(slot) = engine::Pool::Objects.slot_of(ptr).filter(|_| ptr != 0) else {
+                return false;
+            };
+            let t = Thing { ptr, slot };
+            match take(s, ped, t, h.bone, bone, palm) {
+                Some(sits) => {
+                    s.hand[k] = Hand::Held(t, sits);
+                    s.near[k] = None;
+                    s.mine[k] = Some(now);
+                    STATE.fetch_or(4 << k, Ordering::AcqRel);
+                    true
+                }
+                None => {
+                    delete(t);
+                    false
+                }
+            }
+        })
+        .unwrap_or(false)
+}
+
+/// Home thread: what [`put`] put in that hand goes.
+pub fn vanish(k: usize) {
+    STORE.with(|s| {
+        if s.mine[k].take().is_some() {
+            if let Hand::Held(t, _) = core::mem::replace(&mut s.hand[k], Hand::Empty) {
+                delete(t);
+            }
+            STATE.fetch_and(!(4 << k), Ordering::AcqRel);
+        }
+    });
+}
+
 /// Lets go of the thing where it is seen, with this velocity.
 fn let_go(g: &Game<'_>, t: Thing, hand: Option<Pose>, sits: Pose, v: Vec3) {
     let e = handle(t.ptr);
@@ -633,9 +756,11 @@ fn let_go(g: &Game<'_>, t: Thing, hand: Option<Pose>, sits: Pose, v: Vec3) {
 pub fn unload() {
     ON.store(false, Ordering::Relaxed);
     STORE.with(|s| {
-        for h in &mut s.hand {
+        for (h, mine) in s.hand.iter_mut().zip(&mut s.mine) {
             if let Hand::Held(t, _) = core::mem::replace(h, Hand::Empty) {
-                if alive(t) {
+                if mine.take().is_some() {
+                    delete(t);
+                } else if alive(t) {
                     // SAFETY: as in `let_go`.
                     unsafe {
                         run(

@@ -69,6 +69,7 @@
 
 extern crate alloc;
 
+mod action;
 mod arsenal;
 mod body;
 mod cadence;
@@ -76,12 +77,15 @@ mod camfind;
 mod car;
 mod carry;
 mod climb;
+mod door;
 mod eyes;
 mod fingers;
 mod follow;
+mod food;
 mod force;
 mod gate;
 mod grab;
+mod guide;
 mod head;
 mod holster;
 mod kick;
@@ -94,11 +98,14 @@ mod phone;
 mod pose;
 mod postfx;
 mod probe;
+mod props;
 mod recoil;
 mod relay;
 mod reload;
+mod ride;
 mod roomstep;
 mod scan;
+mod scope;
 mod screen;
 mod sharp;
 mod sidestep;
@@ -544,6 +551,10 @@ const HAND_PLACED: u32 = 0b11;
 /// VRH1 flag (host 0.4.3 or later): the right controller's stick is at offset 112 (x, f32) and
 /// 116 (y, f32), -1 to 1, x to the right.
 const HANDS_STICK: u32 = 1 << 16;
+/// VRH1 flag (host 0.5.40): the left grip is the game's LB (the right stick was pressed with it).
+const HANDS_WHEEL: u32 = 1 << 19;
+/// Held this long the view is given up for the wheel: a short press only draws or puts away.
+const WHEEL_AFTER_US: u64 = 250_000;
 
 /// Where the two controllers are (left, right), from the host (0.3 or later): `None` for a hand
 /// the headset cannot place. Same space as the head's pose.
@@ -658,6 +669,11 @@ impl HandsLink {
         Some(f32::from_bits(self.rd32(32 + 40 * k.min(1) + 32))).filter(|g| g.is_finite())
     }
 
+    /// The left grip is the game's LB now (host 0.5.40): the weapon wheel, once held.
+    fn wheel(&self) -> bool {
+        self.base != 0 && self.rd32(0) == HANDS_MAGIC && self.rd32(12) & HANDS_WHEEL != 0
+    }
+
     fn read(&mut self, now: u64) -> Option<Hands> {
         self.try_open(now);
         if self.base == 0 || self.rd32(0) != HANDS_MAGIC {
@@ -753,8 +769,11 @@ const GAME_ROOM_STEP: u32 = 1 << 7;
 /// gives the game no RT from the controllers' triggers (they close the hands into fists here,
 /// fingers.rs) and presses RT for a moment when a hand with its trigger held swings fast (a
 /// punch), with a buzz in that controller. LT goes to the game as ever (talk, pick up, aim).
-/// (Bit 8 is the host's `GAME_IN_VEHICLE`.)
 const GAME_FISTS: u32 = 1 << 9;
+/// 0.9.180: the player sits in a vehicle, and (host 0.5.42) that this mod says so: "not on foot"
+/// alone is not a seat (a scene, a load, the first calls after VR is turned on).
+const GAME_IN_VEHICLE: u32 = 1 << 8;
+const GAME_SEAT_TOLD: u32 = 1 << 25;
 /// 0.9.164 (host 0.5.32): the player has the phone out (phone.rs): the host makes the controllers'
 /// right stick the direction pad and leaves B as it is.
 const GAME_PHONE: u32 = 1 << 10;
@@ -829,6 +848,16 @@ impl GameLink {
                 viewport::set_cam_block(vc as usize);
             }
         }
+        // 0.9.180: the host's block for the rings of light (host 0.5.42 or later).
+        let mut marks: alloc::vec::Vec<u16> = guide::NAME.encode_utf16().collect();
+        marks.push(0);
+        let hm = unsafe { open(access, 0, marks.as_ptr()) };
+        if !hm.is_null() {
+            let vm = unsafe { map(hm, access, 0, 0, guide::SIZE) };
+            if !vm.is_null() {
+                guide::set_block(vm as usize);
+            }
+        }
     }
 
     fn rd32(&self, off: usize) -> u32 {
@@ -880,6 +909,7 @@ impl GameLink {
         strafe: bool,
         turn_rx: Option<i16>,
         on_foot: bool,
+        seated: bool,
         fists: bool,
     ) {
         self.try_open(now);
@@ -887,6 +917,8 @@ impl GameLink {
         let now_us = viper_rt::sys::now_us();
         let phone = phone::out(now_us);
         let strafe = if strafe { GAME_STRAFE } else { 0 }
+            | GAME_SEAT_TOLD
+            | if seated { GAME_IN_VEHICLE } else { 0 }
             | if on_foot { GAME_ON_FOOT } else { 0 }
             | if on_foot && fists { GAME_FISTS } else { 0 }
             | if phone { GAME_PHONE } else { 0 }
@@ -900,15 +932,20 @@ impl GameLink {
             } else {
                 0
             }
-            | if on_foot && pedask::ROAMING.no(viper_rt::sys::now_us()) {
+            | if on_foot && (pedask::ROAMING.no(now_us) || pedask::LADDER.yes(now_us)) {
                 GAME_USING
             } else {
                 0
             };
         let snap = if turn_rx.is_some() { GAME_SNAP } else { 0 };
         let rx = turn_rx.unwrap_or(0);
-        let strafe =
-            strafe | holster::flags(viper_rt::sys::now_us()) | grab::flags() | kick::flags();
+        let strafe = strafe
+            | holster::flags(viper_rt::sys::now_us())
+            | grab::flags()
+            | food::flags(viper_rt::sys::now_us())
+            | kick::flags()
+            | action::flags(now_us)
+            | ride::flags(now_us);
         let strafe = strafe
             | if car::fading(viper_rt::sys::now_us()) {
                 GAME_FADE
@@ -925,6 +962,7 @@ impl GameLink {
     /// The camera is no longer turned from here (VR off, camera gone, mod unloading).
     fn stopped(&mut self) {
         self.step = None;
+        guide::publish(0, core::iter::empty());
         self.put(0, 0, 0.0, 0);
     }
 }
@@ -1921,9 +1959,13 @@ const OTHER_STAYED_M: f32 = 4.0;
 const OTHER_SHORT_US: u64 = 5_000_000;
 
 impl OtherView {
-    /// One timer run: the newest frame's fov and count, and the fov ours was given. Whether another
-    /// camera has the picture now.
-    fn step(&mut self, now_us: u64, (drawn, frames): (f32, u64), ours: f32) -> bool {
+    /// One timer run: the newest frame's fov and count, the fov ours was given, and the one a camera of
+    /// ours is made with. Whether another camera has the picture now.
+    ///
+    /// 0.9.184: `made` too. After a death or the weapon wheel ours is a new camera, still with the fov
+    /// it was made with (90, not the headset's 99): taken for another's, the view stayed flat until VR
+    /// was turned off and on.
+    fn step(&mut self, now_us: u64, (drawn, frames): (f32, u64), ours: f32, made: f32) -> bool {
         // No new frame (loading), or a number that is no fov: as it was.
         if frames == self.frames
             || !(1.0..=170.0).contains(&drawn)
@@ -1932,7 +1974,7 @@ impl OtherView {
             return self.on;
         }
         self.frames = frames;
-        if (drawn - ours).abs() <= OTHER_FOV_DEG {
+        if (drawn - ours).abs() <= OTHER_FOV_DEG || (drawn - made).abs() <= OTHER_FOV_DEG {
             self.since_us = 0;
             self.on = false;
         } else if self.since_us == 0 {
@@ -2008,6 +2050,9 @@ struct State {
     /// A [`deactivate`] that could not take [`FRAME`] is queued for the next run: until it has run,
     /// VR is not turned on again (it would turn that new session off and leave its camera behind).
     pending_off: bool,
+    /// The view is given up for the weapon wheel, and since when its button is held.
+    wheel: bool,
+    wheel_since: u64,
     /// The body is being turned to the view (`turn_body`), and when the last run was (us).
     turning: bool,
     turn_us: u64,
@@ -2278,6 +2323,11 @@ struct Frame {
     cam: Option<Camera>,
     live: bool,
     applied_fov: f32,
+    /// (0.9.186) The eye at a rifle's scope (scope.rs): its state, what it sees in this call,
+    /// and where the head looks (world).
+    scope: scope::Scope,
+    scope_view: Option<scope::View>,
+    look: Vec3,
     link: PoseLink,
     hands: HandsLink,
     /// A line about the arms for the log (written by the timer when `note` is free), and for
@@ -2427,6 +2477,9 @@ struct Frame {
     veh_frame: Option<[Vec3; 3]>,
     seat_ref: Option<[f32; 3]>,
     car_lean: Vec3,
+    /// What the player sits in (ride.rs).
+    ride: ride::Ride,
+    ride_veh: usize,
     car_follow_eye: Option<Vec3>,
     car_following: bool,
     car_note: Option<String>,
@@ -2461,6 +2514,9 @@ struct Frame {
     /// meanwhile (a short camera of the game's own, `OtherView`, the player where they were).
     steady_held: Option<f32>,
     steady_resume: bool,
+    /// With the parachute open: the body's heading the call before (the view turns with it).
+    chute_heading: Option<f32>,
+    chute_us: u64,
     steady_busy_us: u64,
     /// 0.9.167: when the player was last using something (a cash machine...; us, 0 never), and
     /// where they stood at the last call: the big turn the game's camera makes there is kept off
@@ -2561,6 +2617,13 @@ impl Frame {
             cam: None,
             live: false,
             applied_fov: 0.0,
+            scope: scope::Scope::NEW,
+            scope_view: None,
+            look: Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
             link: PoseLink::new(),
             hands: HandsLink::new(),
             arm_note: None,
@@ -2648,6 +2711,8 @@ impl Frame {
             veh_frame: None,
             seat_ref: None,
             car_lean: Vec3::new(0.0, 0.0, 0.0),
+            ride: ride::Ride::Other,
+            ride_veh: 0,
             car_follow_eye: None,
             car_following: false,
             car_note: None,
@@ -2668,6 +2733,8 @@ impl Frame {
             steady_prev: None,
             steady_held: None,
             steady_resume: false,
+            chute_heading: None,
+            chute_us: 0,
             steady_busy_us: 0,
             steady_using_us: 0,
             steady_at: None,
@@ -2953,6 +3020,35 @@ impl Frame {
                 self.steady_off = wrap_angle(h - gp_yaw);
             }
         }
+        // 0.9.177: hanging from the parachute the view turns with the body, as with a vehicle (the
+        // game turns the body alone: the view ended up beside or behind it), and comes round to
+        // where it faces.
+        let chute = (can && ride::chute(now_us) && ride::chute_turns())
+            .then(|| self.here())
+            .flatten()
+            // SAFETY: inside the hook; the local player's ped right now.
+            .map(|ped| unsafe { viper_rt::engine::heading(ped) })
+            .filter(|h| h.is_finite());
+        if let (Some(h), Some(held)) = (chute, self.steady_held) {
+            let dt = (now_us.saturating_sub(self.chute_us) as f32 / 1_000_000.0).min(0.1);
+            // What getting out of the vehicle left between the view and the game's camera goes in
+            // too, once: that camera is not turned to the view here.
+            let left = if self.chute_heading.is_none() {
+                self.car_off
+            } else {
+                0.0
+            };
+            if self.aligning_since != 0 {
+                self.aligning_since = 0;
+                self.prev_gp = None;
+                self.turn_rx = None;
+            }
+            self.car_off = 0.0;
+            let with = held + left + wrap_angle(h - self.chute_heading.unwrap_or(h));
+            self.steady_off = wrap_angle(ride::come_round(with, h, dt) - gp_yaw);
+        }
+        self.chute_heading = chute;
+        self.chute_us = now_us;
         self.steady_prev = Some(gp_yaw);
         if pedask::ROAMING.no(now_us) {
             self.steady_using_us = now_us;
@@ -3127,7 +3223,10 @@ impl Frame {
         self.aim_hold_tick(
             now_us,
             body_yaw,
-            head.is_some() && stick_x.is_none() && veh_frame.is_none(),
+            head.is_some()
+                && stick_x.is_none()
+                && veh_frame.is_none()
+                && self.chute_heading.is_none(),
         );
         // Sitting down, the view comes round with the body as it turns to the seat: never
         // further from the vehicle's front than the body is, and no faster than `veh_sit_turn`.
@@ -3197,8 +3296,15 @@ impl Frame {
         }
         let larpvr = cfg.larpvr_view && self.larp_adds;
         let center_yaw = self.center_yaw;
+        let flies = self.ride == ride::Ride::Flying;
         let make = |off: f32| {
-            let vf = veh_frame.map(|b| car::turn_frame(b, off));
+            let vf = veh_frame.map(|b| {
+                if flies {
+                    car::turn_in_frame(b, off)
+                } else {
+                    car::turn_frame(b, off)
+                }
+            });
             let by = body_yaw + off;
             let rot = match (head, vf) {
                 // larp-vr adds the head's turn to whatever camera is drawn.
@@ -3329,7 +3435,27 @@ impl Frame {
                 .or(seated_gun.then_some(0.0)),
             now_us,
         );
+        self.look = viper_rt::math::look_direction(rot);
+        self.scope_view = None;
         self.reach(now_us, body_yaw, body_pitch, pose);
+        // The eye at a rifle's scope: the picture is what is seen in it (scope.rs).
+        match self.scope_view.filter(|_| turned) {
+            Some(v) => {
+                let flat = libm::sqrtf(v.dir.x * v.dir.x + v.dir.y * v.dir.y);
+                let along = Rotation {
+                    pitch: libm::atan2f(v.dir.z, flat),
+                    roll: 0.0,
+                    yaw: heading_of(Vec3::new(v.dir.x, v.dir.y, 0.0)),
+                };
+                if cam.set_rotation(along).is_ok() {
+                    viewport::set_scope(Some([v.by.x, v.by.y, v.by.z]));
+                } else {
+                    self.scope_view = None;
+                    viewport::set_scope(None);
+                }
+            }
+            None => viewport::set_scope(None),
+        }
         // On foot, the stick to a side or back: the body keeps facing the view. The mod makes the
         // game see the ped as strafing (sidestep.rs, when `sidestep` is set): with empty hands,
         // where the game ignores the aim, and with a weapon in the hands too (`sidestep_armed`),
@@ -3505,6 +3631,11 @@ impl Frame {
             }
             _ => cfg.fov,
         };
+        let fov = if self.scope_view.is_some() {
+            scope::fov(scope::zoom())
+        } else {
+            fov
+        };
         if (self.applied_fov - fov).abs() > 0.05 && cam.set_fov(fov).is_ok() {
             self.applied_fov = fov;
         }
@@ -3530,6 +3661,7 @@ impl Frame {
                 }
                 pedask::ROAMING.look(t.ped, now_us);
                 pedask::LADDER.look(t.ped, now_us);
+                ride::look(t.ped, t.on_foot, now_us);
             }
             // On a ladder the hands climb it (climb.rs): the push goes where the room walk's does.
             let ladder = pedask::LADDER.yes(now_us) && !pedask::LADDER.just_no();
@@ -3544,6 +3676,9 @@ impl Frame {
                 self.climb.leave();
             }
         }
+        let seated = self
+            .target
+            .is_some_and(|t| !t.on_foot && viper_rt::engine::local_ped() == t.ped);
         let fists = cfg.fists && cfg.arms && me.is_some_and(|t| !t.armed) && !phone::out(now_us);
         fingers::set_fists(fists && on_foot);
         self.game.turned(
@@ -3551,9 +3686,11 @@ impl Frame {
             driven,
             self.link.last_seq,
             self.applied_fov,
-            self.strafing,
+            // At a scope the game is told the player aims: its bullets go then where the cross is.
+            self.strafing || self.scope_view.is_some(),
             self.turn_rx,
             on_foot,
+            seated,
             fists,
         );
         if core::mem::take(&mut self.game.just_opened) {
@@ -3574,6 +3711,7 @@ impl Frame {
         else {
             return;
         };
+        action::set_on_foot(t.on_foot);
         match arm_pause(
             t.on_foot,
             t.armed,
@@ -3583,7 +3721,7 @@ impl Frame {
         ) {
             ArmPause::Vehicle => {
                 self.hands.read(now_us / 1000);
-                holster::in_car(now_us, self.hands.grip(0));
+                holster::in_car(now_us, self.hands.grip(0).filter(|_| !ride::flying(now_us)));
                 self.arm_paused[0] += 1;
                 pose::set_goals(now_us, [None; 2], [None; 2]);
                 // The arms stay the game's, but the skeleton is still learnt: the head is hidden
@@ -3621,6 +3759,10 @@ impl Frame {
         let mut goals = [None; 2];
         let mut turns = [None; 2];
         let mut holster_goals: [Option<Vec3>; 2] = [None; 2];
+        let mut food_free = [false; 2];
+        let mut marks: [Option<guide::Mark>; 3] = [None; 3];
+        let mut in_scope: Option<guide::Mark> = None;
+        let mut gun_hand: Option<scope::Hand> = None;
         if let (Some(h), Some(p), Some(eyes)) = (
             hands,
             pose.filter(|p| p.flags & FLAG_POSITION != 0),
@@ -3638,7 +3780,7 @@ impl Frame {
                 let Some(at) = h.pos[k] else { continue };
                 let grip = world([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
                 // Loose things (grab.rs): an empty hand with nothing else to do.
-                let free = grab::on()
+                let free = grab::live()
                     && t.on_foot
                     && !vrmenu::is_open()
                     && !(climb::on() && pedask::LADDER.yes(now_us))
@@ -3648,6 +3790,8 @@ impl Frame {
                         twohand::holding(now_us) <= 0.0 && !twohand::magazine(now_us).0
                     }
                     && (grab::holds(k) || !holster::inside(now_us, k));
+                food_free[k] = free;
+                let free = free && (k == 1 || grab::holds(0) || !food::busy(now_us));
                 let squeeze = h.buttons[k].map(|b| b.grip).filter(|_| free);
                 let opened = self.grab_arms[k].opened(now_us, squeeze.map(|g| (grip, g)));
                 grab::grip(now_us, k, squeeze, opened);
@@ -3673,6 +3817,9 @@ impl Frame {
                     .filter(|_| cfg.hand_turn)
                     .and_then(|q| grip_directions(q, k == 1, cfg.hand_tune))
                     .map(|(a, t)| (world(a), world(t)));
+                if k == 1 {
+                    gun_hand = turn.map(|(a, t)| (grip, a, t));
+                }
                 // 0.9.164: with the phone out, its screen looks at the eyes (phone.rs).
                 let turn = if k == 1 && t.on_foot && phone::out(now_us) {
                     phone::facing(grip).or(turn)
@@ -3694,7 +3841,74 @@ impl Frame {
                     )
                 });
             }
+            // The eye at a rifle's scope (scope.rs): only with a host that can show it.
+            let sighted = scope::on()
+                && t.on_foot
+                && t.armed
+                && !vrmenu::is_open()
+                && !phone::out(now_us)
+                && guide::has_scope()
+                && arsenal::has_scope(reload::weapon());
+            if let Some(line) = pose::gun_line().filter(|_| sighted) {
+                let [r, f, u] = axes;
+                // SAFETY: as above.
+                let eye = unsafe { viper_rt::engine::position(t.ped) }
+                    + r * eyes.x
+                    + f * eyes.y
+                    + u * eyes.z;
+                self.scope_view = {
+                    let (start, dir) = self.scope.line(now_us, eye, gun_hand, line.start, line.dir);
+                    self.scope.step(now_us, eye, self.look, start, dir)
+                };
+                in_scope = self.scope_view.map(|v| {
+                    let d = world_to_headset(
+                        v.dir * scope::AT_M,
+                        body_yaw,
+                        body_pitch,
+                        self.center_yaw,
+                    );
+                    guide::Mark {
+                        at: [p.pos[0] + d[0], p.pos[1] + d[1], p.pos[2] + d[2]],
+                        radius: scope::RADIUS_M,
+                        kind: scope::kind(scope::zoom()),
+                    }
+                });
+            }
+            // The rings of light (guide.rs): from the eyes, as the picture shows things.
+            if guide::on() && !vrmenu::is_open() && in_scope.is_none() {
+                let place = |d: Vec3, radius: f32, kind: u32| {
+                    let v = world_to_headset(d, body_yaw, body_pitch, self.center_yaw);
+                    let at = [p.pos[0] + v[0], p.pos[1] + v[1], p.pos[2] + v[2]];
+                    guide::Mark { at, radius, kind }
+                };
+                let [r, f, u] = axes;
+                let in_world = |v: Vec3| r * v.x + f * v.y + u * v.z;
+                if t.on_foot && reload::is_on() && t.armed && magazine::wanted(now_us) {
+                    marks[2] = twohand::reload_goal(now_us).map(|(at, gun, there)| {
+                        place(
+                            in_world(at - eyes),
+                            if gun { 0.032 } else { 0.045 },
+                            u32::from(there),
+                        )
+                    });
+                }
+                // The slide or the pump that waits for the hand, unless rounds are on their way.
+                if let Some((at, there)) = twohand::act_goal(now_us).filter(|_| {
+                    t.on_foot && t.armed && !magazine::empty() && !twohand::magazine(now_us).0
+                }) {
+                    marks[2] = Some(place(in_world(at - eyes), 0.032, u32::from(there)));
+                }
+                // SAFETY: as above.
+                let camera = unsafe { viper_rt::engine::position(t.ped) } + in_world(eyes);
+                for (k, mark) in marks[..2].iter_mut().enumerate() {
+                    *mark = guide::near(k, now_us).map(|at| place(at - camera, 0.022, 1));
+                }
+            }
         }
+        guide::publish(
+            self.link.last_seq,
+            in_scope.into_iter().chain(marks.into_iter().flatten()),
+        );
         // The fingers as the controllers' trigger, grip and buttons say (fingers.rs); the
         // support hand of the two-hand hold round the barrel.
         fingers::set_support(0, now_us, twohand::holding(now_us));
@@ -3729,10 +3943,25 @@ impl Frame {
                     .and(self.hands.grip(k))
                     .map(|g| if climbing { 0.0 } else { g })
             });
+            // Food from the chest (food.rs): the left hand.
+            let left = holster_goals[0]
+                .zip(self.hands.grip(0))
+                .filter(|_| food_free[0] && !climbing);
+            food::observe(
+                now_us,
+                left.map(|(at, g)| {
+                    let wrist = at - eyes;
+                    (
+                        wrist,
+                        wrist + turns[0].map_or(Vec3::new(0.0, 0.05, 0.05), |t| t.0 * 0.09),
+                        g,
+                    )
+                }),
+            );
             if t.on_foot {
                 holster::observe(now_us, holster_goals, eyes, grips);
             } else {
-                holster::in_car(now_us, self.hands.grip(0));
+                holster::in_car(now_us, self.hands.grip(0).filter(|_| !ride::flying(now_us)));
             }
         }
         // (0.9.160) In a vehicle the game holds the gun in the left hand (the window's): only that
@@ -3889,15 +4118,22 @@ impl Frame {
                     self.eye.step(head, edt, now_us)
                 }
             };
-            let anchor = if t.on_foot && !following && pedask::SWIMMING.yes(now_us) {
+            // (0.9.177) Hanging from the parachute too: the body swings well away from where
+            // it stands, and the view was left outside it.
+            // On a bicycle or a motorbike as well: standing on the pedals, a hop or a wheelie
+            // took the body into the view.
+            let riding = !t.on_foot && self.ride == ride::Ride::Bike;
+            let loose = t.on_foot && (pedask::SWIMMING.yes(now_us) || ride::chute(now_us));
+            let anchor = if !following && (loose || riding) {
                 self.eye.swim(head, edt);
                 self.eye.anchor
             } else {
                 anchor
             };
-            pose::set_crouched(
-                t.on_foot && !following && anchor.is_some_and(|a| a.z < pose::CROUCHED_HEAD_M),
-            );
+            let crouched =
+                t.on_foot && !following && anchor.is_some_and(|a| a.z < pose::CROUCHED_HEAD_M);
+            pose::set_crouched(crouched);
+            ride::set_ducked(crouched && !pedask::SWIMMING.yes(now_us), now_us);
             if self.eye.relevels != before {
                 self.lead_note = Some(alloc::format!(
                     "vr lead: the stance changed: the eye point goes to the head bone's new height {:.2} (change {})",
@@ -3985,7 +4221,7 @@ impl Frame {
             let push = run_push(want, frame);
             pose::reach_bucket(push > 0.02);
             off.y += push;
-            if !pedask::SWIMMING.yes(now_us) {
+            if !pedask::SWIMMING.yes(now_us) && !ride::chute(now_us) {
                 off = lead::above_ground(off, Vec3::new(r.z, f.z, u.z));
             }
             let eyes = at + r * off.x + f * off.y + u * off.z;
@@ -4108,6 +4344,14 @@ impl Frame {
                 car::pending_seat(t.ped),
             )
         };
+        // Read once per vehicle.
+        if veh.unwrap_or(0) != self.ride_veh {
+            self.ride_veh = veh.unwrap_or(0);
+            self.ride = ride::of(self.ride_veh);
+            let line = alloc::format!("rides {:?}", self.ride);
+            self.car_say(line);
+        }
+        ride::set_flying(self.ride == ride::Ride::Flying, now_us);
         if let Some(line) = self.car.step(veh.is_some(), pending, now_us) {
             self.car_say(line);
         }
@@ -4115,10 +4359,8 @@ impl Frame {
             return None;
         }
         // SAFETY: a live vehicle the game just gave as the player's.
-        car::cockpit(
-            unsafe { viper_rt::engine::basis(veh?) },
-            self.config.veh_tilt,
-        )
+        let b = unsafe { viper_rt::engine::basis(veh?) };
+        car::cockpit(b, self.config.veh_tilt, self.ride == ride::Ride::Flying)
     }
 
     /// Getting in or out: from where the camera is attached to the eye point that follows the
@@ -4156,6 +4398,11 @@ impl Frame {
             let cab = car::clamp_cabin(turn(-self.center_yaw, xr_to_game(raw)));
             self.car_lean = cab;
             world = world + car::in_frame(b, cab);
+            // 0.9.177: on a motorbike or a bicycle the body's lean is the stick's ahead and back.
+            if self.ride == ride::Ride::Bike && ride::lean_on() && !vrmenu::is_open() {
+                let push = ride::lean_push(cab.y);
+                self.game.step = (push != 0.0).then(|| roomstep::to_xinput([0.0, push]));
+            }
         }
         if cfg.head_position {
             // SAFETY: GET_FINAL_RENDERED_CAM_COORD takes no arguments and returns a Vec3.
@@ -4482,6 +4729,7 @@ impl Frame {
                     && cfg.head_position
                     && self.verify.ok()
                     && !vrmenu::is_open()
+                    && !ride::chute(now_us)
                     && !pedask::LADDER.yes(now_us),
             };
             let tune = roomstep::Tune {
@@ -4630,6 +4878,7 @@ impl Frame {
                     && cfg.head_position
                     && self.verify.ok()
                     && !vrmenu::is_open()
+                    && !ride::chute(now_us)
                     && !pedask::LADDER.yes(now_us),
             },
             &follow::around(),
@@ -4954,6 +5203,11 @@ fn stick_now() -> (f32, f32) {
 }
 
 /// One of the game's inputs as it reads it now (`viper::controls::value` without a `Game`).
+/// Whether the player holds the aim now (home thread).
+fn aims_now() -> bool {
+    control_now(viper::controls::AIM) >= AIM_HELD
+}
+
 fn control_now(c: viper::controls::Control) -> f32 {
     let mut a = Args::new();
     a.i32(0).u32(c.hash());
@@ -5603,11 +5857,36 @@ fn register(m: &mut Mod) {
     kick::set_rumble(bool_setting(m, "gun_rumble", true));
     magazine::set_show(bool_setting(m, "mag_show", true));
     magazine::set_sounds(bool_setting(m, "reload_sounds", true));
-    magazine::set_only_hand(bool_setting(m, "reload_only_hand", false));
+    magazine::set_only_hand(bool_setting(m, "reload_only_hand", true));
+    action::set_slide(bool_setting(m, "rack_slide", true));
+    action::set_pump(bool_setting(m, "pump_shots", true));
+    action::set_loose(bool_setting(m, "loose_rounds", true));
+    action::set_bolt(bool_setting(m, "pull_bolt", true));
+    magazine::set_drops(bool_setting(m, "mag_drops", true));
     offhand::set_on(bool_setting(m, "gun_on_back", true));
     climb::set_on(bool_setting(m, "climb_hands", true));
     gate::set_on(bool_setting(m, "early_wait", true));
     grab::set_on(bool_setting(m, "hand_grab", true));
+    door::set_on(bool_setting(m, "hand_doors", true));
+    guide::set_on(bool_setting(m, "guides", true));
+    scope::set_on(bool_setting(m, "scope", true));
+    scope::set_zoom(f32_setting(
+        m,
+        "scope_zoom",
+        4.0,
+        scope::ZOOM_MIN,
+        scope::ZOOM_MAX,
+    ));
+    // The timers once a frame, whatever thread the game gives us (0.9.180; before, on the one frame
+    // in four or five that came on the same thread: doors and things in the hands went in jerks).
+    viper::set_home_stale_ms(if bool_setting(m, "every_frame", true) {
+        8
+    } else {
+        500
+    });
+    food::set_on(bool_setting(m, "body_food", true));
+    ride::set_lean(bool_setting(m, "bike_lean", true));
+    ride::set_chute_turns(bool_setting(m, "chute_turns", true));
     throw::set_on(bool_setting(m, "hand_throw", true));
     lead::set_seated(bool_setting(m, "seated", false));
     fingers::set_gun_poses(bool_setting(m, "gun_fingers", true));
@@ -5655,6 +5934,8 @@ fn register(m: &mut Mod) {
         rendered_at: 0,
         refused_at: None,
         pending_off: false,
+        wheel: false,
+        wheel_since: 0,
         turning: false,
         turn_us: 0,
         turns: 0,
@@ -7100,7 +7381,6 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     if !shared.borrow().enabled {
         return Ok(Flow::Stop);
     }
-    viewport::set_paused(synced::game_paused());
     if let Some(lost) = FRAME.with(|f| f.lost.take()).flatten() {
         forget_camera(shared, lost);
     }
@@ -7130,6 +7410,52 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         show_player(g, shared);
         sharp::release(g);
         return Ok(Flow::Continue);
+    }
+    // 0.9.177: the game opens no weapon wheel while a script's camera has the screen (tried in the
+    // game). While its button is held the view is given up, as in a cutscene: the host shows the
+    // flat screen, with the wheel on it.
+    let held = FRAME.with(|f| f.hands.wheel()).unwrap_or(false);
+    let now_us = viper_rt::sys::now_us();
+    let (wheel, was) = {
+        let mut st = shared.borrow_mut();
+        if !held {
+            st.wheel_since = 0;
+        } else if st.wheel_since == 0 {
+            st.wheel_since = now_us.max(1);
+        }
+        let on = held && now_us.saturating_sub(st.wheel_since) >= WHEEL_AFTER_US;
+        (on, core::mem::replace(&mut st.wheel, on))
+    };
+    if wheel {
+        if was {
+            return Ok(Flow::Continue);
+        }
+        let Some(lost) = FRAME.with(|f| {
+            f.unpublish();
+            f.lost.take()
+        }) else {
+            shared.borrow_mut().wheel = false;
+            return Ok(Flow::Continue);
+        };
+        if let Some(lost) = lost {
+            forget_camera(shared, lost);
+        }
+        let cam = {
+            let mut st = shared.borrow_mut();
+            st.attached = None;
+            st.cam.take()
+        };
+        if let Some(cam) = cam {
+            release(g, cam);
+            viper::log!("vr: the weapon wheel: flat while its button is held");
+        }
+        show_player(g, shared);
+        sharp::release(g);
+        return Ok(Flow::Continue);
+    }
+    if was {
+        FRAME.with(|f| f.steady_resume = true);
+        viper::log!("vr: the weapon wheel is closed: the VR view goes on");
     }
     let Ok(me) = g.player() else {
         return Ok(Flow::Continue);
@@ -7253,7 +7579,11 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         let mut st = shared.borrow_mut();
         let was = st.other_view.on;
         let now_us = viper_rt::sys::now_us();
-        (was, st.other_view.step(now_us, viewport::drawn_fov(), ours))
+        (
+            was,
+            st.other_view
+                .step(now_us, viewport::drawn_fov(), ours, cfg.fov),
+        )
     };
     if other {
         if !was {
@@ -7875,21 +8205,26 @@ mod tests {
     fn a_lasting_other_fov_is_another_camera() {
         let mut o = OtherView::default();
         // Ours; then a short switch-off (0.5 s of the game's 50 degrees): nothing.
-        assert!(!o.step(1_000_000, (99.0, 1), 99.0));
-        assert!(!o.step(2_000_000, (50.0, 2), 99.0));
-        assert!(!o.step(2_500_000, (50.0, 3), 99.0));
-        assert!(!o.step(2_600_000, (99.0, 4), 99.0));
+        assert!(!o.step(1_000_000, (99.0, 1), 99.0, 90.0));
+        assert!(!o.step(2_000_000, (50.0, 2), 99.0, 90.0));
+        assert!(!o.step(2_500_000, (50.0, 3), 99.0, 90.0));
+        assert!(!o.step(2_600_000, (99.0, 4), 99.0, 90.0));
         // The shot after an arrest: held while it lasts, loading frames or not.
-        assert!(!o.step(3_000_000, (38.2, 5), 99.0));
-        assert!(!o.step(3_700_000, (38.2, 5), 99.0));
-        assert!(o.step(3_800_000, (38.2, 6), 99.0));
-        assert!(o.step(60_000_000, (38.2, 6), 99.0));
-        assert!(o.step(60_100_000, (f32::NAN, 7), 99.0));
+        assert!(!o.step(3_000_000, (38.2, 5), 99.0, 90.0));
+        assert!(!o.step(3_700_000, (38.2, 5), 99.0, 90.0));
+        assert!(o.step(3_800_000, (38.2, 6), 99.0, 90.0));
+        assert!(o.step(60_000_000, (38.2, 6), 99.0, 90.0));
+        assert!(o.step(60_100_000, (f32::NAN, 7), 99.0, 90.0));
         // Over at the first frame of ours.
-        assert!(!o.step(60_200_000, (99.0, 8), 99.0));
-        assert!(!o.step(60_300_000, (50.0, 9), 99.0));
+        assert!(!o.step(60_200_000, (99.0, 8), 99.0, 90.0));
+        assert!(!o.step(60_300_000, (50.0, 9), 99.0, 90.0));
         // Our fov not known yet: never.
-        assert!(!o.step(70_000_000, (50.0, 10), 0.0));
+        assert!(!o.step(70_000_000, (50.0, 10), 0.0, 90.0));
+        // After a respawn: ours is a new camera, still with the fov it was made with.
+        let mut o = OtherView::default();
+        assert!(!o.step(1_000_000, (39.0, 1), 99.0, 90.0));
+        assert!(o.step(1_700_000, (39.0, 2), 99.0, 90.0));
+        assert!(!o.step(1_800_000, (90.0, 3), 99.0, 90.0));
     }
 
     #[test]

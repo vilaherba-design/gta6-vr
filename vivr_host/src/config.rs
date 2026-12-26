@@ -115,6 +115,8 @@ pub(crate) struct Config {
     /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
     /// aims (LB), the right trigger shoots (RB) and the left trigger is the handbrake (RB).
     pub stick_drive: bool,
+    /// (0.5.41) In a vehicle the right grip takes hold of the wheel and the hand turns it (wheel.rs).
+    pub wheel_hand: bool,
     /// Where the controllers' left stick walks to on foot (`move_dir` / `direccion_paso`).
     pub move_dir: MoveDir,
     /// A picture for each eye, made from the game's picture and its depth (needs DLSS as the
@@ -140,6 +142,8 @@ pub(crate) struct Config {
     /// come from the other eye's fresh frame too: both eyes see the hand in the same place (this
     /// eye's last picture has it a frame behind).
     pub puredark_fast_hand: bool,
+    /// (0.5.43) Then what the plugin tears of a near hand or gun is put back from the frame.
+    pub puredark_near_fix: bool,
     /// The black bar the game leaves at each side of its picture, as a part of the picture's
     /// width (the depth covers only what lies between the two). It was 49 of 3840 pixels under
     /// larp 1.2.6; under VODKA 0.9.2 there is none (checked with the near depth painted red).
@@ -172,6 +176,8 @@ pub(crate) struct Config {
     pub ui_distance: f32,
     pub ui_width: f32,
     pub ui_height: f32,
+    /// The radar and the ammunition on the back of the left wrist too, when it is looked at.
+    pub ui_wrist: bool,
     /// The panel stays where it is until the head looks this far away from it (degrees, sideways
     /// and up or down), then glides back in front (0: it always follows the head).
     pub ui_follow_deg: f32,
@@ -226,6 +232,7 @@ impl Config {
         b_bullet_time: true,
         phone_stick: true,
         stick_drive: true,
+        wheel_hand: true,
         move_dir: MoveDir::Hand,
         stereo: false,
         stereo_strength: 1.0,
@@ -236,6 +243,7 @@ impl Config {
         stereo_show_depth: false,
         puredark_near: 0.75,
         puredark_fast_hand: true,
+        puredark_near_fix: true,
         stereo_bars: 0.0,
         stereo_fill: 1.0,
         stereo_fill_margin: 0.0,
@@ -248,6 +256,7 @@ impl Config {
         ui_distance: 1.5,
         ui_width: 1.4,
         ui_height: -0.05,
+        ui_wrist: true,
         ui_follow_deg: 20.0,
         ui_pixels: 1920,
         ui_alpha: 0,
@@ -455,6 +464,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
             }
             "phone_stick" | "palanca_movil" => parse_bool(v).map(|x| c.phone_stick = x).is_some(),
+            "wheel_hand" | "volante_mano" => parse_bool(v).map(|x| c.wheel_hand = x).is_some(),
             "stick_drive" | "conducir_palanca" => {
                 parse_bool(v).map(|x| c.stick_drive = x).is_some()
             }
@@ -488,6 +498,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 .map(|x| c.stereo_width = if x == 0 { 0 } else { x.clamp(640, 8192) })
                 .is_some(),
             "puredark_fast_hand" => parse_bool(v).map(|x| c.puredark_fast_hand = x).is_some(),
+            "puredark_near_fix" => parse_bool(v).map(|x| c.puredark_near_fix = x).is_some(),
             "puredark_near" => parse_f32(v, 0.0, 1.5)
                 .map(|x| c.puredark_near = x)
                 .is_some(),
@@ -511,6 +522,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "ui_capture" | "hud_propio" => parse_bool(v).map(|x| c.ui_capture = x).is_some(),
             "ui_distance" => parse_f32(v, 0.4, 5.0).map(|x| c.ui_distance = x).is_some(),
             "ui_width" => parse_f32(v, 0.2, 6.0).map(|x| c.ui_width = x).is_some(),
+            "ui_wrist" => parse_bool(v).map(|x| c.ui_wrist = x).is_some(),
             "ui_height" => parse_f32(v, -2.0, 2.0).map(|x| c.ui_height = x).is_some(),
             "ui_follow_deg" => parse_f32(v, 0.0, 90.0)
                 .map(|x| c.ui_follow_deg = x)
@@ -591,7 +603,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} phone_stick={} stick_drive={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} phone_stick={} stick_drive={} wheel_hand={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
         if stamp.is_some() { "vivr_host.toml" } else { "defaults, no vivr_host.toml" },
         c.enabled,
         c.mode,
@@ -613,6 +625,7 @@ pub(crate) fn load(first: bool) {
         c.b_bullet_time,
         c.phone_stick,
         c.stick_drive,
+        c.wheel_hand,
         c.move_dir,
         c.stereo,
         c.stereo_strength,

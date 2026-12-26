@@ -349,7 +349,23 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
                 }
             }
         }
-        match if external {
+        // (0.9.186) What is seen in a scope, from the muzzle: only a frame that already has the
+        // scope's narrow field of view, and the same place for both eyes.
+        let scoped = !external && {
+            let fov = f32::from_bits(DRAWN_FOV.load(Ordering::Relaxed));
+            SCOPE_ON.load(Ordering::Acquire) != 0 && fov > 0.5 && fov < SCOPE_FOV_MOST
+        };
+        if scoped {
+            let m = core::ptr::read_unaligned(frame as *const [f32; 16]);
+            let by: [f32; 3] =
+                core::array::from_fn(|k| f32::from_bits(SCOPE_BY[k].load(Ordering::Relaxed)));
+            if let Some(out) = offset_by(m, by) {
+                // SAFETY: as above; only the place changes.
+                core::ptr::write_unaligned(frame as *mut [f32; 16], out);
+                SCOPE_DONE.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        match if external || scoped {
             TEST_OFF
         } else {
             TEST.load(Ordering::Relaxed)
@@ -559,6 +575,30 @@ fn offset_by(m: [f32; 16], v: [f32; 3]) -> Option<[f32; 16]> {
 pub fn ensure() -> Result<&'static str, String> {
     // SAFETY: on the home thread; patches one call of the game the first time.
     unsafe { install() }
+}
+
+/// (0.9.186) From the eye to where a scope's picture is taken (world), or `None`: see `making_viewport`.
+static SCOPE_ON: AtomicU32 = AtomicU32::new(0);
+static SCOPE_BY: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static SCOPE_DONE: AtomicU32 = AtomicU32::new(0);
+
+/// Frames taken from the muzzle, for the log.
+pub fn scoped() -> u32 {
+    SCOPE_DONE.load(Ordering::Relaxed)
+}
+/// A frame with a wider field of view (degrees) is not a scope's.
+const SCOPE_FOV_MOST: f32 = 30.0;
+
+pub fn set_scope(by: Option<[f32; 3]>) {
+    match by.filter(|v| v.iter().all(|x| x.is_finite())) {
+        Some(v) => {
+            for (w, x) in SCOPE_BY.iter().zip(v) {
+                w.store(x.to_bits(), Ordering::Relaxed);
+            }
+            SCOPE_ON.store(1, Ordering::Release);
+        }
+        None => SCOPE_ON.store(0, Ordering::Release),
+    }
 }
 
 /// The headset's movement to put on the frame's place every call (world metres), or `None`.

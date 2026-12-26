@@ -1,14 +1,14 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.175 · host 0.5.38 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 only.
+Mod 0.9.186 · host 0.5.47 · HUD 0.2.4 · launcher 0.2.1 · game build 1.0.2.1 only.
 
 ### Install
 
-**VODKA, the easy way:** unzip the whole folder anywhere, connect the headset, open `GTA6-VR.exe`, choose the 3D and press Play. Delete any older `vivr` files from VODKA's own `mods` folder first. The program is not signed, so Windows may warn you the first time.
+**VODKA or vodka-continued, the easy way:** unzip the whole folder anywhere, connect the headset, open `GTA6-VR.exe`, choose the 3D and press Play. Delete any older `vivr` files from VODKA's own `mods` folder first. The program is not signed, so Windows may warn you the first time.
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.175.zip` below.
-2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe`.
+1. Download `gta6-vr-v0.9.186.zip` below.
+2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
 5. In game, NumLock on: **Numpad0** VR on/off, **Numpad5** recenter, **Ctrl+Alt+M** (or both thumbsticks held in) VR menu. The first time: VR menu > Body > Calibrate.
@@ -17,9 +17,55 @@ Mod 0.9.175 · host 0.5.38 · HUD 0.2.4 · launcher 0.2.0 · game build 1.0.2.1 
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** everything new here has only been tried in the game (VODKA 0.9.2) with a **simulated headset**, not yet with a real Quest. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** everything new here has only been tried in the game (vodka-continued 1.0.2, and VODKA 0.9.2 for the older changes) with a **simulated headset**, not yet with a real Quest. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.173
+### New since 0.9.175
+
+**Weapons**
+
+- **Rifle scopes**: bring a sniper rifle up to your eye and you see through its scope; the bullet goes where the cross is. "Scope zoom" goes from 2 to 10 times (4 at first).
+- **Each gun reloads its own way**: the empty magazine drops, you draw the slide of a pistol or the bolt of a rifle, pump a shotgun after every shot, and load shells one by one. Each part can be turned off in VR menu > Weapons > Reloading.
+- **The game no longer reloads for you on foot.** To have that back, turn off "Reload only by hand". In vehicles nothing changes.
+- **Guide rings** show where to take the magazine and where it goes in, and doors and things in reach: amber means "over there", green means "you are there".
+- Guns sit in the hand by their own grip, and the GLR40's grenade is held between the fingers.
+
+**Moving around**
+
+- **Doors by hand**: close the grip on a door and move it, or push it open.
+- **Steer by hand**: the right grip takes hold of the wheel. On a motorbike, lean your body to move the rider's weight.
+- **Planes, helicopters and the parachute** have their own controls, and armed aircraft can shoot.
+- **Food from the chest** to your mouth gives health back, and the **radar and ammo on your left wrist** show when you look at it.
+
+**Controls that changed**
+
+- The d-pad (and the phone, up) is now the right stick pressed in and tilted, so the left stick goes on walking.
+- New: weapon wheel (right stick in + left grip), take cover (right stick in + right grip), grab someone (empty hands, left trigger + right grip). The wheel is shown on the flat screen.
+- No button crouches any more: crouch yourself.
+- "Recenter" is in the VR menu too.
+
+All of it with drawings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md) · [guía en español](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIA.md).
+
+**Fixed**
+
+- **Hands no longer move in jerks**: some of the mod's work ran 5 to 10 times a second and now runs with every picture.
+- Hands and guns moved fast with PureDark's add-on no longer come out torn or with parts missing.
+- After dying the picture no longer stays flat until you press Numpad0 twice.
+- Pulling your arm back fast no longer counts as a punch.
+- Probable fix for a black or frozen headset picture ([#11](https://github.com/vilaherba-design/gta6-vr/issues/11)): the host no longer follows other programs' tiny windows. We could not reproduce it, so please tell us if it helps.
+
+**vodka-continued** works with the launcher and with `play_vr_vodka.cmd`.
+
+**Upgrading:** replace the `.dll` files and the launcher. Your settings are kept, and the new ones start turned on.
+
+### Known problems
+
+- Tall ladders, revolvers, flash grenades and shooting with the parachute open are untested.
+- Reloading the Boomer launcher works, but its round can't be seen in the hand.
+- Small specks can be left beside the gun with alternate eyes and PureDark.
+- Looking straight down while crouched, a corner of the sleeve can still be cut.
+- The game sometimes closes a few seconds after starting. In our tests it also did so without any mod: start it again.
+
+### New in 0.9.175
 
 - **Pick things up and throw them**: bring an empty hand to something small and loose, feel the buzz, close the grip to take it, swing and let go to throw it. Either hand. What is fixed to the world stays put.
 - **Throw grenades and bottles with your arm**: hold the trigger, swing and let go. With the hand still, the game throws as usual.
@@ -33,13 +79,6 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 - **Fixed: crouching with the headset a little low** could leave the view stuck, with the shirt in front of it. The view also goes down together with the body now.
 
 The gun poses, the kick and the magazine in the hand come from [larp-vr](https://github.com/egaliTechnology/larp-vr) and [VI-vr-port](https://github.com/dariulone/VI-vr-port); see `THIRD_PARTY.md`.
-
-### Known problems
-
-- Tall ladders, revolvers and flash grenades are untested, and nobody has listened to the reload sounds yet.
-- Looking straight down while crouched, a corner of the sleeve can still be cut.
-- With alternate eyes and PureDark, fast arm movements can leave small smears.
-- The game sometimes closes about 5 seconds after starting. In our tests it also did so without any mod: start it again.
 
 ### New in 0.9.173
 

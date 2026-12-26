@@ -36,6 +36,9 @@ pub(crate) const HANDS_STICK: u32 = 1 << 16;
 pub(crate) const HANDS_BUTTONS: u32 = 1 << 17;
 /// VRH1 flag (dedos/menu): the left controller's stick is at offsets 120 (x) and 124 (y), f32.
 pub(crate) const HANDS_LEFT_STICK: u32 = 1 << 18;
+/// VRH1 flag (0.5.40): the left grip is the game's LB, pressed with the right stick held: the mod
+/// gives the screen up while it is held (the weapon wheel).
+pub(crate) const HANDS_WHEEL: u32 = 1 << 19;
 /// A hand's buttons (hand+36): pressed A or X, B or Y, the stick, the menu (left only); touched
 /// A or X, B or Y, the stick, the trigger, the thumb rest.
 pub(crate) const BTN_FACE1: u32 = 1;
@@ -70,6 +73,8 @@ pub(crate) const GAME_ROOM_STEP: u32 = 1 << 7;
 /// VRG1 flag (mod 0.9.127, car.rs): VR is on, the player sits in a vehicle and the mod's menu is
 /// closed: the controllers drive with the left stick, the right hand aims and shoots (pad.rs).
 pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
+/// (vivr 0.9.180) The mod says `GAME_IN_VEHICLE` itself: without it the player is in none.
+pub(crate) const GAME_SEAT_TOLD: u32 = 1 << 25;
 /// VRG1 flag (mod 0.9.150, fist.rs): on foot with empty hands, VR on, the arms on and the mod's
 /// menu closed: the triggers make fists, a fast swing of a closed hand is a punch (RT).
 pub(crate) const GAME_FISTS: u32 = 1 << 9;
@@ -82,6 +87,14 @@ pub(crate) const GAME_RB: u32 = 1 << 11;
 pub(crate) const GAME_USING: u32 = 1 << 12;
 /// (0.5.36) On foot, the phone comes out or goes away: B would crouch.
 pub(crate) const GAME_NO_B: u32 = 1 << 13;
+/// (0.5.40, vivr 0.9.177, ride.rs) In an aircraft; the parachute is open; the game itself has the
+/// player crouched (B stands up; no button crouches).
+pub(crate) const GAME_FLYING: u32 = 1 << 14;
+pub(crate) const GAME_CHUTE: u32 = 1 << 15;
+pub(crate) const GAME_DUCKED: u32 = 1 << 24;
+/// (0.5.44, vivr 0.9.181, action.rs) No round in the gun's chamber: the controllers' right trigger
+/// is kept from the game until the slide or the pump is worked.
+pub(crate) const GAME_NO_FIRE: u32 = 1 << 26;
 // VRG1 flags, bits 16 to 23 (mod 0.9.174): the gun just fired (rumble.rs, `Guns`).
 
 static POSE: AtomicUsize = AtomicUsize::new(0);
@@ -147,6 +160,15 @@ pub(crate) fn create() -> bool {
                 wr32(g, 4, 1);
                 wr32(g, 0, GAME_MAGIC);
                 GAME.store(g, Ordering::Release);
+            }
+        }
+        // (0.5.42) The rings where a hand has something to do (marks.rs): an extra too.
+        if !crate::marks::has_block() {
+            let m = map(w!("Local\\VivrMarks1"), crate::marks::SIZE);
+            if m != 0 {
+                wr32(m, 4, 2); // 2: kind 2, a scope, is shown (0.5.47)
+                wr32(m, 0, crate::marks::MAGIC);
+                crate::marks::set_block(m);
             }
         }
         // The hands' block is an extra: the head works without it.
@@ -282,6 +304,7 @@ pub(crate) fn publish_hands(
     right_stick: Option<[f32; 2]>,
     left_stick: Option<[f32; 2]>,
     buttons: bool,
+    wheel: bool,
     time_us: u64,
     head_seq: u32,
     frame: u32,
@@ -308,7 +331,7 @@ pub(crate) fn publish_hands(
         } else {
             0
         };
-        let pressed = if buttons { HANDS_BUTTONS } else { 0 };
+        let pressed = if buttons { HANDS_BUTTONS } else { 0 } | if wheel { HANDS_WHEEL } else { 0 };
         wr32(
             p,
             12,

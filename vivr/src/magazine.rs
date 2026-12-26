@@ -24,7 +24,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 use viper_rt::engine::{plausible, rd};
 use viper_rt::math::Vec3;
 
-use crate::arsenal::Fingers;
+use crate::action::{Info, Kind};
+use crate::arsenal::{Fingers, Load};
 use crate::head::{qmul, rotate};
 use crate::memok::{readable, writable};
 use crate::relay::{Moved, Relay};
@@ -75,9 +76,13 @@ const SND_OUT: u64 = 0xFFFF_FFFF_001B_4496;
 const SND_TAKE: u64 = 0xFFFF_FFFF_001B_444E;
 const SND_IN: u64 = 0xFFFF_FFFF_001B_441E;
 const SND_SEAT: u64 = 0xFFFF_FFFF_001B_4436;
+const SND_RACK: u64 = 0xFFFF_FFFF_001B_45DE;
 /// Events waiting for the home thread.
 const E_OUT: u32 = 1;
 const E_IN: u32 = 2;
+const E_RACK: u32 = 4;
+const E_DROP: u32 = 8;
+const E_TAKE: u32 = 16;
 
 /// In a weapon's skeleton: how many parts, the parts, and the counts of bones (all, in use).
 const S_PARTS: usize = 20;
@@ -90,13 +95,15 @@ const BONE: usize = 48;
 /// of them is theirs again.
 const IN_US: u64 = 110_000;
 const HOME_US: u64 = 600_000;
+/// An empty gun lets go of its magazine after this long.
+const DROP_US: u64 = 250_000;
 
 type Bone = [f32; 12];
 type Q = [f32; 4];
 
 static SHOW: AtomicBool = AtomicBool::new(true);
 static SOUNDS: AtomicBool = AtomicBool::new(true);
-static ONLY_HAND: AtomicBool = AtomicBool::new(false);
+static ONLY_HAND: AtomicBool = AtomicBool::new(true);
 static DRAW: Relay = Relay::new(
     DRAW_RVA,
     &DRAW_CODE,
@@ -128,6 +135,30 @@ static TOLD: AtomicU32 = AtomicU32::new(0);
 static EVENTS: AtomicU32 = AtomicU32::new(0);
 /// The weapon in the hand has room for more rounds.
 static ROOM: AtomicBool = AtomicBool::new(false);
+/// A third of its rounds left, or fewer.
+static LOW: AtomicBool = AtomicBool::new(false);
+
+/// Not a round in it, and some to put in.
+static EMPTY: AtomicBool = AtomicBool::new(false);
+/// The empty magazine falls out by itself (0.9.183).
+static DROPS: AtomicBool = AtomicBool::new(true);
+/// Since when there is no round in it (us; 0: there is).
+static EMPTY_US: AtomicU64 = AtomicU64::new(0);
+pub fn drops_on() -> bool {
+    DROPS.load(Ordering::Relaxed)
+}
+pub fn set_drops(on: bool) {
+    DROPS.store(on, Ordering::Relaxed);
+}
+pub fn empty() -> bool {
+    EMPTY.load(Ordering::Relaxed)
+}
+
+/// The gun wants a magazine: few rounds left, or one is already on its way in the hand.
+pub fn wanted(now_us: u64) -> bool {
+    LOW.load(Ordering::Relaxed)
+        || ROOM.load(Ordering::Relaxed) && crate::twohand::magazine(now_us).0
+}
 /// The entity whose magazine is written now (0: none), for the draw's detour.
 static SHOWN: AtomicUsize = AtomicUsize::new(0);
 /// How much of the magazine's finger pose the left hand has (f32 bits), and when it was told.
@@ -175,11 +206,19 @@ struct Gun {
     skeleton: usize,
     active: usize,
     parts: Vec<Part>,
+    /// The slide or the pump, with all that is on it.
+    slide: Vec<Part>,
+    /// A loose round, not a magazine, and where it is in the hand.
+    loose: bool,
+    round: Vec3,
+    /// What its model says of it (action.rs).
+    info: Info,
+    /// From the palm to its seat point, in the hand (m).
+    along: f32,
     /// Where the magazine is on the gun, which way it goes in and how far it comes (m).
     at: Vec3,
     up: Vec3,
     travel: f32,
-    short: bool,
 }
 
 /// What is shown of it now.
@@ -192,11 +231,46 @@ struct State {
     t: Vec3,
     since_us: u64,
     inserts: u32,
+    fall: Option<Fall>,
+}
+
+/// The empty magazine on its way to the ground (the ped's axes).
+#[derive(Clone, Copy)]
+struct Fall {
+    q: Q,
+    at: Vec3,
+    speed: Vec3,
+    last_us: u64,
+    down: bool,
+}
+
+/// The ground, from the ped's own place (m), and how fast things fall (m/s2).
+const GROUND_M: f32 = -0.95;
+const FALL: f32 = 9.8;
+
+impl Fall {
+    fn step(&mut self, now: u64) {
+        let dt = (now.saturating_sub(self.last_us) as f32 * 1.0e-6).min(0.1);
+        self.last_us = now;
+        self.speed = self.speed - Vec3::new(0.0, 0.0, FALL * dt);
+        self.at = self.at + self.speed * dt;
+        self.down |= self.at.z < GROUND_M;
+    }
+    /// Its turn and place on the gun; on the ground it is out of sight.
+    fn on_gun(&self, gq: Q, gt: Vec3) -> (Q, Vec3) {
+        let back = conj(gq);
+        if self.down {
+            return (NO_TURN, rotate(back, Vec3::new(0.0, 0.0, -4.0)));
+        }
+        (norm(qmul(back, self.q)), rotate(back, self.at - gt))
+    }
 }
 
 struct Store {
     guns: Vec<Gun>,
     state: Option<State>,
+    /// The slide or the pump out of its place: of which gun, how far back (m), since when at home.
+    slide: Option<(usize, f32, u64)>,
     inserts: Option<u32>,
 }
 
@@ -222,6 +296,7 @@ static STORE: Cell<Store> = Cell {
     v: UnsafeCell::new(Store {
         guns: Vec::new(),
         state: None,
+        slide: None,
         inserts: None,
     }),
 };
@@ -283,9 +358,17 @@ fn frame(x: Vec3, y: Vec3) -> Q {
 /// How a magazine lies in the left hand (x along the fingers, y to the thumb, z out of the palm):
 /// its turn, and where its seat point is. The fist is round its lower end, the rest stands out
 /// above the thumb.
-fn in_hand(up_on_gun: Vec3, travel: f32, short: bool) -> (Q, Vec3) {
+fn in_hand(up_on_gun: Vec3, along: f32, round: Option<Vec3>) -> (Q, Vec3) {
+    if let Some(round) = round {
+        // A round pinched near its rim, the bullet ahead.
+        let up = Vec3::new(1.0, 0.0, 0.0);
+        let turn = qmul(
+            frame(up, Vec3::new(0.0, 0.0, -1.0)),
+            conj(frame(up_on_gun, Vec3::new(0.0, 1.0, 0.0))),
+        );
+        return (norm(turn), round);
+    }
     let up = unit(Vec3::new(0.288, 0.958, 0.0)).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
-    let along = if short { 0.085 } else { travel * 0.5 + 0.050 };
     let turn = qmul(
         frame(up, Vec3::new(0.0, 0.0, -1.0)),
         conj(frame(up_on_gun, Vec3::new(0.0, 1.0, 0.0))),
@@ -404,8 +487,25 @@ fn point(all: &[Named], name: &str) -> Option<Vec3> {
         .find_map(|p| Some(part_at(all, p.part, 0)? + p.at?))
 }
 
+/// In the names of a pump's bones (from larp-vr).
+const PUMP: [&str; 4] = ["pump", "forend", "fore_end", "foregrip"];
+
+/// Where a gun's own origin is from the ped's weapon bone, by where its grip is on it.
+fn on_bone(grip: Vec3) -> Vec3 {
+    let v = Vec3::new(-0.0235 - grip.x, 0.0, -0.0285 - grip.z);
+    if v.is_finite() && v.length() < 0.5 {
+        v
+    } else {
+        Vec3::default()
+    }
+}
+
 /// Reads where the magazine's bones are in `entity`'s skeleton.
-unsafe fn read_gun(hash: u32, entity: usize, short: bool) -> Result<Gun, &'static str> {
+unsafe fn read_gun(
+    hash: u32,
+    entity: usize,
+    known: &crate::arsenal::Gun,
+) -> Result<Gun, &'static str> {
     let skeleton = skeleton_of(entity).ok_or("no skeleton")?;
     let parts = parts_of(skeleton).ok_or("not a skeleton")?;
     let all = bones_of(skeleton, parts).ok_or("no bones")?;
@@ -430,48 +530,180 @@ unsafe fn read_gun(hash: u32, entity: usize, short: bool) -> Result<Gun, &'stati
             .ok()
             .filter(|p| *p != i && *p < total)
     };
-    let mags: Vec<usize> = all
-        .iter()
-        .filter(|n| n.name == "aap_mag")
-        .map(|n| n.part)
-        .collect();
-    let own = |i: usize| {
-        all.get(i)
-            .is_some_and(|n| n.name == "wap_mag" || mags.contains(&n.part))
-    };
-    let belongs = |mut i: usize| {
-        for _ in 0..32 {
-            if own(i) {
-                return true;
+    // What hangs from a bone (`socket`) or a part (`part`) or from any bone `loose` says.
+    let tree = |socket: &str, part: &str, loose: &dyn Fn(&str) -> bool| {
+        let parts: Vec<usize> = all
+            .iter()
+            .filter(|n| !part.is_empty() && n.name == part)
+            .map(|n| n.part)
+            .collect();
+        let own = |i: usize| {
+            all.get(i).is_some_and(|n| {
+                !socket.is_empty() && n.name == socket || parts.contains(&n.part) || loose(&n.name)
+            })
+        };
+        let belongs = |mut i: usize| {
+            for _ in 0..32 {
+                if own(i) {
+                    return true;
+                }
+                match parent(i) {
+                    Some(p) => i = p,
+                    None => return false,
+                }
             }
-            match parent(i) {
-                Some(p) => i = p,
-                None => return false,
+            false
+        };
+        let mut out = Vec::new();
+        let mut at = None;
+        for i in (0..total.min(all.len())).filter(|i| belongs(*i)) {
+            let Some(e) = entry(i) else { continue };
+            let (object, local) = (
+                rd::<Bone>(objects + e * BONE),
+                rd::<Bone>(locals + e * BONE),
+            );
+            if !object.iter().chain(&local).all(|v| v.is_finite()) {
+                continue;
             }
+            if at.is_none() || all[i].name == socket {
+                at = Some(place_of(&object));
+            }
+            out.push(Part {
+                entry: e,
+                object,
+                local,
+                parent: parent(i).and_then(entry),
+            });
         }
-        false
+        (out, at)
     };
-    let mut out = Vec::new();
-    let mut at = None;
-    for i in (0..total.min(all.len())).filter(|i| belongs(*i)) {
-        let Some(e) = entry(i) else { continue };
-        let (object, local) = (
-            rd::<Bone>(objects + e * BONE),
-            rd::<Bone>(locals + e * BONE),
+    let pumps = |n: &str| PUMP.iter().any(|w| n.contains(w));
+    let pump = known.load == Load::Tube && all.iter().any(|n| n.name.contains("pump"));
+    let (slide, slide_at): (Vec<Part>, Option<Vec3>) = if pump {
+        tree("wap_slide", "aap_slide", &pumps)
+    } else if known.short && known.magazine {
+        tree("wap_slide", "aap_slide", &|_| false)
+    } else {
+        (Vec::new(), None)
+    };
+    if known.load != Load::Magazine {
+        let names: Vec<&str> = all.iter().map(|n| n.name.as_str()).collect();
+        viper::log!(
+            "vr action: {} ({hash:#010x}): its bones: {}",
+            known.name,
+            names.join(" ")
         );
-        if !object.iter().chain(&local).all(|v| v.is_finite()) {
-            continue;
-        }
-        if at.is_none() || all[i].name == "wap_mag" {
-            at = Some(place_of(&object));
-        }
-        out.push(Part {
-            entry: e,
-            object,
-            local,
-            parent: parent(i).and_then(entry),
+    }
+    // Where the hand works it: the slide's own place, the pump's.
+    let eject = point(&all, "wpn_vfx_eject");
+    let (kind, slide, place) = if pump {
+        (
+            Kind::Pump,
+            slide,
+            all.iter()
+                .find(|n| pumps(&n.name))
+                .and_then(|n| point(&all, &n.name))
+                .or(slide_at),
+        )
+    } else if known.short {
+        // By its rear end, over the port.
+        let at = point(&all, "wap_slide").or(slide_at);
+        (
+            Kind::Slide,
+            slide,
+            at.map(|v| Vec3::new(eject.map_or(v.x, |e| e.x), v.y, v.z)),
+        )
+    } else if matches!(known.load, Load::Magazine | Load::Tube) {
+        // The bolt with its handle: every gun has them elsewhere, and says where.
+        let (bolt, at) = tree("wap_bolt", "aap_bolt", &|n| n == "aap_charge");
+        let handle = ["wpn_loc_cock", "aap_charge"]
+            .into_iter()
+            .find_map(|n| point(&all, n));
+        let side = point(&all, "wpn_loc_bolt").filter(|v| v.y.abs() > 0.010);
+        (
+            Kind::Handle,
+            bolt,
+            handle.or(side).or(point(&all, "aap_bolt")).or(at),
+        )
+    } else {
+        (Kind::Slide, Vec::new(), None)
+    };
+    // A round's way back out of the chamber is the way of what is drawn back.
+    let chamber = point(&all, "wpn_loc_ammo_01");
+    let way = [point(&all, "wpn_loc_ammo_02"), eject]
+        .into_iter()
+        .flatten()
+        .filter_map(|v| Some(chamber?.x - v.x))
+        .find(|d| *d > 0.02);
+    let travel = match kind {
+        Kind::Pump => 0.070,
+        Kind::Slide => way.unwrap_or(0.035).clamp(0.028, 0.055),
+        Kind::Handle => way.unwrap_or(0.080).clamp(0.045, 0.080),
+    };
+    let part = place
+        .filter(|v| !slide.is_empty() && v.is_finite() && v.length() < 0.8)
+        .map(|at| (kind, at));
+    let hold = point(&all, "wpn_loc_gripsecondary");
+    // The hands are told from the ped's own weapon bone, and every gun sits elsewhere on it: its
+    // grip always at the same place. (Read in the game on 31 guns, 25-12-2026: a bolt rifle's
+    // bolt was looked for 25 cm behind it.)
+    let on_bone = point(&all, "wpn_loc_gripprimary").map_or(Vec3::default(), on_bone);
+    let part = part.map(|(k, at)| (k, at + on_bone));
+    let hold = hold
+        .map(|v| v + on_bone)
+        .filter(|v| !known.short && v.x > 0.05 && v.z.abs() < 0.08)
+        .map(|v| v.z);
+    viper::log!("vr action: {} ({hash:#010x}): {part:?}, {} bones, goes back {travel:.3} m; the left hand at {hold:?}", known.name, slide.len());
+    let info = Info {
+        part,
+        travel,
+        hold,
+        load: None,
+        mouth: None,
+    };
+    let round = Vec3::new(known.round[0], known.round[1], known.round[2]);
+    let magazine = known.load == Load::Magazine
+        && all
+            .iter()
+            .any(|n| n.name == "wap_mag" || n.name == "aap_mag");
+    if !magazine {
+        // Shells go in at the port under it.
+        let port = point(&all, "wpn_loc_latch").filter(|_| known.load == Load::Tube);
+        // (A bolt rifle's port is above, open: the hand comes from its left. So it does to a
+        // cylinder and to barrels tipped open, at their chamber.)
+        let above = eject.filter(|v| port.is_none() && v.length() < 0.5);
+        let load = port
+            .map(|v| v - Vec3::new(0.0, 0.0, 0.07))
+            .or(above.map(|v| v + Vec3::new(0.0, 0.05, 0.0)));
+        let info = Info {
+            load: load.map(|v| v + on_bone),
+            mouth: port.or(above).map(|v| v + on_bone),
+            ..info
+        };
+        // One loose round: the first of the gun's own.
+        let own = ["wpn_loc_ammo_01", "wpn_anim_ammo_01", "wpn_loc_ammo"]
+            .into_iter()
+            .find(|w| all.iter().any(|n| n.name == *w));
+        let (parts, at) = own.map_or((Vec::new(), None), |r| tree("", "", &|n| n == r));
+        let up = Vec3::new(1.0, 0.0, 0.0);
+        let at = at.unwrap_or(Vec3::new(0.08, 0.0, 0.0));
+        return Ok(Gun {
+            hash,
+            entity,
+            skeleton,
+            active,
+            parts,
+            slide,
+            info,
+            along: 0.0,
+            loose: true,
+            round,
+            at,
+            up,
+            travel: 0.045,
         });
     }
+    let (out, at) = tree("wap_mag", "aap_mag", &|_| false);
     let at = at.ok_or("no magazine among its bones")?;
     // Where the rest pose has it: a magazine caught on its way (the game reloading) is not kept.
     let seat = point(&all, "wap_mag")
@@ -486,43 +718,74 @@ unsafe fn read_gun(hash: u32, entity: usize, short: bool) -> Result<Gun, &'stati
         Some(u) => (u, way.length()),
         None => (Vec3::new(0.0, 0.0, 1.0), 0.09),
     };
+    let travel = travel.clamp(0.055, 0.18);
+    let along = known.in_hand.unwrap_or(if known.short {
+        0.085
+    } else {
+        travel * 0.5 + 0.050
+    });
+    let info = Info {
+        load: Some(on_bone + seat - up * (travel * 0.45 + along.max(0.05))),
+        mouth: Some(on_bone + seat - up * (travel * 0.9)),
+        ..info
+    };
     Ok(Gun {
         hash,
         entity,
         skeleton,
         active,
         parts: out,
+        slide,
+        info,
+        along,
+        loose: false,
+        round,
         at,
         up,
-        travel: travel.clamp(0.055, 0.18),
-        short,
+        travel,
     })
 }
 
 /// Ten times a second on the home thread: `hash` in the hand (0 none) with `clip` rounds, calm
 /// for `calm_us` (nothing fired, loaded or drawn).
-pub fn look(hash: u32, clip: u32, calm_us: u64) {
+pub fn look(hash: u32, clip: u32, spare: bool, calm_us: u64) {
     static TRIED: AtomicU32 = AtomicU32::new(0);
     static TRIES: AtomicU32 = AtomicU32::new(0);
     let weapon = crate::pose::held_weapon(viper_rt::sys::now_us());
     let (Some(weapon), true) = (weapon, hash != 0) else {
         ROOM.store(false, Ordering::Relaxed);
+        EMPTY_US.store(0, Ordering::Relaxed);
+        LOW.store(false, Ordering::Relaxed);
         return;
     };
     // SAFETY: read only, every address checked.
     unsafe {
         let most = get::<i32>(weapon + W_MOST).unwrap_or(0);
-        ROOM.store((clip as i64) < i64::from(most), Ordering::Relaxed);
+        // (0.9.180) Without a round to spare there is no magazine to take.
+        ROOM.store(spare && (clip as i64) < i64::from(most), Ordering::Relaxed);
+        let empty = spare && clip == 0;
+        EMPTY.store(empty, Ordering::Relaxed);
+        if !empty {
+            EMPTY_US.store(0, Ordering::Relaxed);
+        } else if EMPTY_US.load(Ordering::Relaxed) == 0 {
+            EMPTY_US.store(viper_rt::sys::now_us().max(1), Ordering::Relaxed);
+        }
+        LOW.store(
+            spare && most > 1 && i64::from(clip) * 3 <= i64::from(most),
+            Ordering::Relaxed,
+        );
         let Some(entity) = get::<usize>(weapon + W_ENTITY) else {
             return;
         };
-        let Some(known) = crate::arsenal::of(hash).filter(|a| a.magazine) else {
+        let Some(known) = crate::arsenal::of(hash) else {
             return;
         };
         let skeleton = skeleton_of(entity);
         let known_one =
             |g: &Gun| g.hash == hash && g.entity == entity && Some(g.skeleton) == skeleton;
-        if STORE.with(|s| s.guns.iter().any(known_one)) || calm_us < 1_000_000 {
+        let work = STORE.with(|s| s.guns.iter().find(|g| known_one(g)).map(|g| g.info));
+        crate::action::set_gun(hash, work);
+        if work.is_some() || calm_us < 1_000_000 || known.short && clip == 0 {
             return;
         }
         if TRIED.swap(hash, Ordering::Relaxed) != hash {
@@ -532,7 +795,7 @@ pub fn look(hash: u32, clip: u32, calm_us: u64) {
         if n > 100 {
             return;
         }
-        match read_gun(hash, entity, known.short) {
+        match read_gun(hash, entity, known) {
             Ok(gun) => {
                 viper::log!(
                     "vr magazine: {} ({hash:#010x}): {} bones of {}, at [{:.3}, {:.3}, {:.3}], goes in along [{:.2}, {:.2}, {:.2}] for {:.3} m",
@@ -541,7 +804,7 @@ pub fn look(hash: u32, clip: u32, calm_us: u64) {
                 TRIES.store(0, Ordering::Relaxed);
                 let old = STORE.with(|s| {
                     // Never the one shown: the state counts on its place in the list.
-                    if s.state.is_some() {
+                    if s.state.is_some() || s.slide.is_some() {
                         return Some(gun);
                     }
                     // One entity, one gun: what was at its address before is gone.
@@ -596,6 +859,18 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
     });
     let hash = crate::pose::gh_weapon();
     let show = SHOW.load(Ordering::Relaxed) && ROOM.load(Ordering::Relaxed) && DRAW.installed();
+    // An empty gun lets its magazine fall, when only the hand puts one in.
+    let drops = {
+        let since = EMPTY_US.load(Ordering::Relaxed);
+        let mine = DROPS.load(Ordering::Relaxed)
+            && ONLY_HAND.load(Ordering::Relaxed)
+            && crate::reload::is_on()
+            && crate::action::on_foot();
+        show && mine
+            && since != 0
+            && now.saturating_sub(since) > DROP_US
+            && crate::twohand::can_reload(now)
+    };
     let (events, w) = STORE.with(|s| {
         let mut events = 0;
         let put_in = s.inserts.is_some_and(|i| i != inserts);
@@ -607,14 +882,69 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
             .guns
             .iter()
             .position(|g| g.entity == entity && g.hash == hash && entity != 0);
+        if let (None, true, Some(i), Some((gq, gt))) =
+            (s.state, drops && !carried && !put_in, index, gun)
+        {
+            let g = &s.guns[i];
+            if !g.loose {
+                let fall = Fall {
+                    q: gq,
+                    at: gt + rotate(gq, g.at),
+                    speed: rotate(gq, g.up) * -0.6,
+                    last_us: now,
+                    down: false,
+                };
+                s.state = Some(State {
+                    gun: i,
+                    out: true,
+                    q: NO_TURN,
+                    t: g.at,
+                    since_us: now,
+                    inserts,
+                    fall: Some(fall),
+                });
+                events |= E_DROP;
+            }
+        }
         if let Some(mut st) = s.state {
-            if st.out {
+            if st.out
+                && !carried
+                && drops
+                && index == Some(st.gun)
+                && !s.guns[st.gun].loose
+                && inserts == st.inserts
+                && gun.is_some()
+            {
+                // On its way down, or let go of on the way to an empty gun.
+                if let Some((gq, gt)) = gun {
+                    let mut f = st.fall.unwrap_or(Fall {
+                        q: norm(qmul(gq, st.q)),
+                        at: gt + rotate(gq, st.t),
+                        speed: Vec3::new(0.0, 0.0, 0.0),
+                        last_us: now,
+                        down: false,
+                    });
+                    f.step(now);
+                    (st.q, st.t) = f.on_gun(gq, gt);
+                    st.fall = Some(f);
+                }
+                s.state = Some(st);
+            } else if st.out {
+                if carried && st.fall.take().is_some() {
+                    OUTS.fetch_add(1, Ordering::Relaxed);
+                    events |= E_TAKE;
+                }
                 let same = index == Some(st.gun);
                 if same && carried && show && inserts == st.inserts {
                     // (Not seen in this call: it stays where it was.)
                     let to = s.guns.get(st.gun).zip(left).zip(gun);
                     if let Some((q, t)) = to.and_then(|((g, l), (gq, gt))| {
-                        on_gun(&l, gq, gt, in_hand(g.up, g.travel, g.short))
+                        on_gun(
+                            &l,
+                            gq,
+                            gt,
+                            in_hand(g.up, g.along, g.loose.then_some(g.round)),
+                        )
                     }) {
                         (st.q, st.t) = (q, t);
                     }
@@ -630,8 +960,6 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
                 s.state = Some(st);
             } else if now.saturating_sub(st.since_us) > IN_US + HOME_US {
                 s.state = None;
-                SHOWN.store(0, Ordering::Release);
-                SHOWN_ON.store(0, Ordering::Release);
             }
         }
         // (While the last one is kept at home a new one of the same gun may come.)
@@ -640,7 +968,12 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
             (free && !put_in, carried && show, index, left, gun)
         {
             let g = &s.guns[i];
-            if let Some((q, t)) = on_gun(&l, gq, gt, in_hand(g.up, g.travel, g.short)) {
+            if let Some((q, t)) = on_gun(
+                &l,
+                gq,
+                gt,
+                in_hand(g.up, g.along, g.loose.then_some(g.round)),
+            ) {
                 s.state = Some(State {
                     gun: i,
                     out: true,
@@ -648,13 +981,34 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
                     t,
                     since_us: now,
                     inserts,
+                    fall: None,
                 });
-                SHOWN.store(g.entity, Ordering::Release);
                 OUTS.fetch_add(1, Ordering::Relaxed);
                 events |= E_OUT;
             }
         }
-        (events, s.state.is_some_and(|st| st.out))
+        // The slide or the pump (action.rs): where it is to be, then at home for a while.
+        let back = index
+            .filter(|_| DRAW.installed())
+            .and_then(|i| Some((i, crate::action::shown(hash, now)?)));
+        s.slide = match (back, s.slide) {
+            (Some((i, m)), _) => Some((i, m, now)),
+            (None, Some((i, _, at))) if now.saturating_sub(at) < HOME_US => Some((i, 0.0, at)),
+            _ => None,
+        };
+        let entity = s
+            .state
+            .map(|st| st.gun)
+            .or(s.slide.map(|v| v.0))
+            .and_then(|i| s.guns.get(i))
+            .map_or(0, |g| g.entity);
+        if SHOWN.swap(entity, Ordering::AcqRel) != entity {
+            SHOWN_ON.store(0, Ordering::Release);
+        }
+        (
+            events,
+            s.state.is_some_and(|st| st.out && st.fall.is_none()),
+        )
     });
     if events != 0 {
         EVENTS.fetch_or(events, Ordering::Relaxed);
@@ -674,13 +1028,40 @@ pub fn fingers(now: u64) -> Option<&'static Fingers> {
 
 // --- The game's own calls ------------------------------------------------------------------------
 
+/// The same parts below their parents, from which the game works the ones above out again.
+unsafe fn put_locals(buffer: usize, objects: usize, parts: &[Part], home: bool) {
+    for p in parts {
+        let local = if home {
+            p.local
+        } else {
+            let Some(over) = p.parent.map(|e| rd::<Bone>(objects + e * BONE)) else {
+                continue;
+            };
+            let own = rd::<Bone>(objects + p.entry * BONE);
+            let back = conj(norm(turn_of(&over)));
+            with(
+                p.local,
+                norm(qmul(back, turn_of(&own))),
+                rotate(back, place_of(&own) - place_of(&over)),
+            )
+        };
+        if local.iter().all(|v| v.is_finite()) {
+            core::ptr::write_volatile((buffer + p.entry * BONE) as *mut Bone, local);
+        }
+    }
+}
+
 /// Writes the magazine of `entity` where it is to be seen. `route`: 0 before the draw, 1 after,
 /// 2 before its matrices are made.
 unsafe fn put(entity: usize, route: usize) {
     let now = viper_rt::sys::now_us();
     STORE.with(|s| {
-        let Some(st) = s.state else { return };
-        let Some(g) = s.guns.get(st.gun).filter(|g| g.entity == entity) else {
+        let state = s.state;
+        let slide = s.slide;
+        let Some(which) = state.map(|st| st.gun).or(slide.map(|v| v.0)) else {
+            return;
+        };
+        let Some(g) = s.guns.get(which).filter(|g| g.entity == entity) else {
             return;
         };
         // The entity is the game's to replace: only the skeleton it still has is written.
@@ -698,6 +1079,23 @@ unsafe fn put(entity: usize, route: usize) {
         }
         SHOWN_ON.store(g.skeleton, Ordering::Release);
         let objects = buffer + 0x30 + g.active * BONE;
+        // The slide first: a round or a magazine may hang from it.
+        let mut undone = false;
+        if let Some((_, back, _)) = slide.filter(|v| v.0 == which) {
+            for p in &g.slide {
+                let mut b = p.object;
+                b[4] -= back;
+                let at = objects + p.entry * BONE;
+                undone |= (place_of(&rd::<Bone>(at)) - place_of(&b)).length() > 0.002;
+                core::ptr::write_volatile(at as *mut Bone, b);
+            }
+            put_locals(buffer, objects, &g.slide, back == 0.0);
+        }
+        let Some(st) = state else {
+            WRITES[route].fetch_add(1, Ordering::Relaxed);
+            UNDONE[route].fetch_add(u32::from(undone), Ordering::Relaxed);
+            return;
+        };
         let (q, to) = if st.out {
             (st.q, st.t)
         } else {
@@ -705,7 +1103,6 @@ unsafe fn put(entity: usize, route: usize) {
             (NO_TURN, g.at - g.up * (g.travel * (1.0 - x)))
         };
         let home = !st.out && now.saturating_sub(st.since_us) >= IN_US;
-        let mut undone = false;
         for p in &g.parts {
             let b = if home {
                 p.object
@@ -720,26 +1117,7 @@ unsafe fn put(entity: usize, route: usize) {
             undone |= (place_of(&rd::<Bone>(at)) - place_of(&b)).length() > 0.002;
             core::ptr::write_volatile(at as *mut Bone, b);
         }
-        // The same below the parents, from which the game works the ones above out again.
-        for p in &g.parts {
-            let local = if home {
-                p.local
-            } else {
-                let Some(over) = p.parent.map(|e| rd::<Bone>(objects + e * BONE)) else {
-                    continue;
-                };
-                let own = rd::<Bone>(objects + p.entry * BONE);
-                let back = conj(norm(turn_of(&over)));
-                with(
-                    p.local,
-                    norm(qmul(back, turn_of(&own))),
-                    rotate(back, place_of(&own) - place_of(&over)),
-                )
-            };
-            if local.iter().all(|v| v.is_finite()) {
-                core::ptr::write_volatile((buffer + p.entry * BONE) as *mut Bone, local);
-            }
-        }
+        put_locals(buffer, objects, &g.parts, home);
         WRITES[route].fetch_add(1, Ordering::Relaxed);
         if undone {
             UNDONE[route].fetch_add(1, Ordering::Relaxed);
@@ -822,6 +1200,7 @@ unsafe extern "system" fn reload_detour(task: usize, slot: i32) -> u8 {
         && plausible(task)
         && crate::pose::is_player(rd::<usize>(task + TASK_PED))
         && crate::reload::is_on()
+        && crate::action::on_foot()
         && crate::twohand::can_reload(viper_rt::sys::now_us());
     let orig = RELOAD.original();
     let r = if mine || orig == 0 {
@@ -857,9 +1236,14 @@ pub unsafe fn start() -> String {
 /// On unload: the magazine back in the gun, the game's functions as they were.
 pub fn unload() {
     let entity = STORE.with(|s| {
-        let st = s.state.as_mut()?;
-        (st.out, st.since_us) = (false, 0);
-        s.guns.get(st.gun).map(|g| g.entity)
+        if let Some(st) = s.state.as_mut() {
+            (st.out, st.since_us) = (false, 0);
+        }
+        if let Some(v) = s.slide.as_mut() {
+            v.1 = 0.0;
+        }
+        let i = s.state.map(|st| st.gun).or(s.slide.map(|v| v.0))?;
+        s.guns.get(i).map(|g| g.entity)
     });
     if let Some(e) = entity.filter(|e| *e != 0 && SHOWN.load(Ordering::Acquire) == *e) {
         // SAFETY: the skeleton is checked before it is written.
@@ -882,19 +1266,35 @@ pub fn unload() {
 
 /// Often on the home thread: the sounds of what the hand did.
 pub fn sounds() {
-    let e = EVENTS.swap(0, Ordering::Relaxed);
+    let e = EVENTS.swap(0, Ordering::Relaxed)
+        | if crate::action::take_racked() {
+            E_RACK
+        } else {
+            0
+        };
     if e == 0 {
         return;
     }
-    if TOLD.fetch_add(1, Ordering::Relaxed) < 40 {
+    if TOLD.fetch_add(1, Ordering::Relaxed) < 400 {
         viper::log!(
-            "vr magazine:{}{}{}{}",
+            "vr magazine:{}{}{}{}{}",
+            if e & E_RACK != 0 {
+                " slide or pump worked"
+            } else {
+                ""
+            },
             if e & E_OUT != 0 {
                 " out in the hand"
             } else {
                 ""
             },
-            if e & E_IN != 0 { " put in" } else { "" },
+            if e & E_IN != 0 {
+                " put in"
+            } else if e & E_DROP != 0 {
+                " the empty one falls"
+            } else {
+                ""
+            },
             crate::twohand::reload_note(),
             note()
         );
@@ -919,8 +1319,11 @@ pub fn sounds() {
         for (event, sound) in [
             (E_OUT, SND_OUT),
             (E_OUT, SND_TAKE),
+            (E_DROP, SND_OUT),
+            (E_TAKE, SND_TAKE),
             (E_IN, SND_IN),
             (E_IN, SND_SEAT),
+            (E_RACK, SND_RACK),
         ] {
             if e & event != 0 {
                 f(weapon + W_SOUND, sound, 0, 0);
@@ -952,7 +1355,7 @@ mod tests {
     #[test]
     fn a_magazine_stands_out_above_the_thumb() {
         let up = unit(Vec3::new(0.29, 0.0, 0.957)).unwrap();
-        let (q, t) = in_hand(up, 0.10, true);
+        let (q, t) = in_hand(up, 0.085, None);
         near(rotate(q, up), unit(Vec3::new(0.288, 0.958, 0.0)).unwrap());
         assert!(t.y > 0.05 && t.y < 0.10);
     }
@@ -987,7 +1390,48 @@ mod tests {
         near(t, Vec3::new(0.0, 0.0, -0.1));
         // Its upright magazine stays upright on the gun.
         let up = Vec3::new(0.0, 0.0, 1.0);
-        let (q, _) = on_gun(&l, gq, gt, in_hand(up, 0.1, false)).unwrap();
+        let (q, _) = on_gun(&l, gq, gt, in_hand(up, 0.1, None)).unwrap();
         assert!(rotate(q, up).z > 0.9);
+    }
+
+    #[test]
+    fn a_gun_sits_on_the_hand_by_its_grip() {
+        // The drawn weapon's place in the bone's axes, read in the game: a sniper, a bullpup.
+        let far = |a: Vec3, b: Vec3| (a - b).length();
+        assert!(
+            far(
+                on_bone(Vec3::new(-0.271, 0.0, -0.045)),
+                Vec3::new(0.248, 0.0, 0.016)
+            ) < 0.002
+        );
+        assert!(
+            far(
+                on_bone(Vec3::new(0.035, 0.0, -0.066)),
+                Vec3::new(-0.056, 0.0, 0.036)
+            ) < 0.005
+        );
+        assert_eq!(on_bone(Vec3::new(9.0, 9.0, 9.0)).length(), 0.0);
+    }
+
+    #[test]
+    fn an_empty_one_falls_to_the_ground() {
+        let gt = Vec3::new(0.1, 0.4, 0.4);
+        let mut f = Fall {
+            q: NO_TURN,
+            at: gt,
+            speed: Vec3::new(0.0, 0.0, -0.6),
+            last_us: 1,
+            down: false,
+        };
+        for i in 1..20u64 {
+            f.step(i * 11_000);
+        }
+        assert!(!f.down && f.at.z < 0.2);
+        near(f.on_gun(NO_TURN, gt).1, f.at - gt);
+        for i in 20..80u64 {
+            f.step(i * 11_000);
+        }
+        assert!(f.down);
+        assert!(f.on_gun(NO_TURN, gt).1.z < -3.0);
     }
 }

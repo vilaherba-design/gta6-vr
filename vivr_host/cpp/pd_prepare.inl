@@ -152,7 +152,55 @@ void main(uint3 id : SV_DispatchThreadID) {
                 return;
             }
         }
+)"
+        R"(        // vivr_host (0.5.43): the plugin tears a thing this near apart where its surface runs
+        // away from the eye (holes and stripes in an arm the frame shows whole). Its place in the
+        // frame is found here: the nearest surface that lands on this point. And what it draws of
+        // a near thing where none lands (a second edge beside the arm) goes.
+        bool ghost=false;
+        [branch] if(reflMode>0.41 && reflMode<0.45 && nearZ>0) {
+            float zFar=nearZ/1.0, zClose=nearZ/0.06;
+            float from=float(p.x)-shift*zFar, to=float(p.x)-shift*zClose;
+            bool any=false;
+            [loop] for(int ci=0;ci<40 && !any;ci++) {
+                int cx=int(lerp(from,to,(ci+0.5)/40.0));
+                if(cx>=0 && cx<int(w) && srcDepth.Load(int3(cx,p.y,0))>zFar) any=true;
+            }
+            [branch] if(any) {
+                float dirX=to>from ? 1.0 : -1.0;
+                // (From the point itself: what is far lands there too.)
+                // Every 4 pixels, and every 8 from 600 on (closer than a hand's length).
+                float reach=abs(to-float(p.x));
+                int count=min(420,int(min(reach,600.0)/4.0+max(reach-600.0,0.0)/8.0)+3);
+                float bestZs=0, bestX=0, landed=1e9;
+                float x0=float(p.x), z0=0, f0=0;
+                bool ok0=false;
+                [loop] for(int mk=0;mk<count;mk++) {
+                    float x1=float(p.x)+dirX*(mk<=151 ? 4.0*(mk-1) : 600.0+8.0*(mk-151));
+                    int xi=int(floor(x1));
+                    bool ok1=xi>=0 && xi<int(w);
+                    float z1=ok1 ? srcDepth.Load(int3(xi,p.y,0)) : 0;
+                    float f1=float(xi)+shift*z1-float(p.x);
+                    if(ok1 && z1>zFar) landed=min(landed,abs(f1));
+                    if(ok0 && ok1 && f0*f1<=0 && abs(z1-z0)<=0.06*max(z0,z1)) {
+                        float t=abs(f0-f1)>1e-4 ? f0/(f0-f1) : 0;
+                        float zs=lerp(z0,z1,t);
+                        if(zs>bestZs) { bestZs=zs; bestX=lerp(floor(x0),floor(x1),t); }
+                    }
+                    x0=x1; z0=z1; f0=f1; ok0=ok1;
+                }
+                float4 made=motion.Load(int3(p,0));
+                float madeZ=depth.Load(int3(p,0));
+                ghost=made.a>=0.5 && madeZ>zFar && madeZ<zClose*0.9 && landed>24.0;
+                if(bestZs>zFar ? (made.a<0.99 || bestZs>madeZ*1.03) : (ghost && bestZs>0)) {
+                    float2 at=float2(bestX+0.5,p.y+0.5)/float2(w,h);
+                    result[id.xy]=float4(color.SampleLevel(linearClamp,at,0).rgb,1);
+                    return;
+                }
+            }
+        }
         float4 pixel=motion.Load(int3(p,0));
+        if(ghost) pixel.a=0;
         [branch] if(pixel.a < 0.99) {
             static const int STEPS[24] = {1,2,3,4,6,8,12,16,20,24,32,40,48,64,80,96,128,160,192,256,320,384,448,512};
             float bestZ=2;
@@ -161,6 +209,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             int bestStep=512;
             bool found=false;
             int sidesFound=0;
+            float frontZ=0; // vivr_host (0.5.43): of the nearer side.
             // Stereo disocclusions are horizontal. Find the exact boundary on each side,
             // step 2-6 px inward to clear anti-aliased/DLSS fringe, and pick the farther
             // (smaller reverse-Z) background side.
@@ -173,6 +222,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     if(donor.a<0.95) continue;
                     sidesFound++;
                     float sideZ=depth.Load(int3(q,0));
+                    frontZ=max(frontZ,sideZ);
                     int2 sideQ=q;
                     [unroll] for(int m=2;m<=6;m+=2) {
                         int2 mq=p+int2(side*(step+m),0);
@@ -294,7 +344,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     // vivr_host (0.5.30): beside a fast hand the old picture is not taken anywhere
                     // near where the hand was in it (its soft edge and shadow come out as lines).
                     bool nearHand=false;
-                    [branch] if(mirrorQ.x>=0) {
+                    [branch] if(reflMode>0.35 && reflMode<0.45) { // (0.5.43: also with nothing to mirror.)
                         [unroll] for(int far=0;far<16;far++) {
                             int2 fq=clamp(pq0+RING16[far]*(far<8?6:5),0,int2(priorSize)-1);
                             if(priorDepth.Load(int3(fq,0))*zScale>bestZ*1.5) nearHand=true;
@@ -335,6 +385,21 @@ void main(uint3 id : SV_DispatchThreadID) {
                             }
                         }
                         if(agree>=0 && agree<=zz*0.05+1e-6) fill=prior.SampleLevel(linearClamp,at2,0).rgb;
+                    }
+                    // vivr_host (0.5.43): a wrist behind the gun's stock: the frame does not show it
+                    // and what is beside the hole is the ground. This eye's last picture has it, and
+                    // it is taken where the arm goes on above or below the hole, as far as there.
+                    [branch] if(reflMode>0.41 && reflMode<0.45 && nearZ>0) {
+                        float wz=priorDepth.Load(int3(pq0,0));
+                        [branch] if(wz>nearZ/1.0 && frontZ>wz*1.12) {
+                            bool goesOn=false;
+                            [loop] for(int wi=0;wi<20 && !goesOn;wi++) {
+                                int2 wq=p+int2(0,(wi&1 ? -1 : 1)*(12+(wi>>1)*24));
+                                if(wq.y>=0 && wq.y<int(h) && motion.Load(int3(wq,0)).a>=0.95 &&
+                                   abs(depth.Load(int3(wq,0))-wz)<=0.2*wz) goesOn=true;
+                            }
+                            if(goesOn) fill=prior.SampleLevel(linearClamp,old,0).rgb;
+                        }
                     }
                 }
             }

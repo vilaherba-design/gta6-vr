@@ -50,6 +50,10 @@ const GAME_FOV_MAX: f32 = 120.0;
 const MODE_STREAK: u32 = 3;
 const STATS_EVERY: Duration = Duration::from_secs(10);
 /// The panel is shown while its last interface is this recent (the game draws one with every picture).
+/// Where the game draws the radar and the gun with its rounds (left, top, right, bottom of its
+/// interface, 0 to 1).
+const WRIST_RADAR: [f32; 4] = [0.012, 0.750, 0.240, 0.985];
+const WRIST_AMMO: [f32; 4] = [0.860, 0.010, 0.990, 0.120];
 const UI_FRESH: Duration = Duration::from_millis(300);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -550,6 +554,10 @@ struct Shown {
     /// (0.5.12, pure alternate eyes) Each eye's picture is its own, drawn with its own head pose
     /// (left, right); None: both eyes take `pose`.
     eye_poses: Option<[Option<Pose>; 2]>,
+    /// The VRP1 sequence of `pose`, for the marks of the same frame.
+    pose_seq: u32,
+    /// (0.5.47) It is what is seen in a rifle's scope: where that is shown.
+    scope: Option<crate::marks::Mark>,
 }
 
 #[derive(Default)]
@@ -617,6 +625,17 @@ struct Session<'a> {
     /// The swapchain of the interface panel, and when an interface was last drawn into it.
     ui_chain: Option<Chain>,
     ui_drawn_at: Option<Instant>,
+    /// The left controller, for what is shown on the wrist, and whether it was shown.
+    wrist_hand: Option<Pose>,
+    /// (0.5.42) The rings of light (marks.rs): what the mod says, and their picture (made once;
+    /// `marks_failed`: it cannot be).
+    marks: crate::marks::Marks,
+    marks_chain: Option<xr::Swapchain>,
+    marks_failed: bool,
+    /// (0.5.47) The scope's black frame with its cross, made the first time (`Some(None)`: it
+    /// cannot be).
+    scope_chain: Option<Option<xr::Swapchain>>,
+    wrist_shown: bool,
     /// Where the panel floats (follows the head lazily), and when it was last placed.
     ui_follow: math::LazyFollow,
     ui_placed_at: Option<Instant>,
@@ -646,6 +665,7 @@ struct Session<'a> {
     /// The controllers: read in this session, their pad so far, seen once, rumble sent.
     controllers: bool,
     mapper: Mapper,
+    wheel: crate::wheel::Wheel,
     /// The left hand's last good heading (`move_dir = hand`).
     hand_yaw: Option<f32>,
     controllers_seen: bool,
@@ -825,6 +845,12 @@ impl<'a> Session<'a> {
             eye_key: (0, 0, 0),
             ui_chain: None,
             ui_drawn_at: None,
+            wrist_hand: None,
+            marks: Default::default(),
+            marks_chain: None,
+            marks_failed: false,
+            scope_chain: None,
+            wrist_shown: false,
             ui_follow: math::LazyFollow::default(),
             ui_placed_at: None,
             ipd: 0.0,
@@ -845,6 +871,7 @@ impl<'a> Session<'a> {
             keys: Keys::new(),
             controllers: false,
             mapper: Mapper::default(),
+            wheel: Default::default(),
             hand_yaw: None,
             controllers_seen: false,
             buzz: input::Buzz::new(),
@@ -1405,7 +1432,20 @@ impl<'a> Session<'a> {
                 (t.left_trigger, t.left_grip, t.buttons[0]);
             (hands[1].trigger, hands[1].grip, hands[1].buttons) =
                 (t.right_trigger, t.right_grip, t.buttons[1]);
+            // (0.5.40) A grip that is the game's LB or RB (with the right stick pressed) is not a hand
+            // that closes on something for the mod.
+            for (hand, taken) in hands.iter_mut().zip(self.mapper.grips_taken()) {
+                if taken {
+                    hand.grip = 0.0;
+                }
+            }
         }
+        let whole = shm::HAND_POSITION | shm::HAND_ORIENTATION;
+        self.wrist_hand = (hands[0].flags & whole == whole && math::is_unit(hands[0].orient))
+            .then_some(Pose {
+                q: hands[0].orient,
+                p: hands[0].pos,
+            });
         let any = hands.iter().any(|h| h.flags != 0);
         if any && !self.hands_seen {
             self.hands_seen = true;
@@ -1418,7 +1458,13 @@ impl<'a> Session<'a> {
         }
         if any || self.hands_published {
             let stick = touch
-                .map(|t| t.right_stick)
+                .map(|t| {
+                    if self.mapper.stick_taken() {
+                        [0.0; 2]
+                    } else {
+                        t.right_stick
+                    }
+                })
                 .filter(|s| s.iter().all(|v| v.is_finite()));
             let left_stick = touch
                 .map(|t| t.left_stick)
@@ -1428,6 +1474,7 @@ impl<'a> Session<'a> {
                 stick,
                 left_stick,
                 touch.is_some(),
+                touch.is_some() && self.mapper.grips_taken()[0],
                 self.started.elapsed().as_micros() as u64,
                 self.last_head_seq,
                 self.frame_no,
@@ -1444,6 +1491,15 @@ impl<'a> Session<'a> {
         self.stats.hands[0] += u32::from(hands[0].flags & shm::HAND_POSITION != 0);
         self.stats.hands[1] += u32::from(hands[1].flags & shm::HAND_POSITION != 0);
         self.hand_turn(touch.is_some().then_some(hands[0]));
+        // (0.5.41) Steering by hand.
+        let head = self
+            .head
+            .and_then(|h| math::flat_yaw(h.q).map(|y| (h.p, [-y.sin(), -y.cos()])));
+        let driving = touch.is_some() && crate::config::get().wheel_hand && pad::driving();
+        pad::set_wheel(
+            self.wheel
+                .step(driving, head, placed(&hands[1]), hands[1].grip),
+        );
     }
 
     /// The left hand's heading from the head's, for the pad (`move_dir = hand`). A hand that
@@ -1517,6 +1573,110 @@ impl<'a> Session<'a> {
             .set_ui_targets(&raw, DXGI_FORMAT(format as i32), w, h)?;
         log!("headset: interface panel: swapchain of {w}x{h}, format {format}, {} images, for the game's interface of {width}x{height}", raw.len());
         Ok(())
+    }
+
+    /// (0.5.42) The rings' picture, made the first time one is shown.
+    unsafe fn ensure_marks(&mut self) {
+        if self.marks_chain.is_some() || self.marks_failed {
+            return;
+        }
+        let made = (|| {
+            let format = math::choose_format(&self.formats).ok_or("no 8-bit colour format")?;
+            let data = crate::marks::pixels(math::is_bgra(format));
+            self.make_still(format, 2 * crate::marks::SIDE, crate::marks::SIDE, &data)
+        })();
+        match made {
+            Ok(h) => {
+                self.marks_chain = Some(h);
+                log!("headset: the rings where a hand has something to do are ready");
+            }
+            Err(e) => {
+                self.marks_failed = true;
+                log!("headset: no rings where a hand has something to do: {e}");
+            }
+        }
+    }
+
+    unsafe fn ensure_scope(&mut self) {
+        if self.scope_chain.is_some() {
+            return;
+        }
+        let made = math::choose_format(&self.formats)
+            .ok_or_else(|| String::from("no 8-bit colour format"))
+            .and_then(|format| {
+                let data = crate::marks::frame_pixels(math::is_bgra(format));
+                self.make_still(
+                    format,
+                    crate::marks::FRAME_SIDE,
+                    crate::marks::FRAME_SIDE,
+                    &data,
+                )
+            });
+        match &made {
+            Ok(_) => log!("headset: the rifles' scope is ready"),
+            Err(e) => log!("headset: no frame for the rifles' scope: {e}"),
+        }
+        self.scope_chain = Some(made.ok());
+    }
+
+    /// A swapchain with one picture that never changes.
+    unsafe fn make_still(
+        &self,
+        format: i64,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Result<xr::Swapchain, String> {
+        let (handle, raw) = self.make_swapchain(format, width, height)?;
+        if let Err(e) = self.fill_still(handle, &raw, format, width, data) {
+            (self.rt.api.destroy_swapchain)(handle);
+            return Err(e);
+        }
+        Ok(handle)
+    }
+
+    unsafe fn fill_still(
+        &self,
+        handle: xr::Swapchain,
+        raw: &[*mut c_void],
+        format: i64,
+        width: u32,
+        data: &[u8],
+    ) -> Result<(), String> {
+        let api = &self.rt.api;
+        let mut index = 0u32;
+        check(
+            "xrAcquireSwapchainImage",
+            (api.acquire_swapchain_image)(handle, std::ptr::null(), &mut index),
+        )?;
+        let wait = xr::SwapchainImageWaitInfo {
+            ty: xr::StructureType::SWAPCHAIN_IMAGE_WAIT_INFO,
+            next: std::ptr::null(),
+            timeout: xr::Duration::from_nanos(2_000_000_000),
+        };
+        if check(
+            "xrWaitSwapchainImage",
+            (api.wait_swapchain_image)(handle, &wait),
+        )? == xr::Result::TIMEOUT_EXPIRED
+        {
+            return Err("xrWaitSwapchainImage: no image in 2 s".into());
+        }
+        let image = raw
+            .get(index as usize)
+            .copied()
+            .ok_or("an image that is not there")?;
+        let filled = crate::marks::fill(
+            self.renderer.queue(),
+            image,
+            DXGI_FORMAT(format as i32),
+            width,
+            data,
+        );
+        check(
+            "xrReleaseSwapchainImage",
+            (api.release_swapchain_image)(handle, std::ptr::null()),
+        )?;
+        filled.map_err(|e| format!("the picture: {e}"))
     }
 
     unsafe fn drop_eyes(&mut self) {
@@ -1757,7 +1917,7 @@ impl<'a> Session<'a> {
     /// Draws the newest game picture into the headset swapchain (or, in stereo, a picture for
     /// each eye into the two eye swapchains), when there is a new one.
     unsafe fn take_picture(&mut self, cfg: &Config) -> Result<(), String> {
-        let (width, height, has_depth, ui_size, serial, fov_deg, head_driven) = {
+        let (width, height, has_depth, ui_size, serial, fov_deg, head_driven, pose_seq) = {
             let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
             match &shared.latest {
                 Some(f) if f.serial != self.last_serial => (
@@ -1768,6 +1928,7 @@ impl<'a> Session<'a> {
                     f.serial,
                     f.fov_deg,
                     f.head_driven,
+                    f.pose_seq,
                 ),
                 _ => return Ok(()),
             }
@@ -1793,7 +1954,20 @@ impl<'a> Session<'a> {
         // (its next timer run) the game draws its own third-person camera. Such a picture has
         // that camera's field of view, far from the VR camera's: it is left out, and the last
         // VR picture stays (the headset keeps turning it with the head), for a while at most.
-        if around && head_driven && fov_deg > 0.0 {
+        // (0.5.47) What is seen in a rifle's scope is the VR camera's own, narrow as it is: one
+        // picture for both eyes, shown on its own place (see `frame`).
+        let scope = if around && head_driven && !shm::game_paused() {
+            self.marks.scope(pose_seq, fov_deg)
+        } else {
+            None
+        };
+        if scope.is_some() {
+            self.ensure_scope();
+        }
+        let scope = scope.filter(|_| self.scope_chain.flatten().is_some());
+        if scope.is_some() {
+            self.cuts.foreign_since = None;
+        } else if around && head_driven && fov_deg > 0.0 {
             let last = self.cuts.last_fov;
             let foreign = last > 0.0 && (fov_deg - last).abs() > cuts::FOV_JUMP_DEG;
             match (foreign, self.cuts.foreign_since) {
@@ -1842,7 +2016,8 @@ impl<'a> Session<'a> {
         }
         // A picture for each eye while the picture is shown around the head, its depth is there
         // and the runtime says how far apart the eyes are.
-        let wants_stereo = cfg.stereo && around && (0.04..0.09).contains(&self.ipd);
+        let wants_stereo =
+            cfg.stereo && around && scope.is_none() && (0.04..0.09).contains(&self.ipd);
         let stereo = wants_stereo && has_depth;
         if wants_stereo && !has_depth {
             // (0.5.11) One or two pictures without their depth: the last stereo picture stays
@@ -1937,7 +2112,10 @@ impl<'a> Session<'a> {
                     shared.busy_until[frame.slot] = value;
                     // Alternate-eye stereo: the other eye's own last picture is read too.
                     if stereo && cfg.stereo_alternate && frame.eye != 0 {
-                        if let Some(o) = shared.other.clone().filter(|o| o.slot != frame.slot) {
+                        if let Some(o) = shared.other.clone().filter(|o| {
+                            o.slot != frame.slot
+                                && (o.fov_deg - frame.fov_deg).abs() < cuts::FOV_JUMP_DEG
+                        }) {
                             shared.busy_until[o.slot] = value;
                             other = Some(o);
                         }
@@ -2070,6 +2248,8 @@ impl<'a> Session<'a> {
             height: frame.height,
             stereo,
             eye_poses,
+            pose_seq: frame.pose_seq,
+            scope: scope.and_then(|_| self.marks.scope(frame.pose_seq, frame.fov_deg)),
         });
         // Around the head or flat: changed only when a few pictures in a row agree.
         let wants_vr = frame.head_driven && pose.is_some();
@@ -2195,15 +2375,31 @@ impl<'a> Session<'a> {
         };
         depth::XR_WANTS.store(render && cfg.stereo && around, Ordering::Relaxed);
         crate::view::publish(around);
+        self.marks.look();
         if render {
             self.take_picture(&cfg)?;
         }
 
+        // (0.5.42) The rings for the picture shown now.
+        let rings: Vec<crate::marks::Mark> = match self.shown {
+            Some(s) if self.vr && !shm::game_paused() => self
+                .marks
+                .of(s.pose_seq)
+                .filter(|m| m.kind & 0xff < crate::marks::SCOPE)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !rings.is_empty() {
+            self.ensure_marks();
+        }
+        let scope_quads: [xr::CompositionLayerQuad; 2];
+        let ring_quads: Vec<xr::CompositionLayerQuad>;
         let mut layers: Vec<*const xr::CompositionLayerBaseHeader> = Vec::new();
         let views;
         let projection;
         let quad;
         let panel;
+        let wrist: [xr::CompositionLayerQuad; 2];
         // What the last picture was drawn into: the two eye swapchains, or the one for both.
         let eyes_ready = self
             .eyes
@@ -2242,6 +2438,7 @@ impl<'a> Session<'a> {
                 angle_down: -tv.atan(),
             }
         };
+        let mut in_scope = false;
         match (render, self.shown, eyes_ready, chain_ready) {
             (_, Some(shown), Some(eyes), _) if shown.stereo => {
                 self.stats.rendered += 1;
@@ -2291,7 +2488,70 @@ impl<'a> Session<'a> {
                     Mode::Vr => true,
                     Mode::Auto => self.vr,
                 };
-                if vr {
+                if let Some((m, frame)) = shown.scope.filter(|_| vr).zip(self.scope_chain.flatten())
+                {
+                    // What is seen in the scope, on its place, and the scope's black over it.
+                    self.stats.vr_frames += 1;
+                    self.anchor = None;
+                    let head = shown.pose.or(self.head).unwrap_or(Pose::IDENTITY).p;
+                    let pose = to_xr(Pose {
+                        q: crate::marks::facing(m.at, head),
+                        p: m.at,
+                    });
+                    let side = (chain.width.min(chain.height) as f32
+                        * crate::marks::scope_part(&m, shown.fov_deg))
+                        as i32;
+                    let quad =
+                        |swapchain, offset, side: i32, wide: f32, flags| xr::CompositionLayerQuad {
+                            ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                            next: std::ptr::null(),
+                            layer_flags: flags,
+                            space: self.local,
+                            eye_visibility: xr::EyeVisibility::BOTH,
+                            sub_image: xr::SwapchainSubImage {
+                                swapchain,
+                                image_rect: xr::Rect2Di {
+                                    offset,
+                                    extent: xr::Extent2Di {
+                                        width: side,
+                                        height: side,
+                                    },
+                                },
+                                image_array_index: 0,
+                            },
+                            pose,
+                            size: xr::Extent2Df {
+                                width: wide,
+                                height: wide,
+                            },
+                        };
+                    let mid = xr::Offset2Di {
+                        x: (chain.width as i32 - side) / 2,
+                        y: (chain.height as i32 - side) / 2,
+                    };
+                    scope_quads = [
+                        quad(
+                            chain.handle,
+                            mid,
+                            side,
+                            2.0 * m.radius,
+                            xr::CompositionLayerFlags::EMPTY,
+                        ),
+                        quad(
+                            frame,
+                            xr::Offset2Di { x: 0, y: 0 },
+                            crate::marks::FRAME_SIDE as i32,
+                            crate::marks::FRAME_RADII * m.radius,
+                            xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                        ),
+                    ];
+                    in_scope = true;
+                    layers.extend(
+                        scope_quads
+                            .iter()
+                            .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
+                    );
+                } else if vr {
                     self.stats.vr_frames += 1;
                     self.anchor = None;
                     // The pose the game drew this picture with; without one (forced VR mode, or a
@@ -2345,9 +2605,57 @@ impl<'a> Session<'a> {
             _ => {}
         }
         // The game's interface on its panel, over the picture around the head.
-        let around_shown = layers
-            .first()
-            .is_some_and(|l| (**l).ty == xr::StructureType::COMPOSITION_LAYER_PROJECTION);
+        let around_shown = in_scope
+            || layers
+                .first()
+                .is_some_and(|l| (**l).ty == xr::StructureType::COMPOSITION_LAYER_PROJECTION);
+        // (0.5.42) The rings, over the picture and under the interface. They breathe a little.
+        if let Some(chain) = self.marks_chain.filter(|_| around_shown) {
+            let head = self.head.unwrap_or(Pose::IDENTITY).p;
+            let breath = 1.0 + 0.10 * (self.started.elapsed().as_secs_f32() * 5.0).sin();
+            let side = crate::marks::SIDE as i32;
+            ring_quads = rings
+                .iter()
+                .map(|m| {
+                    // The ring takes three quarters of its picture.
+                    let wide = 2.0 * m.radius / 0.75 * if m.kind == 0 { breath } else { 1.0 };
+                    xr::CompositionLayerQuad {
+                        ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                        next: std::ptr::null(),
+                        layer_flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                        space: self.local,
+                        eye_visibility: xr::EyeVisibility::BOTH,
+                        sub_image: xr::SwapchainSubImage {
+                            swapchain: chain,
+                            image_rect: xr::Rect2Di {
+                                offset: xr::Offset2Di {
+                                    x: if m.kind == 0 { 0 } else { side },
+                                    y: 0,
+                                },
+                                extent: xr::Extent2Di {
+                                    width: side,
+                                    height: side,
+                                },
+                            },
+                            image_array_index: 0,
+                        },
+                        pose: to_xr(Pose {
+                            q: crate::marks::facing(m.at, head),
+                            p: m.at,
+                        }),
+                        size: xr::Extent2Df {
+                            width: wide,
+                            height: wide,
+                        },
+                    }
+                })
+                .collect();
+            layers.extend(
+                ring_quads
+                    .iter()
+                    .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
+            );
+        }
         let ui_fresh = self.ui_drawn_at.is_some_and(|t| t.elapsed() < UI_FRESH);
         match self
             .ui_chain
@@ -2381,11 +2689,59 @@ impl<'a> Session<'a> {
                     },
                 };
                 layers.push((&panel as *const xr::CompositionLayerQuad).cast());
+                // The radar and the ammunition on the wrist (`ui_wrist`): parts of the same picture.
+                let face = self
+                    .wrist_hand
+                    .filter(|_| cfg.ui_wrist)
+                    .and_then(|h| math::wrist_pose(h, head, self.wrist_shown));
+                self.wrist_shown = face.is_some();
+                if let Some(face) = face {
+                    let part = |part: [f32; 4], wide: f32, up: f32| {
+                        let (at, size) = math::part_of(chain.width, chain.height, part);
+                        let o = math::rotate(face.q, [0.0, up, 0.0]);
+                        xr::CompositionLayerQuad {
+                            sub_image: xr::SwapchainSubImage {
+                                swapchain: chain.handle,
+                                image_rect: xr::Rect2Di {
+                                    offset: xr::Offset2Di { x: at[0], y: at[1] },
+                                    extent: xr::Extent2Di {
+                                        width: size[0],
+                                        height: size[1],
+                                    },
+                                },
+                                image_array_index: 0,
+                            },
+                            pose: to_xr(Pose {
+                                q: face.q,
+                                p: [face.p[0] + o[0], face.p[1] + o[1], face.p[2] + o[2]],
+                            }),
+                            size: xr::Extent2Df {
+                                width: wide,
+                                height: wide * size[1] as f32 / size[0] as f32,
+                            },
+                            ..panel
+                        }
+                    };
+                    wrist = [part(WRIST_RADAR, 0.13, 0.0), part(WRIST_AMMO, 0.08, 0.058)];
+                    layers.extend(
+                        wrist
+                            .iter()
+                            .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
+                    );
+                }
                 self.stats.ui_frames += 1;
                 // larp leaves the interface out of the picture while this is said.
                 larpui::mark_shown();
             }
             None => {
+                // (A tenth of a second: one flat frame between two others changes nothing.)
+                if !around_shown
+                    && self
+                        .ui_placed_at
+                        .is_some_and(|t| t.elapsed() > Duration::from_millis(100))
+                {
+                    larpui::mark_hidden();
+                }
                 // Next time it shows, it starts in front.
                 if self
                     .ui_placed_at

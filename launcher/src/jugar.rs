@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use crate::config::Ajustes;
-use crate::estado::{JUEGO, MOTOR};
+use crate::estado::{motor_en, JUEGO, MOTORES};
 use crate::sistema::SIN_VENTANA;
 
 /// The variables for VODKA (those of play_vr_vodka.cmd plus our own mods folder).
@@ -50,7 +50,7 @@ pub fn entorno(a: &Ajustes, mods: &Path) -> Vec<(&'static str, OsString)> {
 /// Opens the game. Its output goes to `registro`.
 pub fn arrancar(a: &Ajustes, mods: &Path, registro: &Path) -> std::io::Result<Child> {
     let log = File::create(registro)?;
-    Command::new(a.vodka.join(MOTOR))
+    Command::new(motor_en(&a.vodka).unwrap_or_else(|| a.vodka.join(MOTORES[0])))
         .arg("run")
         .arg(a.juego.join(JUEGO))
         .args(["--execute", "--", "-skipToIIS"])

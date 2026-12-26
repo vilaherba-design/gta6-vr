@@ -194,6 +194,11 @@ pub(crate) fn mark_shown() {
     SHOWN_MS.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
 }
 
+/// The flat screen is in the headset now: the interface belongs in its picture at once.
+pub(crate) fn mark_hidden() {
+    SHOWN_MS.store(0, Ordering::Relaxed);
+}
+
 fn panel_shown() -> bool {
     // SAFETY: no arguments.
     let now = unsafe { GetTickCount64() };

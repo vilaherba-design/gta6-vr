@@ -36,6 +36,7 @@ mod larpui;
 mod loader;
 mod logger;
 mod manifest;
+mod marks;
 mod math;
 mod oob;
 mod pace;
@@ -47,6 +48,7 @@ mod rumble;
 mod shm;
 mod titleui;
 mod view;
+mod wheel;
 mod xr;
 
 use std::ffi::c_void;

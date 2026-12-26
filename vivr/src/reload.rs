@@ -52,6 +52,49 @@ pub fn is_on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+/// The game says "menu open" as well while its own scope is up (a sniper rifle aimed, 0.9.186):
+/// told apart by what was there first, the aim or the menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Menu {
+    /// Runs in a row with a scoped rifle aimed.
+    aimed: u8,
+    said: bool,
+    by_scope: bool,
+    /// Runs in a row without the aim.
+    idle: u8,
+}
+
+impl Menu {
+    const NEW: Menu = Menu {
+        aimed: 0,
+        said: false,
+        by_scope: false,
+        idle: 0,
+    };
+
+    fn step(&mut self, said: bool, aiming: bool) -> bool {
+        if said && !self.said {
+            self.by_scope = self.aimed >= 4;
+        }
+        self.said = said;
+        self.aimed = if aiming {
+            self.aimed.saturating_add(1)
+        } else {
+            0
+        };
+        self.idle = if aiming {
+            0
+        } else {
+            self.idle.saturating_add(1)
+        };
+        // The aim is long over and it still says so: the menu was opened from the scope.
+        if self.idle >= 8 {
+            self.by_scope = false;
+        }
+        said && !self.by_scope
+    }
+}
+
 /// Starts the watch (once per load), ten times a second.
 pub fn start(g: &Game<'_>) {
     if STARTED.swap(true, Ordering::AcqRel) {
@@ -62,9 +105,17 @@ pub fn start(g: &Game<'_>) {
         crate::magazine::sounds();
         Ok(Flow::Continue)
     });
-    g.every(5, |g| {
+    let mut menu = Menu::NEW;
+    g.every(5, move |g| {
+        // Here and not in VR's own timer: with VR off that one stops, and the host would go on with
+        // the last word (the menu open).
+        crate::viewport::set_paused(menu.step(
+            crate::synced::game_paused(),
+            crate::arsenal::has_scope(weapon()) && crate::aims_now(),
+        ));
         let _ = crate::throw::tick(g);
         let _ = crate::grab::tick(g);
+        let _ = crate::food::tick(g);
         Ok(Flow::Continue)
     });
     g.every(100, |g| {
@@ -128,6 +179,7 @@ fn step(g: &Game<'_>) -> Result<()> {
         );
         viper::log!("vr grip: the hold of {h:#010x} kept in the store ({r:?})");
     }
+    crate::fingers::tell_put_back();
     if let Some((h, q)) = crate::fingers::grip_to_save() {
         let mut s = alloc::string::String::new();
         for (i, v) in q.iter().enumerate() {
@@ -163,6 +215,7 @@ fn step(g: &Game<'_>) -> Result<()> {
     );
     if last_w == hash && hash != 0 && last != u32::MAX && clip > last {
         BY_GAME.fetch_add(1, Ordering::Relaxed);
+        crate::action::loaded_by_game();
         viper::log!("vr reload: the game filled the clip of {hash:#010x}: {last} -> {clip}");
     }
     let mut clip = clip;
@@ -178,10 +231,21 @@ fn step(g: &Game<'_>) -> Result<()> {
     if wanted > 0 {
         match w {
             Some(w) if ON.load(Ordering::Relaxed) => {
-                let r = me.fill_clip(w);
+                // What has no magazine takes its rounds one by one.
+                let one = crate::action::loose_on()
+                    && crate::arsenal::of(hash)
+                        .is_some_and(|a| a.load != crate::arsenal::Load::Magazine);
+                let to = one.then_some(clip + wanted);
+                let r = match to {
+                    Some(n) => me.set_clip(w, n),
+                    None => me.fill_clip(w),
+                };
                 let mut now = me.clip_in_hand().unwrap_or(clip);
-                if now <= clip && fill_copies(me.address(), hash, me.handle().ok()) > 1 {
+                if now <= clip && fill_copies(me.address(), hash, me.handle().ok(), to) > 1 {
                     now = me.clip_in_hand().unwrap_or(clip);
+                }
+                if clip == 0 && now > 0 {
+                    crate::action::loaded_empty(hash);
                 }
                 BY_HAND.fetch_add(1, Ordering::Relaxed);
                 viper::log!(
@@ -209,14 +273,22 @@ fn step(g: &Game<'_>) -> Result<()> {
     let calm = now_us
         .saturating_sub(CHANGED_US.load(Ordering::Relaxed))
         .min(crate::pose::since_shot_us(now_us).unwrap_or(u64::MAX));
-    crate::magazine::look(hash, clip, calm);
+    // (All its rounds, the clip's among them; not known: there are.)
+    let spare = w.is_none_or(|w| me.ammo(w).map_or(true, |all| all > clip));
+    crate::magazine::look(hash, clip, spare, calm);
     LAST_CLIP.store(if hash == 0 { u32::MAX } else { clip }, Ordering::Relaxed);
     Ok(())
 }
 
 /// (0.9.174) The player can carry two of the same gun (found in the test game: the one in the hand
-/// had 4 rounds, the one `fill_clip` finds had 5): fills the clip of each. Returns how many.
-fn fill_copies(ped: usize, hash: u32, handle: Option<viper::ScriptHandle>) -> usize {
+/// had 4 rounds, the one `fill_clip` finds had 5): fills the clip of each (or leaves `to` rounds
+/// in it). Returns how many.
+fn fill_copies(
+    ped: usize,
+    hash: u32,
+    handle: Option<viper::ScriptHandle>,
+    to: Option<u32>,
+) -> usize {
     let Some(h) = handle.filter(|_| ped != 0) else {
         return 0;
     };
@@ -234,7 +306,13 @@ fn fill_copies(ped: usize, hash: u32, handle: Option<viper::ScriptHandle>) -> us
             let key = [(k0 >> 32) as u32, k0 as u32, (k1 >> 32) as u32, k1 as u32];
             let mut a = Args::new();
             a.handle(h).ptr(key.as_ptr());
-            raw::call(&cmd::FILL_CLIP, &a, 1);
+            if let Some(n) = to {
+                // (Handle, WeaponRef*, i32), as in viper's `set_clip`.
+                a.i32(n as i32);
+                raw::call(&cmd::SET_AMMO_IN_CLIP, &a, 1);
+            } else {
+                raw::call(&cmd::FILL_CLIP, &a, 1);
+            }
         }
         items.len()
     }
@@ -253,8 +331,34 @@ pub fn note() -> alloc::string::String {
         BY_GAME.load(Ordering::Relaxed),
         PRESSES.load(Ordering::Relaxed)
     ) + &crate::magazine::note()
+        + &crate::action::note()
         + &crate::offhand::note()
         + &crate::throw::note()
         + &crate::grab::note()
+        + &crate::door::note()
+        + &crate::guide::note()
+        + &crate::food::note()
         + &crate::gate::note()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_games_own_scope_is_no_menu() {
+        let mut m = Menu::NEW;
+        assert!((0..9).all(|_| !m.step(false, true)));
+        assert!(!m.step(true, true) && !m.step(true, false) && !m.step(false, false));
+        // The menu opened from the scope: known once the aim is over.
+        assert!(
+            (0..9).all(|_| !m.step(false, true))
+                && !m.step(true, true)
+                && !(0..9).all(|_| !m.step(true, false))
+        );
+        assert!(!m.step(false, false));
+        // The menu, opened with no aim; a trigger pulled in it changes nothing.
+        assert!(m.step(true, false) && (0..9).all(|_| m.step(true, true)));
+        assert!(!m.step(false, false));
+    }
 }
