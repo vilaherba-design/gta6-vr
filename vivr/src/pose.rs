@@ -605,6 +605,9 @@ static BODY_DATA: AtomicUsize = AtomicUsize::new(0);
 static FRAMED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static FRAME_MISFITS: AtomicU32 = AtomicU32::new(0);
 static FRAME_EMPTY: AtomicU32 = AtomicU32::new(0);
+/// Of the misfits, those that held no turn, and the most degrees one was off (tenths).
+static FRAME_NO_TURN: AtomicU32 = AtomicU32::new(0);
+static FRAME_OFF_DEG: AtomicU32 = AtomicU32::new(0);
 static FRAME_KEPT: AtomicU32 = AtomicU32::new(0);
 /// The upper arms' rotations as last written into the frame (bits).
 static LAST_Q: [[AtomicU32; 4]; 2] = [const { [const { AtomicU32::new(0) }; 4] }; 2];
@@ -646,7 +649,10 @@ static MINE_AT: Seq<Kept> = Seq::new(Kept {
     axes_ok: [0; 2],
 });
 /// The bones that follow the game's arms turn with them (1) or are only told in the log (0).
-static FOLLOW: AtomicU32 = AtomicU32::new(1);
+/// Off since 0.9.187: with the clothes' bones told by the skeleton's own table nothing needs it, and
+/// for some seconds after each change of clothes (glasses too) it took a shirt's bone for the arm's:
+/// skin drawn out from the body to the hand.
+static FOLLOW: AtomicU32 = AtomicU32::new(0);
 /// What the looks have gathered ([`follow_step`]), and the bones found to follow.
 static TRACK: Locked<Track> = Locked::new(Track::NEW);
 static EXTRA: Seq<Extra> = Seq::new(Extra {
@@ -2014,6 +2020,7 @@ unsafe extern "system" fn detour(skel: usize, a: usize, b: usize, c: usize) {
     IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
     let mine = SKEL.load(Ordering::Acquire);
     if skel != 0 && skel == mine {
+        crate::handback::posing(true);
         // What the model's detour wrote into this frame: the game's values again.
         model_restore(a);
     }
@@ -2034,7 +2041,10 @@ unsafe extern "system" fn detour(skel: usize, a: usize, b: usize, c: usize) {
         body_pose(skel);
         pose_arms(skel, a, b);
         head_pose(skel);
+        crate::handback::posing(false);
+        crate::handback::steal();
     } else if mine != 0 && skel != 0 {
+        crate::handback::look(1);
         // What else is posed from the player's frame, or with the player's body?
         let same_frame = a != 0 && a == FRAME.load(Ordering::Relaxed);
         if same_frame {
@@ -4312,7 +4322,7 @@ fn keep(list: &[AtomicUsize; 4], v: usize) {
 }
 
 /// Where a bone's rotation is in the animation's frame, if the frame has it and it is what the
-/// game has just put in the bone's local entry (`local`, bit for bit): else the layout is not as
+/// game has just put in the bone's local entry (`local`), or at least a turn: else the layout is not as
 /// read, and nothing is written there.
 unsafe fn frame_place(frame: usize, map: usize, bone: u16, local: [f32; 4]) -> Option<usize> {
     if FRAME_WRITE.load(Ordering::Relaxed) == 0 || !plausible(frame) || !plausible(map) {
@@ -4329,8 +4339,27 @@ unsafe fn frame_place(frame: usize, map: usize, bone: u16, local: [f32; 4]) -> O
         return None;
     }
     if have != local.map(f32::to_bits) {
+        // (0.9.187) The game may round what it puts in the local entry: the place is the bone's all
+        // the same as long as it holds a turn. (Seen in the game: thousands of these, none off by
+        // more than the rounding. It is not what takes the fingers from the hand: handback.rs.)
         FRAME_MISFITS.fetch_add(1, Ordering::Relaxed);
-        return None;
+        let v = have.map(f32::from_bits);
+        let size = v.iter().map(|a| a * a).sum::<f32>();
+        if !(0.98..1.02).contains(&size) {
+            FRAME_NO_TURN.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let dot = v
+            .iter()
+            .zip(&local)
+            .map(|(a, b)| a * b)
+            .sum::<f32>()
+            .abs()
+            .min(1.0);
+        FRAME_OFF_DEG.fetch_max(
+            (2.0 * libm::acosf(dot).to_degrees() * 10.0) as u32,
+            Ordering::Relaxed,
+        );
     }
     Some(at)
 }
@@ -5080,6 +5109,24 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         );
     }
     if wrote {
+        let hand = |k: usize| {
+            let a = &rig.arms[k];
+            (feed.on[k] != 0).then(|| {
+                (
+                    a.fore,
+                    a.hand,
+                    &a.below_hand[..usize::from(a.n_hand).min(MAX_DESC)],
+                )
+            })
+        };
+        // (Not while the phone is out: that hand is the game's.)
+        crate::handback::keep(
+            now,
+            skel,
+            buf,
+            n as usize,
+            [hand(0), hand(1).filter(|_| !crate::phone::out(now))],
+        );
         WROTE_US.store(now, Ordering::Relaxed);
         FOLLOWED.store(followed, Ordering::Relaxed);
         FEED.write(feed);
@@ -6054,6 +6101,39 @@ unsafe fn follow_step(skel: usize, rig: &Rig, n: u32, buf: usize) {
             }
         }
     });
+}
+
+/// For the log, from the home thread: which bones follow the arms, each time that changes.
+pub fn tell_followers() {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    static SUM: AtomicU32 = AtomicU32::new(0);
+    if FOLLOW.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(e) = EXTRA.read() else { return };
+    let n = (e.n as usize).min(MAX_EXTRA);
+    let sum = (0..n).fold(e.bones ^ e.n << 16, |a, i| {
+        a.wrapping_mul(31)
+            .wrapping_add(u32::from(e.bone[i]) << 4 | u32::from(e.seg[i]))
+    });
+    if SUM.swap(sum, Ordering::Relaxed) == sum || TOLD.fetch_add(1, Ordering::Relaxed) >= 60 {
+        return;
+    }
+    let mut s = String::new();
+    for i in 0..n {
+        let j = usize::from(e.seg[i]) % SEGS;
+        s.push_str(&format!(
+            " {}{}{}{}",
+            if i < e.direct as usize { "" } else { "+" },
+            e.bone[i],
+            ["L", "R"][j / 3],
+            ["u", "f", "h"][j % 3]
+        ));
+    }
+    viper::log!(
+        "vr arms: of {} bones {n} follow the arms without hanging from them:{s}",
+        e.bones
+    );
 }
 
 /// For the log: what the looks say so far.
@@ -8680,10 +8760,12 @@ pub fn describe() -> String {
         t
     };
     s.push_str(&format!(
-        " | frame: arm turns written L {} R {} (values not as read {}, none there {}, found as this mod left them {}); the player's frames:{} (another than the call before: {} times); other skeletons posed from the player's frame: {} calls{}; other skeletons with the player's body: {} calls{}",
+        " | frame: arm turns written L {} R {} (values not as read {}, of them no turn {}, the others at most {:.1} deg off, none there {}, found as this mod left them {}); the player's frames:{} (another than the call before: {} times); other skeletons posed from the player's frame: {} calls{}; other skeletons with the player's body: {} calls{}",
         l(&FRAMED[0]),
         l(&FRAMED[1]),
         l(&FRAME_MISFITS),
+        l(&FRAME_NO_TURN),
+        l(&FRAME_OFF_DEG) as f32 / 10.0,
         l(&FRAME_EMPTY),
         l(&FRAME_KEPT),
         list(&FRAMES, false),

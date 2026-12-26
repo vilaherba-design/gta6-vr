@@ -532,6 +532,8 @@ impl Input {
             menu,
             left_click,
             right_click,
+            left_free: false,
+            at_belt: false,
             buttons,
         }))
     }

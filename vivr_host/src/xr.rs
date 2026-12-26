@@ -1377,7 +1377,14 @@ impl<'a> Session<'a> {
         // Once seen, the pad stays plugged in (still, while the controllers say nothing) until
         // the session ends: a pad that comes and goes would pause the game.
         let now_ms = self.started.elapsed().as_millis() as u64;
-        let mapped = touch.map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
+        let (left_free, at_belt) = (crate::pad::left_free(), crate::pad::at_belt());
+        let mapped = touch
+            .map(|t| crate::padmap::Touch {
+                left_free: left_free && t.left_trigger < 0.3,
+                at_belt,
+                ..t
+            })
+            .map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
         pad::set(Some(mapped.unwrap_or_default()));
         let (mut low, mut high) = pad::rumble();
         if cfg.vibration_limit {

@@ -1,5 +1,5 @@
 **Experimental VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.186 · host 0.5.47 · HUD 0.2.4 · launcher 0.2.1 · game build 1.0.2.1 only.
+Mod 0.9.187 · host 0.5.48 · HUD 0.2.4 · launcher 0.2.2 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.186 · host 0.5.47 · HUD 0.2.4 · launcher 0.2.1 · game build 1.0.2.1 
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.186.zip` below.
+1. Download `gta6-vr-v0.9.187.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off**.
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,9 +17,27 @@ Mod 0.9.186 · host 0.5.47 · HUD 0.2.4 · launcher 0.2.1 · game build 1.0.2.1 
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** everything new here has only been tried in the game (vodka-continued 1.0.2, and VODKA 0.9.2 for the older changes) with a **simulated headset**, not yet with a real Quest. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** everything new here has only been tried in the game (vodka-continued, and VODKA 0.9.2 for the older changes) with a **simulated headset**, not yet with a real Quest. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.175
+### New since 0.9.186
+
+**Controls that changed**
+
+- **Weapon wheel: hold the left grip**, then point with the right stick and open the hand to take the weapon. Two places are kept for something else: at your belt the grip takes a magazine, and at the left of your chest, food. The old way (right stick in + left grip) still works, and `grip_wheel = false` in `vivr_host.toml` leaves only that one.
+- **X drops the magazine** that is in the gun, so that you can load another. This is not new, but the guide did not say it.
+
+**Fixed**
+
+- **Magazines** stay in place in the hand, also after reloading several times in a row.
+- **Long guns**: the hands hold them from outside, without the fingers going into the gun.
+- **Big map**: the pause menu shows the whole map, not only its icons.
+- **Fingers stretched towards the body**: when the game takes the fingers off the hand, the mod now puts them back. We don't know yet what makes the game do it. If you still see it, please send us `vivr.log` and the time it happened.
+- After turning VR off and on with Numpad0, you can pick things up again.
+- **Launcher**: with VODKA's own mods turned off, VISE no longer starts either.
+
+**Upgrading:** replace the `.dll` files and the launcher. Your settings are kept.
+
+### New in 0.9.186
 
 **Weapons**
 
@@ -39,7 +57,7 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 **Controls that changed**
 
 - The d-pad (and the phone, up) is now the right stick pressed in and tilted, so the left stick goes on walking.
-- New: weapon wheel (right stick in + left grip), take cover (right stick in + right grip), grab someone (empty hands, left trigger + right grip). The wheel is shown on the flat screen.
+- New: weapon wheel (right stick in + left grip; since 0.9.187, just hold the left grip), take cover (right stick in + right grip), grab someone (empty hands, left trigger + right grip). The wheel is shown on the flat screen.
 - No button crouches any more: crouch yourself.
 - "Recenter" is in the VR menu too.
 

@@ -174,12 +174,12 @@ const MEDICINE: i32 = 50;
 /// The pocket and the mouth, from the eyes (right, forward, up; m), and how near is there. The
 /// pocket lies between the holsters of the chest, the left shoulder and the left hip.
 const POCKET: Vec3 = Vec3 {
-    x: -0.16,
-    y: 0.08,
+    x: -0.15,
+    y: 0.05,
     z: -0.28,
 };
-const POCKET_R: f32 = 0.09;
-const POCKET_LEAVE: f32 = 0.12;
+const POCKET_R: f32 = 0.08;
+const POCKET_LEAVE: f32 = 0.10;
 const MOUTH: Vec3 = Vec3 {
     x: 0.0,
     y: 0.10,

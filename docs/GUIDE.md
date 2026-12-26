@@ -63,7 +63,7 @@ screen by itself, and returns to VR afterwards.
 
 <img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
 
-<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; right stick plus menu button for the map; right stick plus left grip for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
+<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; right stick plus menu button for the map; left grip held for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
 
 | Controller | In the game |
 |------------|-------------|
@@ -78,7 +78,7 @@ screen by itself, and returns to VR afterwards.
 | Menu button (left hand) | Start (pause menu) |
 | Right stick pressed in and tilted | D-pad (up: phone). The left stick goes on walking |
 | Right stick pressed in + menu button | View / Back (map) |
-| Right stick pressed in + left grip | Weapon wheel (LB) |
+| Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and the left of the chest (food) |
 | Right stick pressed in + right grip | Take cover, leave cover (RB) |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
 | Grips, in the pause menu | Previous / next tab |
@@ -88,9 +88,10 @@ screen by itself, and returns to VR afterwards.
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
 
-**The weapon wheel:** press the right stick in and close the left grip. Keep the grip closed, let go of
-the stick and point with it at what you want; the right grip changes between weapons and items. Open the
-grip to take it. While the wheel is open the headset shows the game on a flat screen.
+**The weapon wheel:** hold the left grip closed and point with the right stick at what you want; the
+right grip changes between weapons and items. Open the grip to take it. Two places are kept
+for something else: at your belt the grip takes a magazine, and at the left of your chest, food. While the wheel
+is open the headset shows the game on a flat screen.
 
 ### Weapons
 
@@ -116,7 +117,8 @@ grip to take it. While the wheel is open the headset shows the game on a flat sc
   (menu > Game > "Guide lights"). On foot the game no longer reloads for you; to have that back, turn
   off Weapons > Reloading > "Reload only by hand". In a vehicle the game reloads as always.
 - **Each gun its own way** (menu > Weapons > Reloading, each can be turned off):
-  - The empty magazine drops by itself.
+  - The empty magazine drops by itself. To drop one that is not empty, press **X** (left controller)
+    and take another from the belt.
   - A **pistol** loaded from empty: draw the slide back with your left hand.
   - A **rifle or submachine gun** loaded from empty: draw its handle back with your left hand.
   - A **pump shotgun**: after every shot, draw the pump back and push it ahead with your left hand.

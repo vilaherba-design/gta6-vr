@@ -43,7 +43,7 @@ En las escenas, llamadas y tiendas se vuelve solo a la pantalla plana, y despué
 - El giro puede ser suave o a saltos: menú VR > **Controllers** > **Turn**.
 - **B** es el tiempo bala. Ningún botón te agacha: agáchate de verdad.
 - **Cruceta:** se inclina el mismo stick derecho que aprietas. Con el izquierdo sigues andando.
-- **Rueda de armas:** aprieta el stick derecho y cierra el agarre izquierdo. Sin abrir el agarre, suelta el stick y señala con él lo que quieras. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. Mientras la rueda está abierta, el juego se ve en pantalla plana.
+- **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. Hay dos sitios donde el agarre hace otra cosa: en el cinturón coge un cargador y en el lado izquierdo del pecho, comida. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. Mientras la rueda está abierta, el juego se ve en pantalla plana.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
 
 ## Armas
@@ -64,7 +64,7 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 **Cada arma a su manera** (todo se puede apagar en menú VR > **Weapons** > **Reloading**):
 
-- El cargador vacío cae solo.
+- El cargador vacío cae solo. Para soltar uno a medias, pulsa **X** (mando izquierdo) y coge otro del cinturón.
 - **Pistola** cargada desde vacía: tira de la corredera hacia atrás con la mano izquierda.
 - **Fusil o subfusil** cargado desde vacío: tira de su palanca hacia atrás con la mano izquierda.
 - **Escopeta de bombeo:** después de cada tiro, lleva la bomba atrás y adelante con la mano izquierda.

@@ -56,6 +56,16 @@ const ON_THIN: Fingers = [
     [0.0, 54.0, 66.0, 42.0],
 ];
 
+/// Fingers round a long gun held up from below, the palm turned to it (twohand.rs, `support_turn`):
+/// the table's are for a hand that lies along it and leave the last two open.
+const ON_LONG: Fingers = [
+    [26.0, 4.0, 14.0, 10.0],
+    [-2.0, 40.0, 42.0, 26.0],
+    [0.0, 44.0, 44.0, 26.0],
+    [1.0, 46.0, 46.0, 28.0],
+    [3.0, 48.0, 48.0, 28.0],
+];
+
 /// Fingers round a loose shell (the Moreland 850's).
 const ON_ROUND: Fingers = [
     [32.8, 18.0, 12.9, 7.3],
@@ -68,39 +78,31 @@ const ON_ROUND: Fingers = [
 /// Two submachine guns whose magazine the table's fingers leave loose.
 const OPEN: [u32; 2] = [0x3b20_9582, 0x241c_85a2];
 
+/// Guns held up by an upright handle (twohand.rs, `HANDLES`): the fingers close round it.
+const HANDLED: [u32; 2] = [0x7115_d13a, 0x3b20_9582];
+
 /// Magazines that do not reach the fist when held as the others (seen in the game, 25-12-2026).
-const IN_HAND: [(u32, f32); 8] = [
-    (0xd188_2243, -0.015),
+const IN_HAND: [(u32, f32); 9] = [
+    (0xd188_2243, 0.000),
     (0xf2fb_85f4, 0.015),
-    (0xcf33_9c0d, 0.050),
-    (0x7708_0f3e, 0.050),
+    (0xcf33_9c0d, 0.040),
+    (0x7708_0f3e, 0.035),
     (0xe685_e32f, 0.045),
-    (0x2f82_4957, 0.005),
+    (0x2f82_4957, 0.020),
     (0xf6f0_83a9, 0.055),
-    (0xc4e9_d4ed, -0.060),
+    (0xc4e9_d4ed, -0.025),
+    (0x5694_b416, 0.020),
 ];
 
 /// Bolt rifles with no magazine to take out: round by round, through the open bolt.
 const ROUNDS: [u32; 2] = [0x3db0_3763, 0x13a8_dc79];
 
-const ROUND: [f32; 3] = [0.108, -0.004, 0.097];
-const ROUND_AT: [(u32, [f32; 3]); 16] = [
-    (0xb094_2fb7, [0.108, -0.011, 0.103]),
-    (0xa96d_4140, [0.105, -0.004, 0.090]),
-    (0x40c2_bfb8, [0.105, -0.002, 0.090]),
-    (0xf238_661c, [0.083, -0.010, 0.143]),
-    (0x73c0_e6bd, [0.083, -0.010, 0.143]),
-    (0x218c_bd7d, [0.083, -0.010, 0.143]),
-    (0x2e40_179c, [0.083, -0.010, 0.143]),
-    (0xa4c5_1aae, [0.083, -0.040, 0.143]),
-    (0x8a47_693c, [0.095, -0.060, 0.165]),
-    (0x6ee1_85ac, [0.130, -0.034, 0.118]),
-    (0xdd26_fa33, [0.130, -0.034, 0.118]),
-    (0x3a7f_4de1, [0.130, -0.034, 0.118]),
-    (0xf6a4_9c8c, [0.130, -0.034, 0.118]),
-    (0x7115_d13a, [0.103, -0.022, 0.076]),
-    (0x3db0_3763, [0.095, -0.085, 0.165]),
-    (0x13a8_dc79, [0.095, -0.085, 0.165]),
+const ROUND: [f32; 3] = [0.085, -0.002, 0.080];
+const ROUND_AT: [(u32, [f32; 3]); 4] = [
+    (0x6390_0e61, [0.093, -0.004, 0.084]),
+    (0xb094_2fb7, [0.093, -0.004, 0.084]),
+    (0xa96d_4140, [0.093, -0.004, 0.084]),
+    (0x40c2_bfb8, [0.093, -0.004, 0.084]),
 ];
 
 static TEXT: &str = include_str!("weapon_poses.txt");
@@ -126,6 +128,13 @@ fn line(l: &'static str) -> Option<Gun> {
     let _support_ahead = f.next()?;
     let _grip = f.next()?;
     let support = pose(f.next()?)?;
+    let support = if matches!(category, "Handgun" | "Revolver") {
+        support
+    } else if HANDLED.contains(&hash) {
+        ON_THIN
+    } else {
+        ON_LONG
+    };
     let on_magazine = pose(f.next()?)?;
     // A pistol's thin one is closed on (the table's hand is as good as open round it here).
     let on_magazine = if category == "Handgun" || OPEN.contains(&hash) {

@@ -49,6 +49,13 @@ pub const LONG_M: f32 = 0.30;
 const HOLD_FROM_M: f32 = 0.12;
 /// ...to this far behind the muzzle.
 const HOLD_TO_M: f32 = 0.04;
+/// One known not to be a pistol, this far.
+const SHORTEST_M: f32 = 0.15;
+/// Guns with an upright handle for the left hand: how far behind the muzzle and below its line
+/// the middle of it is (m; from pictures of the game, 26-12-2026).
+const HANDLES: [(u32, f32, f32); 2] = [(0x7115_d13a, -0.005, 0.04), (0x3b20_9582, 0.04, 0.05)];
+/// The palm is this far to its left.
+const HANDLE_SIDE_M: f32 = 0.03;
 /// The left palm sits this far below the barrel's line (towards the grip's side).
 const BELOW_M: f32 = 0.03;
 /// On a short gun the left palm is kept this far from the right one.
@@ -242,6 +249,32 @@ fn ease(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
+/// How far round a long gun the left palm may be: from flat under it to on its left side (degrees).
+const ROUND_DEG: (f32, f32) = (0.0, 18.0);
+/// The fingers go across the gun, this far from the way it points (degrees).
+const ACROSS_DEG: f32 = 65.0;
+
+/// The left hand's fingers and thumb on a long gun that points along `dir`, `up` its own up: the
+/// palm against it, from below or from the left as the controller's own (`palm`) is nearer to,
+/// the fingers across it and the thumb along it.
+fn support_turn(dir: Vec3, up: Vec3, palm: Vec3) -> Option<(Vec3, Vec3)> {
+    let up = unit(up - dir * up.dot(dir))?;
+    let right = cross(dir, up);
+    let round = libm::atan2f(palm.dot(right), palm.dot(up)).to_degrees();
+    // (Well past the side it is the far way round: a palm turned down or out.)
+    let round = if round.is_finite() && round > -120.0 {
+        round
+    } else {
+        180.0
+    };
+    let (s, c) = libm::sincosf(crate::within(round, ROUND_DEG.0, ROUND_DEG.1).to_radians());
+    let out = up * c + right * s;
+    let over = right * c - up * s;
+    let (s, c) = libm::sincosf(ACROSS_DEG.to_radians());
+    let fingers = dir * c + over * s;
+    Some((fingers, cross(out, fingers)))
+}
+
 /// Where the gun is now (from the right hand as given): muzzle, direction (unit), the right
 /// palm, the barrel's "down" (towards the grip, across the barrel) and how far ahead of the
 /// palm the muzzle is.
@@ -255,6 +288,10 @@ struct Laid {
     /// other and gave any side at all (0.9.174: a pistol was never reloaded by hand).
     below: Vec3,
     reach: f32,
+    /// The left hand holds it up ahead of the right one.
+    long: bool,
+    /// It does by an upright handle: how far along from the muzzle (below 0).
+    handle: Option<f32>,
     /// From the line of the gun's bone to where the left palm holds it.
     low: Vec3,
     /// Where the left palm brings the magazine, when the gun's model says so (0.9.183).
@@ -280,7 +317,14 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
     } else {
         0
     };
-    let low = action::hold(hash).map_or(down * BELOW_M, |z| below * -z);
+    let handle = HANDLES.iter().find(|v| v.0 == hash);
+    let low = match handle {
+        // On its left side, the fingers round its front.
+        Some(h) => below * h.2 - cross(below, dir) * HANDLE_SIDE_M,
+        None => action::hold(hash).map_or(down * BELOW_M, |z| below * -z),
+    };
+    let known_long = crate::arsenal::of(hash).is_some_and(|a| !a.short);
+    let long = reach > if known_long { SHORTEST_M } else { LONG_M };
     let on_it =
         |v: Vec3| muzzle + dir * (v.x - gun.len) + cross(below * -1.0, dir) * v.y - below * v.z;
     let (load, mouth) = (
@@ -295,6 +339,8 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
             down,
             below,
             reach,
+            long,
+            handle: handle.map(|h| -h.1),
             low,
             load,
             mouth,
@@ -303,13 +349,18 @@ fn lay(right: &Hand, gun: &Gun, p: Palm) -> Option<(Laid, [Vec3; 3])> {
     ))
 }
 
+/// How far along a long gun from its muzzle (below 0) the left palm holds it, nearest to `at`.
+fn along(l: &Laid, at: f32) -> f32 {
+    l.handle
+        .unwrap_or_else(|| crate::within(at, -l.reach + HOLD_FROM_M, -HOLD_TO_M))
+}
+
 /// Where the left palm would hold the gun, from where its controller is: on a long gun the
 /// nearest place of the barrel it may hold (and how far along from the muzzle); on a short one
 /// next to the right palm.
 fn hold_place(l: &Laid, left_palm: Vec3) -> (Vec3, f32, bool) {
-    if l.reach > LONG_M {
-        let (lo, hi) = (-l.reach + HOLD_FROM_M, -HOLD_TO_M);
-        let at = crate::within((left_palm - l.muzzle).dot(l.dir), lo, hi);
+    if l.long {
+        let at = along(l, (left_palm - l.muzzle).dot(l.dir));
         (l.muzzle + l.dir * at + l.low, at, true)
     } else {
         let to = unit(left_palm - l.palm).unwrap_or(l.down);
@@ -349,15 +400,13 @@ pub fn arrange(
     // Take hold or let go.
     let mut want = false;
     if let Some((laid, left_palm)) = laid.as_ref() {
-        let place = if st.held && st.long && laid.reach > LONG_M {
+        let place = if st.held && st.long && laid.long {
             // Held: where it was taken (the hand does not slide along the barrel).
-            laid.muzzle
-                + laid.dir * crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M)
-                + laid.low
+            laid.muzzle + laid.dir * along(laid, st.at) + laid.low
         } else {
             hold_place(laid, *left_palm).0
         };
-        let turning = st.held && st.long && laid.reach > LONG_M;
+        let turning = st.held && st.long && laid.long;
         let near = if turning {
             // Held, the gun turns to the left hand: what counts is how far along the barrel the
             // hand has gone from where it took it, and a hand well off to the side (agarre7:
@@ -384,7 +433,7 @@ pub fn arrange(
             st.at = at;
             st.long = long;
             done.took = true;
-        } else if want && st.long != (laid.reach > LONG_M) {
+        } else if want && st.long != (laid.long) {
             // The gun's length was read anew (dosmanos4: taken while the rifle still read short,
             // the left hand stayed cupping the right one): hold it as what it is now.
             let (_, at, long) = hold_place(laid, *left_palm);
@@ -413,9 +462,9 @@ pub fn arrange(
     let [Some(l), Some(_)] = hands else {
         return (out, done);
     };
-    if st.long && laid.reach > LONG_M {
+    if st.long && laid.long {
         // Where the left hand holds, as the right hand alone has the gun.
-        let at = crate::within(st.at, -laid.reach + HOLD_FROM_M, -HOLD_TO_M);
+        let at = along(&laid, st.at);
         let hold = laid.muzzle + laid.dir * at + laid.low;
         let (Some(from), Some(to)) = (unit(hold - laid.palm), unit(left_palm - laid.palm)) else {
             return (out, done);
@@ -427,11 +476,30 @@ pub fn arrange(
             shift: Vec3::new(0.0, 0.0, 0.0),
         };
         done.turned_deg = turn_deg(q);
-        // The left hand on the gun where it now holds.
+        // The left hand on the gun where it now holds, its palm turned to it (0.9.187: it stayed as
+        // its controller was turned, and the fingers went into the gun).
         let held = laid.palm + rotate(q, hold - laid.palm);
-        let shift = (held - left_palm) * w;
+        let turn = l
+            .turn
+            .and_then(|t| Some((t, frame(t)?)))
+            .and_then(|(t, f)| {
+                let (dir, up) = (rotate(q, laid.dir), rotate(q, laid.below * -1.0));
+                if laid.handle.is_some() {
+                    return Some((crate::pose::frame_turn(t.0, t.1, dir, up)?, held));
+                }
+                let (a, b) = support_turn(dir, up, f[2])?;
+                // Round the gun as it is turned, as far from its line as right under it.
+                let far = laid.low.dot(laid.below).max(0.0);
+                Some((
+                    crate::pose::frame_turn(t.0, t.1, a, b)?,
+                    held - rotate(q, laid.below) * far - cross(a, b) * far,
+                ))
+            });
+        let held = turn.map_or(held, |t| t.1);
+        let turn = turn.map_or([0.0, 0.0, 0.0, 1.0], |t| part(t.0, w));
+        let shift = (held - (l.wrist + rotate(turn, left_palm - l.wrist))) * w;
         out[0] = Twist {
-            q: [0.0, 0.0, 0.0, 1.0],
+            q: turn,
             pivot: l.wrist,
             shift,
         };
@@ -471,9 +539,9 @@ pub fn test_hands(now_us: u64, gun: Option<Gun>, p: Palm) -> [(Vec3, (Vec3, Vec3
     let rf = frame(rt).unwrap_or(lf);
     let r_palm = palm_of(right.wrist, &rf, true, p);
     let l_palm = match gun.and_then(|g| lay(&right, &g, p)) {
-        Some((l, _)) if l.reach > LONG_M => {
+        Some((l, _)) if l.long => {
             let side = unit(cross(l.dir, l.down)).unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-            let at = crate::within(-l.reach * 0.5, -l.reach + HOLD_FROM_M, -HOLD_TO_M);
+            let at = along(&l, -l.reach * 0.5);
             l.muzzle + l.dir * at + l.low + side * (0.04 * c) + l.down * (0.04 * s)
         }
         Some((l, _)) => {
@@ -529,6 +597,7 @@ struct Kept {
     /// When both hands and a gun were last given (us): a magazine can be put in by hand.
     ready_us: u64,
     mag: Mag,
+    left_busy: bool,
     /// The slide or the pump in the left hand (action.rs).
     act: Act,
     /// How much the left hand is drawn to the slide or the handle, and by how far.
@@ -568,6 +637,7 @@ static KEPT: Cell<Kept> = Cell::new(Kept {
     kick: Kick::NEW,
     ready_us: 0,
     mag: Mag::NEW,
+    left_busy: false,
     act: Act::NEW,
     grab: (
         0.0,
@@ -660,7 +730,7 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
         let wants = action::wants(hash);
         // A hand that goes to a pistol's slide does not take hold of the pistol.
         let slides = wants.is_some_and(|(kind, _)| kind != Kind::Pump);
-        let (mut twist, done) = arrange(&mut k.state, now_us, hands, gun, p, if slides { OFF } else { mode });
+        let (mut twist, done) = arrange(&mut k.state, now_us, hands, gun, p, if slides || k.mag.carried { OFF } else { mode });
         // The shots kick the gun in the hands (kick.rs).
         let how = kick::how();
         if let (true, Some(right), Some(g)) = (how > 0.0, hands[1], gun) {
@@ -707,10 +777,13 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
                 k.ready_us = now_us;
                 let palm = palm_of(left.wrist, &f, false, p);
                 let holds = k.state.held;
-                k.mag.carry(holds, (palm - mag_place(&l)).length());
+                k.mag.carry(holds, (palm - mag_place(&l)).length(), (palm - l.palm).dot(l.below), crate::magazine::none_in());
                 if mag_step(&mut k.mag, now_us, palm, &l) {
                     RELOADS.fetch_add(1, Ordering::Relaxed);
                 }
+                let off = palm - l.palm;
+                let along = crate::within(off.dot(l.dir), 0.0, l.reach);
+                k.left_busy = holds || k.mag.carried || (off - l.dir * along).length() < AT_GUN_M;
                 let fetched = k.mag.fetched_us != 0;
                 let at = if fetched { mag_place(&l) } else { fetch_place(&l) };
                 let there = (palm - at).length() < INSERT_SEEN_M + 0.06;
@@ -896,7 +969,13 @@ const FETCH_M: f32 = 0.30;
 const INSERT_M: f32 = 0.08;
 /// ...a little more with the magazine seen in the hand: before the hand takes hold of the gun.
 const INSERT_SEEN_M: f32 = 0.11;
+/// The left palm this near the gun is at it.
+const AT_GUN_M: f32 = 0.18;
 const FETCH_KEEP_US: u64 = 4_000_000;
+/// Once seen in the hand it is held this long.
+const CARRY_KEEP_US: u64 = 15_000_000;
+/// Back at the belt by this much more it is put away.
+const BACK_M: f32 = 0.05;
 /// The magazine is seen in the hand from this near to where it goes (m).
 const SEEN_M: f32 = 0.26;
 
@@ -919,12 +998,18 @@ impl Mag {
         carried: false,
     };
 
-    /// Whether the magazine fetched is seen in the hand: only on the way from the belt to the gun
-    /// (an arm that just hangs has "fetched" one all the time), not in a hand that holds the gun.
-    /// `far`: the palm from where it goes in (m).
-    fn carry(&mut self, holds: bool, far: f32) {
-        let within = if self.carried { SEEN_M + 0.15 } else { SEEN_M };
-        self.carried = self.fetched_us != 0 && !holds && far < within;
+    /// Whether the magazine fetched is seen in the hand: from near the gun on (an arm that just
+    /// hangs has "fetched" one all the time), or as it leaves the belt if the gun has none; not in
+    /// a hand that holds the gun. Once in the hand it stays there until it is put in or taken back
+    /// to the belt (0.9.187: a hand a little further off lost it). `far`: the palm from where it
+    /// goes in (m); `low`: how far below the gun's palm it is.
+    fn carry(&mut self, holds: bool, far: f32, low: f32, none_in: bool) {
+        self.carried = self.fetched_us != 0
+            && if self.carried {
+                low < FETCH_M + BACK_M
+            } else {
+                !holds && low < FETCH_M && (none_in || far < SEEN_M)
+            };
     }
 }
 
@@ -965,8 +1050,14 @@ fn mag_step(m: &mut Mag, now_us: u64, left_palm: Vec3, l: &Laid) -> bool {
     if m.fetched_us == 0 {
         return false;
     }
-    if now_us.saturating_sub(m.fetched_us) > FETCH_KEEP_US {
-        m.fetched_us = 0;
+    if now_us.saturating_sub(m.fetched_us)
+        > if m.carried {
+            CARRY_KEEP_US
+        } else {
+            FETCH_KEEP_US
+        }
+    {
+        (m.fetched_us, m.carried) = (0, false);
         return false;
     }
     let d = (left_palm - mag_place(l)).length();
@@ -1014,6 +1105,18 @@ pub fn act_goal(now_us: u64) -> Option<(Vec3, bool)> {
 fn fetch_place(l: &Laid) -> Vec3 {
     let at = l.palm + l.below * (FETCH_M + 0.05) - Vec3::new(0.10, 0.0, 0.0);
     Vec3::new(at.x, at.y * 0.8, at.z)
+}
+
+/// The left hand holds the gun, is at it, or has a magazine: its grip is not the weapon wheel's.
+pub fn flags(now_us: u64) -> u32 {
+    /// VRG1 (host 0.5.48).
+    const GAME_LEFT_BUSY: u32 = 1 << 27;
+    const GAME_AT_BELT: u32 = 1 << 28;
+    KEPT.with(|k| match now_us.saturating_sub(k.ready_us) < 200_000 {
+        true if k.left_busy => GAME_LEFT_BUSY,
+        true if k.mag.fetched_us != 0 => GAME_AT_BELT,
+        _ => 0,
+    })
 }
 
 /// Whether a magazine can be put in by hand now: both hands are the player's, one with a gun.
@@ -1103,6 +1206,29 @@ mod tests {
     }
 
     #[test]
+    fn a_magazine_stays_in_the_hand() {
+        let mut m = Mag {
+            fetched_us: 1,
+            ..Mag::NEW
+        };
+        // Out of the belt but far from the gun: only for a gun with none in.
+        m.carry(false, 0.5, 0.2, false);
+        assert!(!m.carried);
+        m.carry(false, 0.5, 0.2, true);
+        assert!(m.carried);
+        // Held far away, and at the edge of the belt; put away further down.
+        m.carry(false, 0.9, -0.3, false);
+        assert!(m.carried);
+        m.carry(false, 0.4, 0.32, false);
+        assert!(m.carried);
+        m.carry(false, 0.4, 0.36, false);
+        assert!(!m.carried);
+        // Not in a hand that already holds the gun.
+        m.carry(true, 0.1, 0.1, true);
+        assert!(!m.carried);
+    }
+
+    #[test]
     fn reload_by_hand() {
         let r = right();
         let (l, _) = lay(&r, &rifle(), P).unwrap();
@@ -1175,8 +1301,8 @@ mod tests {
         assert!(want.dot(got) > 0.9999, "{:?} {:?}", want, got);
         // And the left hand is put there.
         let lw = tw[0].wrist(l.wrist);
-        let lf = frame(l.turn.unwrap()).unwrap();
-        assert!(near(palm_of(lw, &lf, false, P), held, 1.0e-4));
+        let lf = frame(tw[0].turn(l.turn.unwrap())).unwrap();
+        assert!(near(palm_of(lw, &lf, false, P), held, 0.025));
         // The right palm stays where its controller is.
         let rf = frame(r.turn.unwrap()).unwrap();
         let rw = tw[1].wrist(r.wrist);
@@ -1186,6 +1312,28 @@ mod tests {
             palm_of(r.wrist, &rf, true, P),
             1.0e-4
         ));
+    }
+
+    #[test]
+    fn the_palm_lies_against_a_long_gun() {
+        let (y, z, x) = (
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        // The palm up, to the right, down: up, half way up the left side, the same.
+        for (palm, deg) in [
+            (z, 0.0f32),
+            (x, 18.0),
+            (z * -1.0 + x * 0.1, 18.0),
+            (x * -1.0, 0.0),
+        ] {
+            let (f, t) = support_turn(y, z, palm).unwrap();
+            let n = cross(f, t);
+            let r = deg.to_radians();
+            assert!(near(n, z * r.cos() + x * r.sin(), 1.0e-4), "{n:?}");
+            assert!(f.dot(x) > 0.3 && f.dot(y) > 0.3 && t.dot(y) > 0.8);
+        }
     }
 
     #[test]

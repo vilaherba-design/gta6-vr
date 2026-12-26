@@ -117,6 +117,8 @@ pub(crate) struct Config {
     pub stick_drive: bool,
     /// (0.5.41) In a vehicle the right grip takes hold of the wheel and the hand turns it (wheel.rs).
     pub wheel_hand: bool,
+    /// (0.5.48) On foot the left grip held on, with nothing to take, opens the weapon wheel.
+    pub grip_wheel: bool,
     /// Where the controllers' left stick walks to on foot (`move_dir` / `direccion_paso`).
     pub move_dir: MoveDir,
     /// A picture for each eye, made from the game's picture and its depth (needs DLSS as the
@@ -233,6 +235,7 @@ impl Config {
         phone_stick: true,
         stick_drive: true,
         wheel_hand: true,
+        grip_wheel: true,
         move_dir: MoveDir::Hand,
         stereo: false,
         stereo_strength: 1.0,
@@ -465,6 +468,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             }
             "phone_stick" | "palanca_movil" => parse_bool(v).map(|x| c.phone_stick = x).is_some(),
             "wheel_hand" | "volante_mano" => parse_bool(v).map(|x| c.wheel_hand = x).is_some(),
+            "grip_wheel" | "rueda_agarre" => parse_bool(v).map(|x| c.grip_wheel = x).is_some(),
             "stick_drive" | "conducir_palanca" => {
                 parse_bool(v).map(|x| c.stick_drive = x).is_some()
             }

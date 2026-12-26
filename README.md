@@ -6,7 +6,7 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: early and experimental (mod 0.9.186, host 0.5.47, HUD 0.2.4, launcher 0.2.1).**
+> **Status: early and experimental (mod 0.9.187, host 0.5.48, HUD 0.2.4, launcher 0.2.2).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean

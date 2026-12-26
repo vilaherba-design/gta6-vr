@@ -664,7 +664,7 @@ fn far_off(t: Vec3, rest: [f32; 3]) -> bool {
 }
 
 /// A hanging bone further than this from its place (m) is put back.
-const EXTRA_BACK_M: f32 = 0.10;
+const EXTRA_BACK_M: f32 = 0.03;
 /// Which hanging bones were put back (a bit each), and the last one: bone, how far off (mm).
 static EXTRA_BACK: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static EXTRA_LAST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];

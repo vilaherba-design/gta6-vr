@@ -86,6 +86,7 @@ mod force;
 mod gate;
 mod grab;
 mod guide;
+mod handback;
 mod head;
 mod holster;
 mod kick;
@@ -945,6 +946,7 @@ impl GameLink {
             | food::flags(viper_rt::sys::now_us())
             | kick::flags()
             | action::flags(now_us)
+            | twohand::flags(now_us)
             | ride::flags(now_us);
         let strafe = strafe
             | if car::fading(viper_rt::sys::now_us()) {
@@ -1723,7 +1725,7 @@ impl Config {
         arm_frame: true,
         body_follow: true,
         twin_follow: true,
-        arm_follow: true,
+        arm_follow: false,
         arm_early: true,
         arm_early_layers: true,
         arm_hinge: true,
@@ -1797,7 +1799,7 @@ impl Config {
             arm_frame: bool_setting(m, "arm_frame", true),
             body_follow: bool_setting(m, "body_follow", true),
             twin_follow: bool_setting(m, "twin_follow", true),
-            arm_follow: bool_setting(m, "arm_follow", true),
+            arm_follow: bool_setting(m, "arm_follow", false),
             arm_early: bool_setting(m, "arm_early", true),
             arm_early_layers: bool_setting(m, "arm_early_layers", true),
             arm_hinge: bool_setting(m, "arm_hinge", true),
@@ -5864,6 +5866,11 @@ fn register(m: &mut Mod) {
     action::set_bolt(bool_setting(m, "pull_bolt", true));
     magazine::set_drops(bool_setting(m, "mag_drops", true));
     offhand::set_on(bool_setting(m, "gun_on_back", true));
+    handback::set_steal(f32_setting(m, "fingers_back_test", 0.0, 0.0, 1.0));
+    handback::set(
+        bool_setting(m, "fingers_back", true),
+        f32_setting(m, "fingers_back_after", 0.0, 0.0, 600.0),
+    );
     climb::set_on(bool_setting(m, "climb_hands", true));
     gate::set_on(bool_setting(m, "early_wait", true));
     grab::set_on(bool_setting(m, "hand_grab", true));
@@ -7416,6 +7423,8 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     // flat screen, with the wheel on it.
     let held = FRAME.with(|f| f.hands.wheel()).unwrap_or(false);
     let now_us = viper_rt::sys::now_us();
+    // 0.9.187: nor does the game show its big map while the view is ours: only the marks on it.
+    let menu = viewport::paused();
     let (wheel, was) = {
         let mut st = shared.borrow_mut();
         if !held {
@@ -7423,7 +7432,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         } else if st.wheel_since == 0 {
             st.wheel_since = now_us.max(1);
         }
-        let on = held && now_us.saturating_sub(st.wheel_since) >= WHEEL_AFTER_US;
+        let on = menu || held && now_us.saturating_sub(st.wheel_since) >= WHEEL_AFTER_US;
         (on, core::mem::replace(&mut st.wheel, on))
     };
     if wheel {
@@ -7447,7 +7456,14 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         };
         if let Some(cam) = cam {
             release(g, cam);
-            viper::log!("vr: the weapon wheel: flat while its button is held");
+            viper::log!(
+                "vr: {}: flat while it is open",
+                if menu {
+                    "the game's menu"
+                } else {
+                    "the weapon wheel"
+                }
+            );
         }
         show_player(g, shared);
         sharp::release(g);
@@ -7455,7 +7471,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     }
     if was {
         FRAME.with(|f| f.steady_resume = true);
-        viper::log!("vr: the weapon wheel is closed: the VR view goes on");
+        viper::log!("vr: the menu or the weapon wheel is closed: the VR view goes on");
     }
     let Ok(me) = g.player() else {
         return Ok(Flow::Continue);

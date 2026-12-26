@@ -253,6 +253,9 @@ fn moved(m: &Rows, to: &Pose) -> Rows {
 
 unsafe extern "system" fn matrix_detour(out: *mut Rows, entity: usize, flag: u8) -> u8 {
     IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
+    if entity != 0 && WEAPONS.iter().any(|w| w.load(Ordering::Relaxed) == entity) {
+        crate::handback::look(2);
+    }
     let orig = MATRIX.original();
     let r = if orig != 0 {
         let f: unsafe extern "system" fn(*mut Rows, usize, u8) -> u8 = core::mem::transmute(orig);

@@ -95,6 +95,10 @@ pub(crate) const GAME_DUCKED: u32 = 1 << 24;
 /// (0.5.44, vivr 0.9.181, action.rs) No round in the gun's chamber: the controllers' right trigger
 /// is kept from the game until the slide or the pump is worked.
 pub(crate) const GAME_NO_FIRE: u32 = 1 << 26;
+/// (0.5.48, vivr 0.9.187, twohand.rs) The left hand holds the gun, works it or has a magazine.
+pub(crate) const GAME_LEFT_BUSY: u32 = 1 << 27;
+/// (0.5.48, vivr 0.9.187, twohand.rs) The left hand was at the belt just now, a gun in the other.
+pub(crate) const GAME_AT_BELT: u32 = 1 << 28;
 // VRG1 flags, bits 16 to 23 (mod 0.9.174): the gun just fired (rumble.rs, `Guns`).
 
 static POSE: AtomicUsize = AtomicUsize::new(0);

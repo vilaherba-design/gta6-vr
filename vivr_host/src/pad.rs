@@ -246,6 +246,24 @@ pub(crate) fn driving() -> bool {
     shared().driving
 }
 
+/// (0.5.48) The left hand is on foot, away from the holsters and the gun, with nothing to take: its
+/// grip held on is the weapon wheel (`grip_wheel`).
+pub(crate) fn left_free() -> bool {
+    if !crate::config::get().grip_wheel || crate::shm::game_paused() {
+        return false;
+    }
+    use crate::shm::{GAME_CHUTE, GAME_LEFT_BUSY, GAME_ON_FOOT, GAME_PHONE, GAME_USING};
+    let s = shared();
+    let busy =
+        crate::holster::GAME_HOLSTER_L | GAME_LEFT_BUSY | GAME_PHONE | GAME_USING | GAME_CHUTE;
+    s.told(GAME_ON_FOOT) && !s.told(busy)
+}
+
+/// The left hand is at the belt with a gun in the other: its grip may close on a magazine.
+pub(crate) fn at_belt() -> bool {
+    shared().told(crate::shm::GAME_AT_BELT)
+}
+
 /// The wheel held in the hand (`None`: let go of).
 pub(crate) fn set_wheel(x: Option<i16>) {
     let mut s = shared();

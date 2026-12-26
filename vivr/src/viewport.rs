@@ -229,7 +229,15 @@ pub fn set_game_block(base: usize) {
 /// own. The host leaves the middle of the interface alone meanwhile (the map's mark is there).
 const GAME_PAUSED: usize = 56;
 
+static PAUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The game's menu or map is open (a rifle's scope is not taken for it).
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
+}
+
 pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::Relaxed);
     let base = GAME_BLOCK.load(Ordering::Acquire);
     if base != 0 {
         // SAFETY: inside the host's block (64 bytes), mapped for the life of the process.

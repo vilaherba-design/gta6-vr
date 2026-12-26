@@ -150,14 +150,44 @@ pub fn drops_on() -> bool {
 pub fn set_drops(on: bool) {
     DROPS.store(on, Ordering::Relaxed);
 }
+/// No magazine in it, or an empty one.
+pub fn none_in() -> bool {
+    empty() || ejected()
+}
 pub fn empty() -> bool {
     EMPTY.load(Ordering::Relaxed)
+}
+
+/// The gun (its hash) whose magazine the reload button let go of, until a new one is in (0.9.187).
+static EJECTED: AtomicU32 = AtomicU32::new(0);
+
+/// The reload button: whether `hash`'s magazine can be let go of now.
+pub fn can_eject(hash: u32) -> bool {
+    let now = viper_rt::sys::now_us();
+    let mine = show_on()
+        && only_hand()
+        && DRAW.installed()
+        && crate::reload::is_on()
+        && crate::action::on_foot();
+    let whole = crate::arsenal::of(hash).is_some_and(|a| a.load == Load::Magazine);
+    mine && whole
+        && EJECTED.load(Ordering::Relaxed) != hash
+        && crate::twohand::can_reload(now)
+        && STORE.with(|s| s.guns.iter().any(|g| g.hash == hash && !g.loose))
+}
+pub fn eject(hash: u32) {
+    EJECTED.store(hash, Ordering::Relaxed);
 }
 
 /// The gun wants a magazine: few rounds left, or one is already on its way in the hand.
 pub fn wanted(now_us: u64) -> bool {
     LOW.load(Ordering::Relaxed)
+        || EJECTED.load(Ordering::Relaxed) != 0 && ejected()
         || ROOM.load(Ordering::Relaxed) && crate::twohand::magazine(now_us).0
+}
+fn ejected() -> bool {
+    let e = EJECTED.load(Ordering::Relaxed);
+    e != 0 && e == crate::pose::gh_weapon()
 }
 /// The entity whose magazine is written now (0: none), for the draw's detour.
 static SHOWN: AtomicUsize = AtomicUsize::new(0);
@@ -213,6 +243,9 @@ struct Gun {
     round: Vec3,
     /// What its model says of it (action.rs).
     info: Info,
+    /// Where its own origin is from the ped's weapon bone: every gun hangs from its grip, and its
+    /// bones are told from its origin (0.9.187: up to 25 cm off; the magazine in the hand was too).
+    origin: Vec3,
     /// From the palm to its seat point, in the hand (m).
     along: f32,
     /// Where the magazine is on the gun, which way it goes in and how far it comes (m).
@@ -701,6 +734,7 @@ unsafe fn read_gun(
             at,
             up,
             travel: 0.045,
+            origin: on_bone,
         });
     }
     let (out, at) = tree("wap_mag", "aap_mag", &|_| false);
@@ -743,6 +777,7 @@ unsafe fn read_gun(
         at,
         up,
         travel,
+        origin: on_bone,
     })
 }
 
@@ -785,6 +820,17 @@ pub fn look(hash: u32, clip: u32, spare: bool, calm_us: u64) {
             |g: &Gun| g.hash == hash && g.entity == entity && Some(g.skeleton) == skeleton;
         let work = STORE.with(|s| s.guns.iter().find(|g| known_one(g)).map(|g| g.info));
         crate::action::set_gun(hash, work);
+        // The weapon seen in the hand may still be the one before: another gun's bones are not this
+        // one's (Axel's game, 26-12-2026: a shotgun learnt with a rifle's).
+        if work.is_none()
+            && STORE.with(|s| {
+                s.guns
+                    .iter()
+                    .any(|g| g.hash != hash && g.entity == entity && Some(g.skeleton) == skeleton)
+            })
+        {
+            return;
+        }
         if work.is_some() || calm_us < 1_000_000 || known.short && clip == 0 {
             return;
         }
@@ -862,13 +908,12 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
     // An empty gun lets its magazine fall, when only the hand puts one in.
     let drops = {
         let since = EMPTY_US.load(Ordering::Relaxed);
-        let mine = DROPS.load(Ordering::Relaxed)
+        let mine = (DROPS.load(Ordering::Relaxed) || ejected())
             && ONLY_HAND.load(Ordering::Relaxed)
             && crate::reload::is_on()
             && crate::action::on_foot();
         show && mine
-            && since != 0
-            && now.saturating_sub(since) > DROP_US
+            && (ejected() || since != 0 && now.saturating_sub(since) > DROP_US)
             && crate::twohand::can_reload(now)
     };
     let (events, w) = STORE.with(|s| {
@@ -876,12 +921,20 @@ pub fn posed(now: u64, left: Option<Left>, gun: Option<(Q, Vec3)>) {
         let put_in = s.inserts.is_some_and(|i| i != inserts);
         s.inserts = Some(inserts);
         if put_in {
+            EJECTED.store(0, Ordering::Relaxed);
             events |= E_IN;
         }
         let index = s
             .guns
             .iter()
             .position(|g| g.entity == entity && g.hash == hash && entity != 0);
+        // From here on the gun's own origin, not the bone it hangs from.
+        let gun = gun.map(|(gq, gt)| {
+            (
+                gq,
+                gt + rotate(gq, index.map_or(Vec3::default(), |i| s.guns[i].origin)),
+            )
+        });
         if let (None, true, Some(i), Some((gq, gt))) =
             (s.state, drops && !carried && !put_in, index, gun)
         {

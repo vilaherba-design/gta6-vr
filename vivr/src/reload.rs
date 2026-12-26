@@ -15,6 +15,7 @@ static ON: AtomicBool = AtomicBool::new(true);
 /// The weapon last in the hand (hash; 0 none), its clip, and whether the game's control was down.
 static LAST_W: AtomicU32 = AtomicU32::new(0);
 static LAST_CLIP: AtomicU32 = AtomicU32::new(u32::MAX);
+static PRESSED: AtomicBool = AtomicBool::new(false);
 static CTRL_DOWN: AtomicBool = AtomicBool::new(false);
 /// Counts for the log: reloads by hand, by the game, presses of its control.
 static BY_HAND: AtomicU32 = AtomicU32::new(0);
@@ -101,8 +102,13 @@ pub fn start(g: &Game<'_>) {
         return;
     }
     crate::arsenal::start();
-    g.every(20, |_| {
+    g.every(20, |g| {
         crate::magazine::sounds();
+        let down = controls::pressed(g, controls::RELOAD);
+        if down && !CTRL_DOWN.swap(down, Ordering::Relaxed) {
+            PRESSED.store(true, Ordering::Relaxed);
+        }
+        CTRL_DOWN.store(down, Ordering::Relaxed);
         Ok(Flow::Continue)
     });
     let mut menu = Menu::NEW;
@@ -180,6 +186,8 @@ fn step(g: &Game<'_>) -> Result<()> {
         viper::log!("vr grip: the hold of {h:#010x} kept in the store ({r:?})");
     }
     crate::fingers::tell_put_back();
+    crate::pose::tell_followers();
+    crate::handback::tell();
     if let Some((h, q)) = crate::fingers::grip_to_save() {
         let mut s = alloc::string::String::new();
         for (i, v) in q.iter().enumerate() {
@@ -197,17 +205,36 @@ fn step(g: &Game<'_>) -> Result<()> {
         // No weapon: at once (the time above only covers a late timer, agarre10).
         ARMED_US.store(0, Ordering::Relaxed);
     }
-    let clip = if w.is_some() {
+    let mut clip = if w.is_some() {
         me.clip_in_hand().unwrap_or(0)
     } else {
         0
     };
-    let down = controls::pressed(g, controls::RELOAD);
-    if down && !CTRL_DOWN.swap(true, Ordering::Relaxed) {
+    if PRESSED.swap(false, Ordering::Relaxed) {
         PRESSES.fetch_add(1, Ordering::Relaxed);
-        viper::log!("vr reload: the game's reload control (INPUT_RELOAD) went down; weapon {hash:#010x}, clip {clip}");
-    } else if !down {
-        CTRL_DOWN.store(false, Ordering::Relaxed);
+        // (0.9.187) Reloading by hand the button lets go of the magazine. Its rounds go back to
+        // the ones carried; the one in the chamber stays.
+        let mut did = "";
+        if let Some(w) = w.filter(|w| {
+            clip > 0
+                && !crate::synced::game_paused()
+                && me.ammo(*w).is_ok_and(|all| all > 1)
+                && crate::magazine::can_eject(hash)
+        }) {
+            if clip > 1 {
+                let _ = me.set_clip(w, 1);
+                if me.clip_in_hand().unwrap_or(1) > 1 {
+                    fill_copies(me.address(), hash, me.handle().ok(), Some(1));
+                }
+            }
+            let now = me.clip_in_hand().unwrap_or(clip);
+            if now <= 1 {
+                crate::magazine::eject(hash);
+                clip = now;
+                did = "; its magazine let go of";
+            }
+        }
+        viper::log!("vr reload: the game's reload control (INPUT_RELOAD) went down; weapon {hash:#010x}, clip {clip}{did}");
     }
     let (last_w, last) = (
         LAST_W.swap(hash, Ordering::Relaxed),
@@ -218,7 +245,6 @@ fn step(g: &Game<'_>) -> Result<()> {
         crate::action::loaded_by_game();
         viper::log!("vr reload: the game filled the clip of {hash:#010x}: {last} -> {clip}");
     }
-    let mut clip = clip;
     if crate::twohand::mode() != crate::twohand::TEST {
         TEST_EMPTIED.store(false, Ordering::Relaxed);
     } else if let Some(w) = w.filter(|_| clip > 2 && !TEST_EMPTIED.swap(true, Ordering::Relaxed)) {
@@ -333,6 +359,7 @@ pub fn note() -> alloc::string::String {
     ) + &crate::magazine::note()
         + &crate::action::note()
         + &crate::offhand::note()
+        + &crate::handback::note()
         + &crate::throw::note()
         + &crate::grab::note()
         + &crate::door::note()

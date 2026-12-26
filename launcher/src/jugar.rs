@@ -44,6 +44,10 @@ pub fn entorno(a: &Ajustes, mods: &Path) -> Vec<(&'static str, OsString)> {
     ] {
         v.push((k, x.into()));
     }
+    if !a.mods_de_vodka {
+        // VISE sits beside VODKA as xinput1_4.dll, out of the mods folder: it is told not to start.
+        v.push(("VISE_XINPUT_NO_BOOTSTRAP", "1".into()));
+    }
     v
 }
 

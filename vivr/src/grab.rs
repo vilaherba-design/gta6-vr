@@ -608,7 +608,8 @@ fn take(s: &mut Store, ped: usize, t: Thing, bone: u16, h: Pose, palm: Vec3) -> 
         unsafe { run(ATTACH, &a, 0) };
         pose_of(t.ptr).0
     };
-    let first = TAKEN.fetch_add(1, Ordering::Relaxed) < 3;
+    let taken = TAKEN.fetch_add(1, Ordering::Relaxed);
+    let first = taken < 40;
     let bare = first.then(|| hang(([0.0, 0.0, 0.0, 1.0], sits.1)));
     let turned = hang(sits);
     if let Some(bare) = bare {
@@ -752,9 +753,10 @@ fn let_go(g: &Game<'_>, t: Thing, hand: Option<Pose>, sits: Pose, v: Vec3) {
     }
 }
 
-/// The mod goes: nothing stays on the hands.
+/// The mod goes, or VR is switched off: nothing stays on the hands. (Whether things are picked up
+/// at all is the player's choice and stays: until 0.9.186 it was turned off here, and after VR off
+/// and on nothing could be picked up.)
 pub fn unload() {
-    ON.store(false, Ordering::Relaxed);
     STORE.with(|s| {
         for (h, mine) in s.hand.iter_mut().zip(&mut s.mine) {
             if let Hand::Held(t, _) = core::mem::replace(h, Hand::Empty) {

@@ -68,6 +68,10 @@ pub struct Touch {
     pub menu: bool,
     pub left_click: bool,
     pub right_click: bool,
+    /// The left hand is free (pad.rs): its grip held on opens the weapon wheel.
+    pub left_free: bool,
+    /// That hand is, or was a moment ago, at the belt a magazine is taken from.
+    pub at_belt: bool,
     /// Per hand (left, right) the VRH1 buttons' bits (see shm.rs `BTN_*`): pressed and touched.
     pub buttons: [u32; 2],
 }
@@ -236,6 +240,11 @@ pub fn turn_stick(x: i16, y: i16, d: f32) -> (i16, i16) {
     (to(fx * c - fy * s), to(fx * s + fy * c))
 }
 
+/// The left grip held this long by a free hand opens the weapon wheel.
+const WHEEL_MS: u64 = 250;
+/// And this long at the belt with a gun in the other hand: it may be closing on a magazine.
+const WHEEL_BELT_MS: u64 = 800;
+
 /// What is remembered from one moment to the next.
 #[derive(Default)]
 pub struct Mapper {
@@ -243,6 +252,8 @@ pub struct Mapper {
     rb: bool,
     /// Per grip (left, right): it was pressed with the right stick held, and still is.
     taken: [bool; 2],
+    /// Since when the left grip is closed by a hand that was free all the time (milliseconds).
+    held_since: Option<u64>,
     /// The direction the right stick gives while pressed.
     dpad: u16,
     /// The right stick gave a direction and has not come back to the middle yet: it turns nothing.
@@ -279,6 +290,17 @@ impl Mapper {
         for (k, down) in [self.lb, self.rb].into_iter().enumerate() {
             let new = down && !was[k] && t.right_click;
             self.taken[k] = down && (self.taken[k] || new);
+        }
+        // (0.5.48) The left grip held on with a free hand: the weapon wheel, as LB on a pad.
+        self.held_since = match self.held_since {
+            _ if !self.lb || !t.left_free || self.taken[0] => None,
+            None if !was[0] => Some(now_ms),
+            since => since,
+        };
+        if self.held_since.is_some_and(|since| {
+            now_ms.saturating_sub(since) >= if t.at_belt { WHEEL_BELT_MS } else { WHEEL_MS }
+        }) {
+            (self.taken[0], self.held_since) = (true, None);
         }
         let mut chorded = self.taken != [false; 2];
         set(self.lb, LEFT_SHOULDER);
@@ -587,6 +609,52 @@ mod tests {
         assert_eq!(m.map(&out, 600, DEAD).rx, 0);
         m.map(&Touch::default(), 610, DEAD);
         assert_eq!(m.map(&out, 620, DEAD).rx, 32767);
+    }
+
+    #[test]
+    fn the_left_grip_held_opens_the_wheel() {
+        let mut m = Mapper::default();
+        let t = Touch {
+            left_grip: 1.0,
+            left_free: true,
+            right_stick: [1.0, 0.0],
+            ..Touch::default()
+        };
+        assert_eq!(m.map(&t, 0, DEAD).chord, 0);
+        assert_eq!(m.map(&t, 200, DEAD).chord, 0);
+        let p = m.map(&t, 260, DEAD);
+        assert_eq!((p.rx, p.chord), (32767, LEFT_SHOULDER));
+        // It stays until the hand opens, free or not.
+        assert_eq!(
+            m.map(
+                &Touch {
+                    left_free: false,
+                    ..t
+                },
+                900,
+                DEAD
+            )
+            .chord,
+            LEFT_SHOULDER
+        );
+        assert_eq!(m.map(&Touch::default(), 1000, DEAD).chord, 0);
+        // Closed on something: never, even once the hand is free again.
+        m.map(
+            &Touch {
+                left_free: false,
+                ..t
+            },
+            2000,
+            DEAD,
+        );
+        assert_eq!(m.map(&t, 2100, DEAD).chord, 0);
+        assert_eq!(m.map(&t, 3000, DEAD).chord, 0);
+        // At the belt it may be closing on a magazine: later.
+        m.map(&Touch::default(), 4000, DEAD);
+        let belt = Touch { at_belt: true, ..t };
+        m.map(&belt, 4100, DEAD);
+        assert_eq!(m.map(&belt, 4800, DEAD).chord, 0);
+        assert_eq!(m.map(&belt, 4950, DEAD).chord, LEFT_SHOULDER);
     }
 
     #[test]

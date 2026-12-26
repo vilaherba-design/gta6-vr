@@ -119,7 +119,7 @@ fps_lock = "off"
 #   Menu button (left hand)           = Start
 #   Right stick pressed in and tilted = d-pad (up, down, left, right)
 #   Right stick pressed + menu button = View (Back)
-#   Right stick pressed + left grip   = LB (weapon wheel)
+#   Left grip held on foot            = LB (weapon wheel; see grip_wheel)
 #   Right stick pressed + right grip  = RB (take cover)
 #   Left trigger + right grip, unarmed = grab the person in front of you
 #   B = bullet time (L3+R3); no button crouches
@@ -135,6 +135,9 @@ vibration_limit = true
 
 # With the phone out, the right stick is its direction pad and B goes back.
 phone_stick = true
+# On foot, the left grip held with nothing to take opens the weapon wheel. false = only with the
+# right stick pressed in.
+grip_wheel = true
 # In a vehicle, the right grip takes hold of the wheel and your hand turns it.
 wheel_hand = true
 
