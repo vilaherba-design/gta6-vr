@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use crate::config::{Ajustes, FLUIDO_ENTORNO};
+use crate::config::{Ajustes, FLUIDO};
 use crate::estado::{motor_en, JUEGO, MOTORES};
 use crate::sistema::SIN_VENTANA;
 
@@ -45,7 +45,7 @@ pub fn entorno(a: &Ajustes, mods: &Path) -> Vec<(&'static str, OsString)> {
         v.push((k, x.into()));
     }
     if a.fluido {
-        v.extend(FLUIDO_ENTORNO.iter().map(|(k, x)| (*k, x.into())));
+        v.extend(FLUIDO.iter().map(|(k, x)| (*k, x.into())));
     }
     if !a.mods_de_vodka {
         // VISE sits beside VODKA as xinput1_4.dll, out of the mods folder: it is told not to start.
@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(de(&a, "LARP_UPSCALER_SCALE"), "0.67");
         assert_eq!(de(&a, "LARP_DATA_DIR"), r"C:\V\data");
         assert_eq!(de(&a, "LARP_SDL"), "0");
-        for (k, x) in FLUIDO_ENTORNO {
+        for (k, x) in FLUIDO {
             let hay = |a: &Ajustes| {
                 entorno(a, Path::new("m"))
                     .iter()

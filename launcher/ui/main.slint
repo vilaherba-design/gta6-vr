@@ -149,7 +149,7 @@ export component Ventana inherits Window {
             spacing: 6px;
             HorizontalLayout {
                 spacing: 14px;
-                Text { text: Idioma.es ? "Gráficos" : "Graphics"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                Text { text: Idioma.es ? "Perfil" : "Profile"; width: 114px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
                 ComboBox {
                     horizontal-stretch: 1;
                     model: root.perfiles;
@@ -162,8 +162,8 @@ export component Ventana inherits Window {
                 padding-left: 128px;
                 Text {
                     text: root.perfil == 0
-                        ? (Idioma.es ? "Los mismos gráficos que juegas sin gafas." : "The same graphics as without the headset.")
-                        : (Idioma.es ? "Baja lo que menos se nota en las gafas. Solo en VR: sin gafas no cambia nada." : "Lowers what shows least in the headset. Only in VR: nothing changes without it.");
+                        ? (Idioma.es ? "La imagen más nítida, a 3840x2160." : "The sharpest picture, at 3840x2160.")
+                        : (Idioma.es ? "El juego dibuja una imagen más pequeña, a 2880x1920: algo más blanda, con más fps." : "The game draws a smaller picture, at 2880x1920: a little softer, with more fps.");
                     color: Tono.suave; font-size: 13px; wrap: word-wrap;
                 }
             }

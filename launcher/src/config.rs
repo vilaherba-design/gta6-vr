@@ -12,15 +12,10 @@ pub const CALIDADES: [(&str, &str, f32); 4] = [
     ("Ultra rendimiento", "Ultra performance", 0.33),
 ];
 
-/// What the smooth profile puts in VODKA's settings for the session (`prestado.rs`).
-// PENDING: the values come from the measurements.
-pub const FLUIDO: &[(&str, &str)] = &[
-    ("global_illumination_quality", "medium"),
-    ("tree_quality", "low"),
-];
-
-/// What the smooth profile gives to VODKA in environment variables.
-pub const FLUIDO_ENTORNO: &[(&str, &str)] = &[("LARP_RR", "0")];
+/// The smooth profile: a smaller picture, nearer to the shape each eye sees. Measured on an RTX 4090 it saves
+/// about 3.5 ms a frame; the title's quality levels, all at their lowest, only 1 ms. The engine takes few sizes
+/// (it refuses 3200x1800, for one).
+pub const FLUIDO: &[(&str, &str)] = &[("LARP_RESOLUTION", "2880x1920")];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -33,9 +28,9 @@ pub struct Ajustes {
     pub mods_de_vodka: bool,
     /// The 3D: `false` normal (one picture and its depth), `true` alternate eyes (`tresd.rs`).
     pub ojos_alternos: bool,
-    /// The smooth profile: lower graphics in the VR session, for more frames ([`FLUIDO`]).
+    /// The smooth profile, for more frames ([`FLUIDO`]).
     pub fluido: bool,
-    /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`prestado.rs`). Only in the file.
+    /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`dlss5.rs`). Only in the file.
     pub dlss5: bool,
 }
 
