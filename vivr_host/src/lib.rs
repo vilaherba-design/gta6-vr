@@ -28,6 +28,7 @@ mod config;
 mod cuts;
 mod depth;
 mod dump;
+mod eyedlss;
 mod fist;
 mod headfilter;
 mod holster;

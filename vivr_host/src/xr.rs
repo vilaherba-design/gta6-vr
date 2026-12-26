@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use openxr_sys as xr;
@@ -2943,6 +2943,18 @@ impl<'a> Session<'a> {
                         f.map_or(0, |f| f.eye)
                     );
                 }
+            }
+            if cfg.dlss_per_eye {
+                use crate::eyedlss::{JOINED, NO_CAMERA, RESTARTED, SHARED, TWIN};
+                let take = |n: &AtomicU64| n.swap(0, Ordering::Relaxed);
+                log!(
+                    "stats: dlss_per_eye: {:.1} pictures/s to the right eye's DLSS, {:.1}/s with the motion joined, {} begun anew, {} without a camera, {:.1}/s offsets shared",
+                    take(&TWIN) as f32 / secs,
+                    take(&JOINED) as f32 / secs,
+                    take(&RESTARTED),
+                    take(&NO_CAMERA),
+                    take(&SHARED) as f32 / secs
+                );
             }
             if self.square != 0.0 {
                 log!(

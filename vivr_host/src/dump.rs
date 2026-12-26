@@ -4,7 +4,8 @@
 //! Asked for by making a file `viper_vr_host.dump` beside the log. Its text is the folder the
 //! files go to (empty: the log's folder). The file is removed when it is seen. Written:
 //! `estereo_color_<w>x<h>_f<format>.raw` (rows of 4-byte pixels), `estereo_depth_<w>x<h>.f32`
-//! (rows of 32-bit floats) and `estereo_info.txt`.
+//! (rows of 32-bit floats), `estereo_motion_<w>x<h>.rg16f` (0.5.60: the motion DLSS was given,
+//! rows of two 16-bit floats) and `estereo_info.txt`, with that frame's camera.
 
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
@@ -79,6 +80,9 @@ pub(crate) struct Pending {
     color_format: i32,
     depth: ID3D12Resource,
     depth_fp: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    motion: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+    /// Lines on the frame the motion is of, for `estereo_info.txt`.
+    of: String,
     used: (u32, u32),
     serial: u64,
     fov_deg: f32,
@@ -171,18 +175,32 @@ pub(crate) unsafe fn record(
     let depth = depth?;
     let (color, color_fp) = readback(device, back_desc)?;
     let (depth_buf, depth_fp) = readback(device, &depth.tex.GetDesc())?;
+    let motion = depth
+        .motion
+        .as_ref()
+        .and_then(|m| readback(device, &m.GetDesc()));
     copy_out(list, back, &color, color_fp);
-    list.ResourceBarrier(&[transition(
-        &depth.tex,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        D3D12_RESOURCE_STATE_COPY_SOURCE,
-    )]);
-    copy_out(list, &depth.tex, &depth_buf, depth_fp);
-    list.ResourceBarrier(&[transition(
-        &depth.tex,
-        D3D12_RESOURCE_STATE_COPY_SOURCE,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-    )]);
+    let read = |tex: &ID3D12Resource, buf: &ID3D12Resource, fp| {
+        let (shown, copied) = (
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
+        list.ResourceBarrier(&[transition(tex, shown, copied)]);
+        copy_out(list, tex, buf, fp);
+        list.ResourceBarrier(&[transition(tex, copied, shown)]);
+    };
+    read(&depth.tex, &depth_buf, depth_fp);
+    if let (Some(tex), Some((buf, fp))) = (&depth.motion, &motion) {
+        read(tex, buf, *fp);
+    }
+    let count = depth.frame.map_or(0, |f| f.count);
+    let of = format!(
+        "jitter = {:?}\nmv_scale = {:?}\ndepth_frame = {count}\ndepth_eye = {}\ndepth_camera = {:?}\n",
+        depth.jitter,
+        depth.mv_scale,
+        depth.frame.map_or(0, |f| f.eye),
+        crate::cam::lookup(count)
+    );
     let pair_at = PAIR_AT.load(Ordering::Relaxed);
     if PAIR_LEFT.load(Ordering::Relaxed) > 0 {
         // The next picture is taken too.
@@ -200,6 +218,8 @@ pub(crate) unsafe fn record(
         color_format: back_desc.Format.0,
         depth: depth_buf,
         depth_fp,
+        motion,
+        of,
         used: depth.used,
         serial: depth.serial,
         fov_deg,
@@ -265,11 +285,20 @@ pub(crate) fn finish(p: Pending, fence: ID3D12Fence, value: u64) {
                 let (dw, dh) = (p.depth_fp.Footprint.Width, p.depth_fp.Footprint.Height);
                 let color_name = format!("estereo_color_{cw}x{ch}_f{}.raw", p.color_format);
                 let depth_name = format!("estereo_depth_{dw}x{dh}.f32");
-                let info = format!(
+                let motion = p.motion.as_ref().and_then(|(buffer, fp)| {
+                    let (w, h) = (fp.Footprint.Width, fp.Footprint.Height);
+                    Some((format!("estereo_motion_{w}x{h}.rg16f"), rows(buffer, fp, 4)?))
+                });
+                let mut info = format!(
                     "color = {color_name}\ncolor_width = {cw}\ncolor_height = {ch}\ncolor_format = {}\ndepth = {depth_name}\ndepth_width = {dw}\ndepth_height = {dh}\ndepth_used_width = {}\ndepth_used_height = {}\ndepth_serial = {}\nfov_deg = {}\naspect = {}\neye = {}\n",
                     p.color_format, p.used.0, p.used.1, p.serial, p.fov_deg, p.aspect, p.eye
                 );
+                info.push_str(&p.of);
+                if let Some((name, _)) = &motion {
+                    info.push_str(&format!("motion = {name}\n"));
+                }
                 let ok = std::fs::write(out.join(&color_name), &color).is_ok()
+                    && motion.is_none_or(|(name, m)| std::fs::write(out.join(name), m).is_ok())
                     && std::fs::write(out.join(&depth_name), &depth).is_ok()
                     && std::fs::write(out.join("estereo_info.txt"), info).is_ok();
                 if ok {

@@ -105,6 +105,9 @@ stereo_hooks = true
 stereo_alternate = false
 # With it: each eye sees only pictures drawn for it (false = gaps are filled from the depth).
 stereo_alternate_pure = false
+# With alternate eyes: a DLSS for each eye, so hair and the edges of near things do not smear.
+# Takes more of the card's memory. Only with DLSS as the upscaler.
+dlss_per_eye = false
 # With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
 # PDAFWPlugin.dll beside this file (not included: it is not ours).
 puredark = false
