@@ -25,6 +25,14 @@
 //! just before it on the same thread (`CreateRenderTargetView`), names our texture's host
 //! resource. `larpui::latest` hands it to the capture like the one larp's patch hands over.
 //!
+//! (0.5.53) With an output other than 3840x2160 the runtime has the title draw its interface as a
+//! *plane* of its own instead (a second set of back buffers, `uiOverlay`): there is no composite,
+//! the title gives its `PresentX` two planes and the runtime lays one over the other. So the
+//! title's queues are watched too: the interface's plane is the one handed over, as it is (it is
+//! the interface alone, premultiplied), and while the panel is in the headset the picture is
+//! presented without it. Its host resource is found like our texture's: the title's own clear of
+//! the plane is made with [`MAGIC`] and the plane's number.
+//!
 //! Every step that does not find what it expects leaves the game as it is (the HUD stays in the
 //! picture) and says so once in the log. `ui_capture = false` in the settings, or
 //! `VIVR_UI_CAPTURE=0` in the environment, turns all of it off.
@@ -53,15 +61,18 @@ const IAT_CREATE_DEVICE_1_0_2_1: usize = 0x0679_3c18;
 const COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088fa55aa495"];
 
 /// The clear colour of our texture: red -0.0, green and blue 0, alpha the smallest denormal.
-/// It reads as transparent black; its bits say "ours" to the host's clear hook.
+/// It reads as transparent black; its bits say "ours" to the host's clear hook. (0.5.53) With
+/// alpha 2 and up (denormals too): the title's interface plane 0 and up.
 const MAGIC: [u32; 4] = [0x8000_0000, 0, 0, 1];
 
 // The title's device: slots of its method table (the console's layout, as larp serves it).
+const DEV_CREATE_QUEUE: usize = 8;
 const DEV_CREATE_GRAPHICS: usize = 10;
 const DEV_CREATE_LIST: usize = 12;
 const DEV_CREATE_HEAP: usize = 14;
 const DEV_CREATE_RTV: usize = 20;
 const DEV_CREATE_COMMITTED: usize = 27;
+const DEV_CREATE_QUEUE_X: usize = 48;
 const DEV_CREATE_LIST_X: usize = 73;
 const DEV_CREATE_STREAM: usize = 86;
 // The title's lists (the same in older and newer titles' layouts below slot 59).
@@ -70,6 +81,10 @@ const LIST_SET_PIPELINE: usize = 25;
 const LIST_BARRIER: usize = 26;
 const LIST_TARGETS: usize = 50;
 const LIST_CLEAR_RTV: usize = 52;
+// The title's queues: `PresentX`, two slots later for a title that makes its device as
+// `ID3D12Device11` (1.0.2.1 does; the runtime tells the two layouts apart by the same sign).
+const QUEUE_PRESENT_X: usize = 30;
+const QUEUE_PRESENT_X_NEWER: usize = 32;
 // The title's resources and descriptor heaps.
 const RES_DESC: usize = 10;
 const HEAP_CPU_START: usize = 9;
@@ -78,6 +93,8 @@ const HOST_CREATE_RTV: usize = 20;
 const HOST_CLEAR_RTV: usize = 48;
 
 const IID_RESOURCE: GUID = GUID::from_u128(0x696442be_a72e_4059_bc79_5b5c98040fad);
+/// `ID3D12Device11`.
+const IID_DEVICE_NEWER: GUID = GUID::from_u128(0x5405c344_d457_444e_b4dd_2366e45aee39);
 const IID_HEAP: GUID = GUID::from_u128(0x8efb471d_616c_4f49_90f7_127bb763fa51);
 
 #[repr(C)]
@@ -143,6 +160,22 @@ struct Barrier {
     after: u32,
 }
 
+/// A plane of the title's `PresentX` (72 bytes): frame token, its resources (the first is shown),
+/// the part shown and where (always the whole over the whole), its colour space.
+#[repr(C)]
+struct Plane {
+    token: u64,
+    count: u32,
+    resources: *const This,
+    source: *const c_void,
+    placement: *const c_void,
+    colour_space: u32,
+    rest: [u32; 7],
+}
+const _: () = assert!(std::mem::size_of::<Plane>() == 72);
+/// The colour space of an HDR10 picture: that plane is then the picture, whatever its place.
+const COLOUR_SPACE_HDR10: u32 = 12;
+
 const STATE_COMMON: u32 = 0;
 const STATE_RENDER_TARGET: u32 = 4;
 
@@ -177,6 +210,35 @@ static OURS: Mutex<Option<Ours>> = Mutex::new(None);
 static HOST_TEXTURE: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
 static HOST_RAW: AtomicUsize = AtomicUsize::new(0);
 
+/// (0.5.53) The buffers of the title's interface plane, in the order they were first presented.
+struct PlaneBuffer {
+    /// The title's resource (0: a free place), and the runtime's for it (0: not found yet).
+    title: AtomicUsize,
+    host: AtomicUsize,
+    /// Width (the high half) and height, and the format.
+    size: AtomicU64,
+    format: AtomicU32,
+}
+const PLANE_BUFFERS: usize = 4;
+static PLANES: [PlaneBuffer; PLANE_BUFFERS] = [const {
+    PlaneBuffer {
+        title: AtomicUsize::new(0),
+        host: AtomicUsize::new(0),
+        size: AtomicU64::new(0),
+        format: AtomicU32::new(0),
+    }
+}; PLANE_BUFFERS];
+/// The references held to the runtime's resources in [`PLANES`].
+static PLANE_HOLDS: Mutex<[Option<ID3D12Resource>; PLANE_BUFFERS]> =
+    Mutex::new([const { None }; PLANE_BUFFERS]);
+/// The title's views of those buffers: handle, and which buffer.
+static PLANE_VIEWS: [(AtomicU64, AtomicUsize); 16] =
+    [const { (AtomicU64::new(0), AtomicUsize::new(0)) }; 16];
+/// The buffer handed over with the present being made (its place in [`PLANES`] and one; 0: none).
+static PLANE_NOW: AtomicUsize = AtomicUsize::new(0);
+/// The title's queues have the newer layout.
+static NEWER: AtomicBool = AtomicBool::new(false);
+
 /// Title render target views made: handle -> resource.
 static VIEWS: Mutex<Option<std::collections::HashMap<u64, usize>>> = Mutex::new(None);
 
@@ -209,6 +271,20 @@ pub(crate) fn panel_shown() -> bool {
 /// What `larpui::latest` hands over when larp has no block of its own: our texture's host
 /// resource, its size and format, and the count of composites made into it.
 pub(crate) fn latest() -> Option<(u64, u32, u32, u32, u64)> {
+    if let Some(p) = PLANE_NOW
+        .load(Ordering::Acquire)
+        .checked_sub(1)
+        .and_then(|k| PLANES.get(k))
+    {
+        let size = p.size.load(Ordering::Acquire);
+        return Some((
+            p.host.load(Ordering::Acquire) as u64,
+            (size >> 32) as u32,
+            size as u32,
+            p.format.load(Ordering::Acquire),
+            REDIRECTED.load(Ordering::Acquire),
+        ));
+    }
     let raw = HOST_RAW.load(Ordering::Acquire);
     if raw == 0 {
         return None;
@@ -287,6 +363,10 @@ static S_CREATE_LIST: Slot = Slot::new();
 static S_CREATE_RTV: Slot = Slot::new();
 static S_CREATE_LIST_X: Slot = Slot::new();
 static S_CREATE_STREAM: Slot = Slot::new();
+static S_CREATE_QUEUE: Slot = Slot::new();
+static S_CREATE_QUEUE_X: Slot = Slot::new();
+static S_PRESENT_X: Slot = Slot::new();
+static S_CLEAR_RTV: Slot = Slot::new();
 static S_DRAW: Slot = Slot::new();
 static S_SET_PIPELINE: Slot = Slot::new();
 static S_TARGETS: Slot = Slot::new();
@@ -420,6 +500,7 @@ unsafe extern "system" fn hook_create_device(
     let hr = orig(adapter, params, iid, out);
     if hr.is_ok() && !out.is_null() && !(*out).is_null() {
         let device = *out;
+        NEWER.store(!iid.is_null() && *iid == IID_DEVICE_NEWER, Ordering::SeqCst);
         crate::guarded("the title device hook", || on_device(device));
     }
     hr
@@ -456,6 +537,21 @@ unsafe fn on_device(device: This) {
         hook_create_rtv as *const () as usize,
         "CreateRenderTargetView",
     );
+    // (0.5.53) For the interface as a plane. Without them the composite is still taken.
+    let planes = S_CREATE_QUEUE.patch(
+        table,
+        DEV_CREATE_QUEUE,
+        hook_create_queue as *const () as usize,
+        "CreateCommandQueue",
+    ) & S_CREATE_QUEUE_X.patch(
+        table,
+        DEV_CREATE_QUEUE_X,
+        hook_create_queue_x as *const () as usize,
+        "CreateCommandQueueX",
+    );
+    if !planes {
+        log!("ui: the game's queues are not watched: with an output other than 3840x2160 the HUD stays in the picture");
+    }
     log!(
         "ui: the game's device {:#x}: {}",
         device as usize,
@@ -642,6 +738,68 @@ unsafe fn on_list(list: This) {
         hook_targets as *const () as usize,
         "OMSetRenderTargets",
     );
+    S_CLEAR_RTV.patch(
+        table,
+        LIST_CLEAR_RTV,
+        hook_clear_rtv as *const () as usize,
+        "ClearRenderTargetView",
+    );
+}
+
+type CreateQueue =
+    unsafe extern "system" fn(This, *const c_void, *const GUID, *mut This) -> HRESULT;
+
+unsafe extern "system" fn hook_create_queue(
+    this: This,
+    desc: *const c_void,
+    iid: *const GUID,
+    out: *mut This,
+) -> HRESULT {
+    let orig: CreateQueue = std::mem::transmute(S_CREATE_QUEUE.original(table_of(this)));
+    let hr = orig(this, desc, iid, out);
+    if hr.is_ok() && !out.is_null() && !(*out).is_null() {
+        on_queue(*out);
+    }
+    hr
+}
+
+unsafe extern "system" fn hook_create_queue_x(
+    this: This,
+    desc: *const c_void,
+    iid: *const GUID,
+    out: *mut This,
+) -> HRESULT {
+    let orig: CreateQueue = std::mem::transmute(S_CREATE_QUEUE_X.original(table_of(this)));
+    let hr = orig(this, desc, iid, out);
+    if hr.is_ok() && !out.is_null() && !(*out).is_null() {
+        on_queue(*out);
+    }
+    hr
+}
+
+unsafe fn on_queue(queue: This) {
+    let slot = if NEWER.load(Ordering::SeqCst) {
+        QUEUE_PRESENT_X_NEWER
+    } else {
+        QUEUE_PRESENT_X
+    };
+    let current = method(queue, slot);
+    if current == hook_present as *const () as usize {
+        return;
+    }
+    if !in_program(current) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !said(&SAID) {
+            log!("ui: the game's queue has something unknown for PresentX ({current:#x}): left alone");
+        }
+        return;
+    }
+    S_PRESENT_X.patch(
+        table_of(queue),
+        slot,
+        hook_present as *const () as usize,
+        "PresentX",
+    );
 }
 
 type CreateRtv = unsafe extern "system" fn(This, This, *const c_void, u64);
@@ -660,6 +818,7 @@ unsafe extern "system" fn hook_create_rtv(
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(Default::default)
             .insert(handle, resource as usize);
+        note_plane_view(handle, plane_of(resource as usize));
     }
 }
 
@@ -854,6 +1013,191 @@ unsafe fn redirect(list: This, t: &Targets, draw: Draw, first: u32, first_instan
     true
 }
 
+// --- The interface as a plane of the present (0.5.53) ---------------------------------------------------
+
+/// Which of the interface plane's buffers a title resource is.
+fn plane_of(resource: usize) -> Option<usize> {
+    if resource == 0 {
+        return None;
+    }
+    PLANES
+        .iter()
+        .position(|p| p.title.load(Ordering::Acquire) == resource)
+}
+
+/// Which of the interface plane's buffers a title view shows.
+fn plane_of_view(handle: u64) -> Option<usize> {
+    PLANE_VIEWS
+        .iter()
+        .find(|v| v.0.load(Ordering::Acquire) == handle)
+        .map(|v| v.1.load(Ordering::Relaxed))
+}
+
+/// View `handle` was made, of the interface plane's buffer `of` or of something else.
+fn note_plane_view(handle: u64, of: Option<usize>) {
+    let known = PLANE_VIEWS
+        .iter()
+        .find(|v| v.0.load(Ordering::Acquire) == handle);
+    match (known, of) {
+        (Some(v), Some(k)) => v.1.store(k, Ordering::Release),
+        (Some(v), None) => v.0.store(0, Ordering::Release),
+        (None, Some(k)) => {
+            if let Some(v) = PLANE_VIEWS
+                .iter()
+                .find(|v| v.0.load(Ordering::Acquire) == 0)
+            {
+                v.1.store(k, Ordering::Relaxed);
+                v.0.store(handle, Ordering::Release);
+            }
+        }
+        (None, None) => {}
+    }
+}
+
+/// A buffer of the interface plane seen for the first time: its place in [`PLANES`].
+unsafe fn new_plane(resource: This) -> Option<usize> {
+    let k = PLANES
+        .iter()
+        .position(|p| p.title.load(Ordering::Acquire) == 0)?;
+    let res_desc: ResDescFn = std::mem::transmute(method(resource, RES_DESC));
+    let mut d = ResourceDesc::default();
+    res_desc(resource, &mut d);
+    let p = &PLANES[k];
+    p.size.store(
+        (d.width & 0xFFFF_FFFF) << 32 | u64::from(d.height),
+        Ordering::Release,
+    );
+    p.format.store(d.format, Ordering::Release);
+    p.title.store(resource as usize, Ordering::Release);
+    let mut views = 0;
+    {
+        let made = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        for (handle, _) in made
+            .iter()
+            .flatten()
+            .filter(|(_, r)| **r == resource as usize)
+        {
+            note_plane_view(*handle, Some(k));
+            views += 1;
+        }
+    }
+    log!(
+        "ui: the game presents its HUD as a plane of its own: buffer {k}, {}x{}, format {}, {views} views of it",
+        d.width,
+        d.height,
+        d.format
+    );
+    Some(k)
+}
+
+/// The present's planes: the interface's is handed over. Which plane is the picture, when the
+/// interface is to be left out of it.
+unsafe fn take_plane(planes: &[Plane]) -> Option<usize> {
+    PLANE_NOW.store(0, Ordering::Release);
+    if !enabled() || planes.len() != 2 {
+        return None;
+    }
+    let shown = |p: &Plane| p.count > 0 && !p.resources.is_null() && !(*p.resources).is_null();
+    if !planes.iter().all(shown) {
+        return None;
+    }
+    let picture = planes
+        .iter()
+        .position(|p| p.colour_space == COLOUR_SPACE_HDR10)
+        .unwrap_or(0);
+    let resource = *planes[1 - picture].resources;
+    COMPOSITES.fetch_add(1, Ordering::Relaxed);
+    let k = plane_of(resource as usize).or_else(|| new_plane(resource))?;
+    if PLANES[k].host.load(Ordering::Acquire) == 0 {
+        static TRIES: AtomicU32 = AtomicU32::new(0);
+        if TRIES.fetch_add(1, Ordering::Relaxed) == 600 {
+            log!("ui: 600 pictures and the HUD plane's buffer {k} is not found on the host: the HUD stays in the picture");
+        }
+        return None;
+    }
+    let n = REDIRECTED.fetch_add(1, Ordering::AcqRel) + 1;
+    PLANE_NOW.store(k + 1, Ordering::Release);
+    if n == 1 {
+        log!("ui: the first HUD plane was handed over");
+    }
+    (panel_shown() && crate::config::get().ui_panel).then_some(picture)
+}
+
+type PresentX = unsafe extern "system" fn(This, u32, *const Plane, *const c_void) -> HRESULT;
+
+unsafe extern "system" fn hook_present(
+    this: This,
+    count: u32,
+    planes: *const Plane,
+    parameters: *const c_void,
+) -> HRESULT {
+    let orig: PresentX = std::mem::transmute(S_PRESENT_X.original(table_of(this)));
+    if count > 0 && count <= 8 && !planes.is_null() {
+        let all = std::slice::from_raw_parts(planes, count as usize);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| take_plane(all))) {
+            Ok(Some(picture)) => {
+                LEFT_OUT.fetch_add(1, Ordering::Relaxed);
+                return orig(this, 1, planes.add(picture), parameters);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !said(&SAID) {
+                    log!("ui: PANIC while taking the HUD plane: the HUD stays in the picture");
+                }
+                PLANE_NOW.store(0, Ordering::Release);
+                ON.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+    orig(this, count, planes, parameters)
+}
+
+/// The title clears its interface plane: with our colour, for the host's side to know it.
+unsafe extern "system" fn hook_clear_rtv(
+    this: This,
+    handle: u64,
+    color: *const f32,
+    count: u32,
+    rects: *const c_void,
+) {
+    let orig: ClearRtv = std::mem::transmute(S_CLEAR_RTV.original(table_of(this)));
+    if handle != 0 && !color.is_null() && (count == 0 || rects.is_null()) {
+        if let Some(k) = plane_of_view(handle) {
+            let mut magic = MAGIC;
+            magic[3] += 1 + k as u32;
+            let magic = magic.map(f32::from_bits);
+            orig(this, handle, magic.as_ptr(), 0, std::ptr::null());
+            if std::slice::from_raw_parts(color, 4)
+                .iter()
+                .all(|&c| c == 0.0)
+            {
+                return;
+            }
+        }
+    }
+    orig(this, handle, color, count, rects);
+}
+
+/// The runtime's resource of the interface plane's buffer `k`, named by its clear.
+unsafe fn plane_found(k: usize, resource: usize) {
+    let p = &PLANES[k];
+    if p.host.load(Ordering::Acquire) == resource {
+        return;
+    }
+    if let Some(r) = ID3D12Resource::from_raw_borrowed(&(resource as *mut c_void)) {
+        PLANE_HOLDS.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(r.clone());
+        p.host.store(resource, Ordering::Release);
+        log!("ui: the HUD plane's buffer {k} found on the host ({resource:#x}): the HUD goes to the panel");
+    }
+}
+
+/// Whose clear a colour is: `Some(0)` our texture's, `Some(1 + k)` the interface plane's buffer `k`.
+fn magic_of(color: [u32; 4]) -> Option<usize> {
+    let of = (color[3] as usize).checked_sub(MAGIC[3] as usize)?;
+    (color[..3] == MAGIC[..3] && of <= PLANE_BUFFERS).then_some(of)
+}
+
 type ResDescFn = unsafe extern "system" fn(This, *mut ResourceDesc);
 type CreateCommitted = unsafe extern "system" fn(
     This,
@@ -1040,9 +1384,11 @@ unsafe extern "system" fn hook_host_clear_rtv(
     let orig: HostClearRtv = std::mem::transmute(S_HOST_CLEAR_RTV.original(table_of(this)));
     if !color.is_null() {
         let c = std::slice::from_raw_parts(color, 4);
-        if c.iter().zip(MAGIC).all(|(v, m)| v.to_bits() == m) {
+        if let Some(of) = magic_of([0, 1, 2, 3].map(|i| c[i].to_bits())) {
             let (h, resource) = LAST_VIEW.get();
-            if h == handle && resource != 0 && HOST_RAW.load(Ordering::Acquire) != resource {
+            if h == handle && resource != 0 && of > 0 {
+                plane_found(of - 1, resource);
+            } else if h == handle && resource != 0 && HOST_RAW.load(Ordering::Acquire) != resource {
                 if let Some(r) = ID3D12Resource::from_raw_borrowed(&(resource as *mut c_void)) {
                     *HOST_TEXTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
                     HOST_RAW.store(resource, Ordering::Release);
@@ -1060,4 +1406,34 @@ unsafe extern "system" fn hook_host_clear_rtv(
         }
     }
     orig(this, handle, color, count, rects);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_says_whose_it_is() {
+        assert_eq!(magic_of(MAGIC), Some(0));
+        assert_eq!(magic_of([MAGIC[0], 0, 0, MAGIC[3] + 2]), Some(2));
+        // The title's own clears: transparent and opaque black, white.
+        assert_eq!(magic_of([0; 4]), None);
+        assert_eq!(magic_of([0, 0, 0, 1.0f32.to_bits()]), None);
+        assert_eq!(magic_of([1.0f32.to_bits(); 4]), None);
+        assert_eq!(
+            magic_of([MAGIC[0], 0, 0, MAGIC[3] + 1 + PLANE_BUFFERS as u32]),
+            None
+        );
+    }
+
+    #[test]
+    fn views_of_the_plane_come_and_go() {
+        note_plane_view(0x1000, Some(1));
+        assert_eq!(plane_of_view(0x1000), Some(1));
+        note_plane_view(0x1000, Some(2));
+        assert_eq!(plane_of_view(0x1000), Some(2));
+        // The same place made a view of something else.
+        note_plane_view(0x1000, None);
+        assert_eq!(plane_of_view(0x1000), None);
+    }
 }

@@ -272,9 +272,43 @@ pub(crate) fn part_of(width: u32, height: u32, part: [f32; 4]) -> ([i32; 2], [i3
     )
 }
 
+/// Height over width of the game's interface as it is laid out for its own 16:9 pictures.
+pub(crate) const UI_SHAPE: f32 = 9.0 / 16.0;
+
+/// (0.5.53) Where a part of the 16:9 interface (left, top, right, bottom, 0 to 1) is in the one of a
+/// picture whose height over width is `shape`. In a taller picture its things are as big and stay by
+/// the edge they are at (the upper half's by the top, the lower half's by the bottom); in a wider
+/// one they are taken as where they were.
+pub(crate) fn part_in(part: [f32; 4], shape: f32) -> [f32; 4] {
+    if !shape.is_finite() || shape <= UI_SHAPE {
+        return part;
+    }
+    let k = UI_SHAPE / shape;
+    let [left, top, right, bottom] = part;
+    if top + bottom < 1.0 {
+        [left, top * k, right, bottom * k]
+    } else {
+        [left, 1.0 - (1.0 - top) * k, right, 1.0 - (1.0 - bottom) * k]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrist_parts_stay_by_their_edge() {
+        let (radar, ammo) = ([0.0, 0.75, 0.25, 1.0], [0.75, 0.0, 1.0, 0.125]);
+        assert_eq!(part_in(radar, UI_SHAPE), radar);
+        assert_eq!(part_in(ammo, 0.4), ammo);
+        // 3:2: 27/32 of the height each.
+        let k = 27.0 / 32.0;
+        let at = part_in(radar, 2.0 / 3.0);
+        assert!((at[1] - (1.0 - 0.25 * k)).abs() < 1e-6 && at[3] == 1.0);
+        assert_eq!([at[0], at[2]], [0.0, 0.25]);
+        let at = part_in(ammo, 2.0 / 3.0);
+        assert!(at[1] == 0.0 && (at[3] - 0.125 * k).abs() < 1e-6);
+    }
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)

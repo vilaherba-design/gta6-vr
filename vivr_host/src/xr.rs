@@ -629,6 +629,8 @@ struct Session<'a> {
     /// The swapchain of the interface panel, and when an interface was last drawn into it.
     ui_chain: Option<Chain>,
     ui_drawn_at: Option<Instant>,
+    /// (0.5.53) Height over width of the picture that interface covers.
+    ui_shape: f32,
     /// The left controller, for what is shown on the wrist, and whether it was shown.
     wrist_hand: Option<Pose>,
     /// (0.5.42) The rings of light (marks.rs): what the mod says, and their picture (made once;
@@ -855,6 +857,7 @@ impl<'a> Session<'a> {
             eye_key: (0, 0, 0),
             ui_chain: None,
             ui_drawn_at: None,
+            ui_shape: math::UI_SHAPE,
             wrist_hand: None,
             marks: Default::default(),
             marks_chain: None,
@@ -2269,6 +2272,9 @@ impl<'a> Session<'a> {
             chain.released = ui_drawn;
             if ui_drawn {
                 self.ui_drawn_at = Some(Instant::now());
+                if let Some(ui) = taken.as_ref().and_then(|(f, _, _)| f.ui.as_ref()) {
+                    self.ui_shape = ui.shape;
+                }
                 self.stats.ui_pictures += 1;
             }
         }
@@ -2746,7 +2752,7 @@ impl<'a> Session<'a> {
                     self.ui_follow
                         .step(math::look_of(head.q), cfg.ui_follow_deg.to_radians(), dt);
                 let pose = math::panel_pose(head.p, dir, cfg.ui_distance, cfg.ui_height);
-                let aspect = chain.height as f32 / chain.width.max(1) as f32;
+                let aspect = self.ui_shape;
                 panel = xr::CompositionLayerQuad {
                     ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
                     next: std::ptr::null(),
@@ -2770,7 +2776,10 @@ impl<'a> Session<'a> {
                 self.wrist_shown = face.is_some();
                 if let Some(face) = face {
                     let part = |part: [f32; 4], wide: f32, up: f32| {
-                        let (at, size) = math::part_of(chain.width, chain.height, part);
+                        let (at, size) =
+                            math::part_of(chain.width, chain.height, math::part_in(part, aspect));
+                        // Its pixels are as wide as they are high only in a picture of its shape.
+                        let tall = aspect * chain.width as f32 / chain.height.max(1) as f32;
                         let o = math::rotate(face.q, [0.0, up, 0.0]);
                         xr::CompositionLayerQuad {
                             sub_image: xr::SwapchainSubImage {
@@ -2790,7 +2799,7 @@ impl<'a> Session<'a> {
                             }),
                             size: xr::Extent2Df {
                                 width: wide,
-                                height: wide * size[1] as f32 / size[0] as f32,
+                                height: wide * tall * size[1] as f32 / size[0] as f32,
                             },
                             ..panel
                         }

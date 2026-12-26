@@ -83,6 +83,9 @@ pub(crate) struct Ui {
     pub height: u32,
     /// A typed format to read it with.
     pub format: DXGI_FORMAT,
+    /// (0.5.53) Height over width of the picture it covers whole: its own is another when it came
+    /// as a plane (always 3840x2160: `titleui.rs`).
+    pub shape: f32,
 }
 
 /// What the present side and the headset thread share.
@@ -694,7 +697,8 @@ unsafe fn copy_frame(
         ),
     ]);
     gpu.list.CopyResource(tex, &back);
-    let ui = copy_ui(gpu, slot);
+    let shape = desc.Height as f32 / desc.Width.max(1) as f32;
+    let ui = copy_ui(gpu, slot, shape);
     // (0.5.51) Always: the camera also says the shape of the view (`square_view`). Without it (the
     // game builds no frame for a moment) the picture is still the last one: so is its shape.
     let cam = crate::cam::lookup(then.count);
@@ -794,8 +798,9 @@ unsafe fn copy_frame(
 
 /// The interface larp handed over for this present (`larpui.rs`), copied into the UI slot that
 /// goes with picture slot `slot`, in the open list (on the swap chain's queue, so after larp's
-/// own copy). None when there is none new, or it cannot be read.
-unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
+/// own copy). None when there is none new, or it cannot be read. `shape`: the picture's height
+/// over its width.
+unsafe fn copy_ui(gpu: &mut Gpu, slot: usize, shape: f32) -> Option<Ui> {
     if !crate::config::get().ui_panel {
         return None;
     }
@@ -831,7 +836,8 @@ unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
     }
     gpu.ui_frame = handed.frame;
     let tex = gpu.ui_ring[slot].clone();
-    // larp keeps its copies in the common state between uses.
+    // larp keeps its copies in the common state between uses; the title leaves a plane it presents
+    // in the present state, which is the same one.
     gpu.list.ResourceBarrier(&[
         transition(
             &source,
@@ -865,6 +871,7 @@ unsafe fn copy_ui(gpu: &mut Gpu, slot: usize) -> Option<Ui> {
         width: desc.Width as u32,
         height: desc.Height,
         format,
+        shape,
     })
 }
 

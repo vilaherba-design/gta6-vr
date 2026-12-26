@@ -170,7 +170,8 @@ move_dir = "head"
 
 # --- HUD panel ---------------------------------------------------------------------------
 # The host takes the game's HUD and menus out of the picture itself and shows them on a sharp
-# panel (tested on VODKA; meant for any larp). false = the HUD stays in the game picture.
+# panel (tested on VODKA; meant for any larp). false = the HUD stays in the game picture. (0.5.53) Also
+# with an output other than 3840x2160, where the game hands its HUD over as a plane of its own.
 ui_capture = true
 # Metres up (negative = down) from eye height, distance and width of the panel.
 ui_height = -0.24
