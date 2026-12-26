@@ -45,8 +45,6 @@ use crate::{depth, larpui, log, manifest, pad, shm, DISABLED};
 const HISTORY: usize = 512;
 /// The mod clamps the field of view it is asked for to this (degrees).
 const GAME_FOV_MIN: f32 = 60.0;
-/// (0.5.52) The widest shape asked of the game: vivr takes them up to 2.6 (viewport.rs).
-const SHAPE_MOST: f32 = 2.5;
 const GAME_FOV_MAX: f32 = 120.0;
 /// Pictures in a row that must agree before the view changes between VR and the flat screen.
 const MODE_STREAK: u32 = 3;
@@ -1244,10 +1242,14 @@ impl<'a> Session<'a> {
             let shape = match (square, eyes) {
                 (Some(usual), Some((_, _, side))) => {
                     let tv = half_v.tan();
-                    self.turn_wide
-                        .step(head, at.as_nanos(), side, usual * tv, cfg.square_turn_ms)
-                        .min(SHAPE_MOST * tv)
-                        / tv
+                    let shape = self.turn_wide.step(
+                        head,
+                        at.as_nanos(),
+                        side,
+                        usual * tv,
+                        cfg.square_turn_ms,
+                    ) / tv;
+                    math::asked_shape(shape)
                 }
                 _ => {
                     self.turn_wide.reset();

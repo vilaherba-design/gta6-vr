@@ -108,6 +108,18 @@ pub(crate) fn square_aspect(side: f32, tv: f32, margin: f32, widest: f32) -> Opt
         .then_some(aspect.max(0.75))
 }
 
+/// (0.5.54) The shape as it is asked of the mod. vivr takes them up to 2.6 (viewport.rs), and 16:9 is
+/// how it is told to leave the game's own: one that is really wanted goes a little over it (with a
+/// picture that is not 16:9 the game's own would be narrower).
+pub(crate) fn asked_shape(shape: f32) -> f32 {
+    const NONE: f32 = 16.0 / 9.0;
+    if (shape - NONE).abs() < 0.02 {
+        NONE + 0.02
+    } else {
+        shape.min(2.5)
+    }
+}
+
 /// How far sideways (as a part of the picture's width) one eye sees something at depth 1 (the
 /// near plane, `near` metres away) moved, in a picture whose half width is `th` (a tangent), with
 /// the eyes `ipd` metres apart. Something `z` metres away has the title's inverted depth
@@ -464,5 +476,15 @@ mod tests {
             d = f.step((0.6, 0.0), 0.35, 0.011);
         }
         assert!((d.0 - 0.6).abs() < 0.03 && !f.gliding, "{d:?}");
+    }
+
+    #[test]
+    fn a_shape_near_the_words_for_none_is_asked_a_little_wider() {
+        for a in [1.775, 16.0 / 9.0, 1.79] {
+            let got = asked_shape(a);
+            assert!(got > a && got - 16.0 / 9.0 > 0.01, "{a}: {got}");
+        }
+        assert_eq!(asked_shape(1.41), 1.41);
+        assert_eq!(asked_shape(3.0), 2.5);
     }
 }
