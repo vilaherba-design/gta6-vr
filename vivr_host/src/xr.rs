@@ -2135,8 +2135,12 @@ impl<'a> Session<'a> {
         let look = UiLook {
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,
-            // (0.5.31) Not in the game's menu or map: the place chosen on the map is there.
-            hide_center: if cfg.ui_hide_reticle && !shm::game_paused() {
+            // (0.5.31) Not in the game's menu or map: the place chosen on the map is there. Nor with
+            // the weapon wheel open (0.5.49): what is chosen is written in its middle.
+            hide_center: if cfg.ui_hide_reticle
+                && !shm::game_paused()
+                && !crate::pad::weapon_wheel()
+            {
                 cfg.ui_reticle_size
             } else {
                 0.0

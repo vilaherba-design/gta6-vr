@@ -273,6 +273,10 @@ static CONTROLS: &[Item] = &[
         "Every kind of gun shakes the controllers its own way, and only the hands that hold it."),
     flag("Steer by hand", "wheel_hand", H, true,
         "In a vehicle: close the right grip to take hold of the wheel, and turn it with your hand."),
+    flag("Weapon wheel in 3D", "wheel_3d", M, true,
+        "The weapon wheel opens over the VR view. Off: the game goes to a flat screen while it is open."),
+    flag("Pick things up", "hand_grab", M, true,
+        "An empty hand by something small and loose feels a buzz: close the grip to take it, swing and let go to throw it."),
 ];
 
 static GAME: &[Item] = &[
@@ -320,6 +324,15 @@ static BODY: &[Item] = &[
 static WEAPONS: &[Item] = &[
     flag("Two-handed weapons", "two_hand", M, true,
         "With a long gun, your other hand holds the barrel when you bring it close."),
+    Item {
+        label: "Virtual stock",
+        key: "virtual_stock",
+        aliases: &[],
+        src: M,
+        kind: Kind::Choice(&[("Off", 0.0, "0"), ("Light", 1.0, "1"), ("Medium", 2.0, "2"), ("Strong", 3.0, "3")]),
+        def: 2.0,
+        desc: "A long gun held with both hands trembles less, as with its stock at your shoulder. Turning it is as quick as before.",
+    },
     flag("Rifle scope", "scope", M, true,
         "Bring a sniper rifle to your eye and you see through its scope."),
     num("Scope zoom", "scope_zoom", M, (2.0, 10.0, 0.5, 1), "x", 4.0, "How much the scope of a sniper rifle brings things closer."),
@@ -330,8 +343,6 @@ static WEAPONS: &[Item] = &[
     flag("Fingers on each gun", "gun_fingers", M, true, "Your left hand holds every gun with its own grip."),
     flag("Throw by hand", "hand_throw", M, true,
         "Grenades and bottles fly the way your arm throws them: hold the trigger, swing and let go. With the hand still, the game throws."),
-    flag("Pick things up", "hand_grab", M, true,
-        "An empty hand by something small and loose feels a buzz: close the grip to take it, swing and let go to throw it."),
     flag("Long gun on back", "gun_on_back", M, true,
         "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
@@ -1127,6 +1138,8 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "guides" => b(crate::guide::on()),
         "scope" => b(crate::scope::on()),
         "scope_zoom" => crate::scope::zoom(),
+        "wheel_3d" => b(crate::wheel::on()),
+        "virtual_stock" => crate::stock::level() as f32,
         "body_food" => b(crate::food::on()),
         "bike_lean" => b(crate::ride::lean_on()),
         "chute_turns" => b(crate::ride::chute_turns()),
@@ -1199,6 +1212,10 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::kick::set_rumble(on);
     } else if item.key == "scope" {
         crate::scope::set_on(on);
+    } else if item.key == "wheel_3d" {
+        crate::wheel::set_on(on);
+    } else if item.key == "virtual_stock" {
+        crate::stock::set_level(v);
     } else if item.key == "scope_zoom" {
         crate::scope::set_zoom(v);
     } else if item.key == "guides" {

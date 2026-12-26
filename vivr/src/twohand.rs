@@ -33,6 +33,7 @@ use viper_rt::math::Vec3;
 use crate::action::{self, Act, Kind};
 use crate::head::rotate;
 use crate::kick::{self, Kick};
+use crate::stock::Stock;
 
 /// Off: the left hand never takes hold.
 pub const OFF: u32 = 0;
@@ -147,6 +148,10 @@ pub struct State {
     pub long: bool,
     pub at: f32,
     pub time_us: u64,
+    /// The virtual stock (stock.rs): its setting, the ped's axes in the world, and the filter.
+    pub level: u32,
+    pub axes: Option<[Vec3; 3]>,
+    pub stock: Stock,
 }
 
 impl State {
@@ -156,6 +161,9 @@ impl State {
         long: false,
         at: 0.0,
         time_us: 0,
+        level: 0,
+        axes: None,
+        stock: Stock::NEW,
     };
 }
 
@@ -385,6 +393,7 @@ pub fn arrange(
     let dt = if st.time_us == 0 || now_us < st.time_us || now_us - st.time_us > GAP_US {
         st.way = 0.0;
         st.held = false;
+        st.stock = Stock::NEW;
         0
     } else {
         now_us - st.time_us
@@ -452,6 +461,9 @@ pub fn arrange(
         (st.way - step).max(0.0)
     };
     let w = ease(st.way);
+    if w <= 0.0 {
+        st.stock = Stock::NEW;
+    }
     let mut out = [Twist::NONE; 2];
     let Some((laid, left_palm)) = laid else {
         return (out, done);
@@ -469,6 +481,8 @@ pub fn arrange(
         let (Some(from), Some(to)) = (unit(hold - laid.palm), unit(left_palm - laid.palm)) else {
             return (out, done);
         };
+        // (0.9.188) The tremble of the hands off it, as with a stock at the shoulder.
+        let to = st.stock.steady(st.level, to, st.axes, now_us);
         let q = part(arc(from, to), w);
         out[1] = Twist {
             q,
@@ -712,6 +726,11 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
         (Some(r), Some(g)) => reach_of(&r, &g),
         _ => None,
     };
+    let ped = viper_rt::engine::local_ped();
+    let axes = viper_rt::engine::plausible(ped)
+        // SAFETY: the player's pose call: the local player's ped is there.
+        .then(|| unsafe { viper_rt::engine::basis(ped) })
+        .filter(|a| a.iter().all(|v| v.is_finite()));
     let line = KEPT.with(|k| {
         let mut line: Option<String> = None;
         let gun = match gun {
@@ -730,6 +749,8 @@ pub fn arrange_player(now_us: u64, hands: [Option<Hand>; 2], gun: Option<Gun>) {
         let wants = action::wants(hash);
         // A hand that goes to a pistol's slide does not take hold of the pistol.
         let slides = wants.is_some_and(|(kind, _)| kind != Kind::Pump);
+        k.state.level = crate::stock::level();
+        k.state.axes = axes;
         let (mut twist, done) = arrange(&mut k.state, now_us, hands, gun, p, if slides || k.mag.carried { OFF } else { mode });
         // The shots kick the gun in the hands (kick.rs).
         let how = kick::how();

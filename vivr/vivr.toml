@@ -107,6 +107,10 @@ mag_drops = true
 # A sniper rifle at your eye shows its scope; how many times it brings things closer (2 to 10).
 scope = true
 scope_zoom = 4.0
+# Long guns held with both hands tremble less: 0 off, 1 light, 2 medium, 3 strong.
+virtual_stock = 2
+# The weapon wheel opens over the VR view (false: on a flat screen).
+wheel_3d = true
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true
 # Doors moved with your hand.
