@@ -27,6 +27,8 @@ pub struct Ajustes {
     pub mods_de_vodka: bool,
     /// The 3D: `false` normal (one picture and its depth), `true` alternate eyes (`tresd.rs`).
     pub ojos_alternos: bool,
+    /// Leave DLSS 5 as it is in VODKA instead of turning it off in VR (`dlss5.rs`). Only in the file.
+    pub dlss5: bool,
 }
 
 impl Default for Ajustes {
@@ -40,6 +42,7 @@ impl Default for Ajustes {
             calidad: 0,
             mods_de_vodka: false,
             ojos_alternos: false,
+            dlss5: false,
         }
     }
 }

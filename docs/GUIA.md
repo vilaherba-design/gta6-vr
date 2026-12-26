@@ -16,11 +16,12 @@ Cómo activar la VR, ajustarla y jugar con el mod. Para instalarlo, mira el
 
 ## El lanzador (VODKA)
 
-`GTA6-VR.exe` abre el juego con lo que necesita la VR, sin cambiar nada en VODKA. Vale para `vodka.exe` y para `vodka-continued.exe`. Sale en español si tu Windows está en español.
+`GTA6-VR.exe` abre el juego con lo que necesita la VR, sin cambiar nada en VODKA salvo el DLSS 5 (abajo). Vale para `vodka.exe` y para `vodka-continued.exe`. Sale en español si tu Windows está en español.
 
 - **Verde, amarillo, rojo:** listo, se puede jugar pero falta algo, o hay algo que arreglar antes.
 - **3D normal:** una imagen para los dos ojos, con la profundidad calculada a partir de ella.
 - **3D de ojos alternos (experimental):** el juego dibuja un ojo cada vez y la profundidad es más real. Va más fluido con el complemento de PureDark, que se descarga desde el propio lanzador.
+- **DLSS 5:** si lo tienes encendido en VODKA, el lanzador lo apaga solo para esa partida en VR. Vuelve a encender el ajuste en cuanto el juego lo ha leído, y si algo se cierra de golpe antes, lo hace al abrir otra vez el lanzador. Para dejarlo encendido también en VR, pon `"dlss5": true` en `gta6-vr.json` con el lanzador cerrado.
 
 ## Activar la VR
 
@@ -43,7 +44,7 @@ En las escenas, llamadas y tiendas se vuelve solo a la pantalla plana, y despué
 - El giro puede ser suave o a saltos: menú VR > **Controllers** > **Turn**.
 - **B** es el tiempo bala. Ningún botón te agacha: agáchate de verdad.
 - **Cruceta:** se inclina el mismo stick derecho que aprietas. Con el izquierdo sigues andando.
-- **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. Hay dos sitios donde el agarre hace otra cosa: en el cinturón coge un cargador y en el lado izquierdo del pecho, comida. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. Mientras la rueda está abierta, el juego se ve en pantalla plana.
+- **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. Hay dos sitios donde el agarre hace otra cosa: en el cinturón coge un cargador y en el lado izquierdo del pecho, comida. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Weapon wheel in 3D** en menú VR > **Controllers**.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
 
 ## Armas
@@ -69,6 +70,8 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 - **Fusil o subfusil** cargado desde vacío: tira de su palanca hacia atrás con la mano izquierda.
 - **Escopeta de bombeo:** después de cada tiro, lleva la bomba atrás y adelante con la mano izquierda.
 - **Escopetas y revólveres:** los cartuchos entran de uno en uno.
+
+**Culata virtual:** un arma larga sujeta con las dos manos tiembla menos, como con la culata en el hombro. En menú VR > **Weapons** > **Virtual stock** eliges cuánto (de fábrica, **Medium**) o la apagas.
 
 **Mira telescópica:** con un rifle de francotirador, llévalo al ojo y mira a lo largo de él. Verás por la mira, y la bala va a donde está la cruz. Baja el rifle para salir. El aumento va de 2 a 10 en menú VR > **Weapons** > **Scope zoom**, y se apaga en **Rifle scope**.
 
@@ -135,10 +138,10 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | Recenter | Recentrar la vista, como Num 5 |
 | Picture | Campo de visión, tamaño de imagen, 3D y pantalla plana |
 | HUD | Panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
-| Controllers | Vibración, zona muerta, tipo de giro y volante con la mano |
+| Controllers | Vibración, zona muerta, tipo de giro, volante con la mano, rueda de armas en 3D y coger cosas |
 | Game | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
 | Body | Calibrar, altura, largo de brazos y jugar sentado |
-| Weapons | Dos manos, mira telescópica y su aumento, punto de mira, retroceso, lanzar y coger |
+| Weapons | Dos manos, culata virtual, mira telescópica y su aumento, punto de mira, retroceso, lanzar |
 | Weapons > Reloading | Todo lo de recargar: cargador, corredera, palanca, bomba y cartuchos de uno en uno |
 
 ## Archivos de ajustes

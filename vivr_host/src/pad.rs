@@ -264,6 +264,11 @@ pub(crate) fn at_belt() -> bool {
     shared().told(crate::shm::GAME_AT_BELT)
 }
 
+/// The weapon wheel is open over the 3D view: the middle of the interface is part of it.
+pub(crate) fn weapon_wheel() -> bool {
+    shared().told(crate::shm::GAME_WHEEL)
+}
+
 /// The wheel held in the hand (`None`: let go of).
 pub(crate) fn set_wheel(x: Option<i16>) {
     let mut s = shared();

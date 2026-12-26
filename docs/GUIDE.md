@@ -24,7 +24,7 @@ How to turn VR on, set it up and play. To install the mod, see the
 
 ## The launcher (VODKA)
 
-`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA. It works with `vodka.exe` and
+`GTA6-VR.exe` starts the game with what VR needs, without changing VODKA (except DLSS 5, below). It works with `vodka.exe` and
 `vodka-continued.exe`. It comes in English and
 Spanish, following Windows.
 
@@ -39,6 +39,9 @@ Spanish, following Windows.
   page). The choice is applied each time you press Play.
 - **Other mods:** also load the mods in VODKA's own `mods` folder. Take any older `vivr` files out of
   it first.
+- **DLSS 5:** if it is on in VODKA, the launcher turns it off for that VR session only. It puts the setting
+  back as soon as the game has read it; if something closes badly before that, it does so the next time you
+  open the launcher. To keep it on in VR too, set `"dlss5": true` in `gta6-vr.json` with the launcher closed.
 
 ## Turning VR on
 
@@ -90,8 +93,9 @@ gun shoots where it points in your hand.
 
 **The weapon wheel:** hold the left grip closed and point with the right stick at what you want; the
 right grip changes between weapons and items. Open the grip to take it. Two places are kept
-for something else: at your belt the grip takes a magazine, and at the left of your chest, food. While the wheel
-is open the headset shows the game on a flat screen.
+for something else: at your belt the grip takes a magazine, and at the left of your chest, food. The wheel
+opens over the 3D view, on the game's panel; if you would rather have it on a flat screen, turn off
+menu > Controllers > "Weapon wheel in 3D".
 
 ### Weapons
 
@@ -123,6 +127,8 @@ is open the headset shows the game on a flat screen.
   - A **rifle or submachine gun** loaded from empty: draw its handle back with your left hand.
   - A **pump shotgun**: after every shot, draw the pump back and push it ahead with your left hand.
   - **Shotguns and revolvers** take one round at a time.
+- **Virtual stock:** a long gun held with both hands trembles less, as with its stock at your
+  shoulder. Weapons > "Virtual stock" says how much (Medium by default) or turns it off.
 - **Rifle scopes:** with a sniper rifle, bring it up to your eye and look along it: you see
   through the scope, and the bullet goes where the cross is. Lower the rifle to leave it.
   Weapons > "Scope zoom" goes from 2 to 10 times; "Rifle scope" turns it off.
@@ -235,10 +241,10 @@ Enter, Backspace. You don't walk while the menu is open. Changes apply at once a
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, menu size |
 | HUD | The HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
-| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle), steer by hand |
+| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle), steer by hand, weapon wheel in 3D, pick things up |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
 | Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated |
-| Weapons | Two-handed weapons, rifle scope and its zoom, aim dot, kick, throw by hand, pick things up, long gun on the back |
+| Weapons | Two-handed weapons, virtual stock, rifle scope and its zoom, aim dot, kick, throw by hand, long gun on the back |
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one |
 
 ## Settings files
