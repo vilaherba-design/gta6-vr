@@ -370,6 +370,20 @@ pub(crate) fn srv_desc(format: DXGI_FORMAT) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     }
 }
 
+/// What a compute pass wrote is there for the next one that writes on it.
+pub(crate) fn settled(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+    D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                // SAFETY: a copy of the pointer without a reference of its own, never dropped.
+                pResource: unsafe { std::mem::transmute_copy(resource) },
+            }),
+        },
+    }
+}
+
 /// The target encodes what is written to it.
 pub(crate) fn is_srgb_target(format: DXGI_FORMAT) -> bool {
     format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
@@ -464,13 +478,28 @@ pub(crate) struct Renderer {
     warped: bool,
     /// (0.5.67) The last made picture was `own_other_eye`'s, not PureDark's (for the log).
     own_made: bool,
+    /// (0.5.110) Both eyes moved to another moment (`between_pictures`): one list at a time too
+    /// (`afw_busy`), and whether the last stereo draw was.
+    tween: crate::between::Tween,
+    tweened: bool,
+}
+
+/// (0.5.110) What a stereo draw needs to move the picture (`between.rs`).
+#[derive(Clone, Copy)]
+pub(crate) struct Tweening {
+    /// The head at the picture before, seen from the head now (`between::turn_of`).
+    pub turn: [f32; 9],
+    /// The moment to show it at (0: as it is).
+    pub part: f32,
 }
 
 /// Descriptors per allocator: the picture, its depth, the other eye's last picture and its depth;
 /// then the interface (four times: the table is four wide).
-const VIEWS: usize = 12;
+const VIEWS: usize = 20;
 /// (0.5.20) Where the PureDark eye's own table starts (after the interface's).
 const WARP_TABLE: usize = 8;
+/// (0.5.110) The two eyes' tables for moved pictures.
+const TWEEN_TABLE: usize = 12;
 /// The table's width.
 const TABLE: usize = 4;
 
@@ -841,6 +870,8 @@ impl Renderer {
             own: Default::default(),
             warped: false,
             own_made: false,
+            tween: Default::default(),
+            tweened: false,
         })
     }
 
@@ -1059,14 +1090,16 @@ impl Renderer {
         frame: &Frame,
         other: Option<&Frame>,
         stereo: &Stereo,
+        tween: Option<Tweening>,
         ui: Option<(usize, UiLook)>,
         copy_fence: &ID3D12Fence,
         value: u64,
     ) -> Result<(), String> {
         let other = other.filter(|_| stereo.alternate);
         self.warped = false;
+        self.tweened = false;
         let recorded = self
-            .record_stereo(indices, frame, other, stereo)
+            .record_stereo(indices, frame, other, stereo, tween)
             .and_then(|()| self.record_ui(frame, ui));
         let recorded = recorded.and_then(|()| self.list.Close());
         let result = self.submit(recorded, frame, copy_fence, value);
@@ -1279,6 +1312,7 @@ impl Renderer {
         frame: &Frame,
         other: Option<&Frame>,
         stereo: &Stereo,
+        tween: Option<Tweening>,
     ) -> windows::core::Result<()> {
         let Some(eyes) = self.eyes.as_ref() else {
             return Err(windows::core::Error::empty());
@@ -1287,7 +1321,13 @@ impl Renderer {
             return Err(windows::core::Error::empty());
         }
         self.begin(&eyes[0].pso, frame, other)?;
+        self.own.two = tween.is_some();
         let warped = self.warp(frame, other, stereo);
+        if let Some(moved) = self.tween(frame, other, tween) {
+            self.fill_moved(indices, frame, stereo, &moved);
+            self.tweened = true;
+            return Ok(());
+        }
         let Some(eyes) = self.eyes.as_ref() else {
             return Err(windows::core::Error::empty());
         };
@@ -1320,6 +1360,158 @@ impl Renderer {
             );
             self.fill(t, indices[i], &constants);
         }
+        Ok(())
+    }
+
+    /// (0.5.110) After `warp`, in the same list: how the two pictures moved, and both at the moment
+    /// asked for (`None`: as they are). `begin`'s views and state are put back.
+    unsafe fn tween(
+        &mut self,
+        frame: &Frame,
+        other: Option<&Frame>,
+        tween: Option<Tweening>,
+    ) -> Option<[crate::afw::Warped; 2]> {
+        let Some(tween) = tween else {
+            // (Its memory goes back once the card has finished with it.)
+            if self.completed() >= self.afw_busy {
+                self.tween.rest();
+            }
+            self.tween.stale();
+            return None;
+        };
+        if !(self.warped && self.own_made) {
+            self.tween.stale();
+            return None;
+        }
+        let ready = self.tween.prepare(
+            &self.device,
+            &self.list,
+            &self.own,
+            frame,
+            other,
+            tween.turn,
+        );
+        let moved = if ready && tween.part != 0.0 {
+            self.tween.record(&self.list, tween.part)
+        } else {
+            None
+        };
+        self.back();
+        moved
+    }
+
+    /// `begin`'s signature, views and shape again, after compute passes.
+    unsafe fn back(&self) {
+        let mut srv_gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
+        srv_gpu.ptr += (self.next_allocator * VIEWS * self.srv_size) as u64;
+        self.list.SetGraphicsRootSignature(&self.root);
+        self.list.SetDescriptorHeaps(&[Some(self.srv_heap.clone())]);
+        self.list.SetGraphicsRootDescriptorTable(0, srv_gpu);
+        self.list
+            .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    }
+
+    /// The two moved pictures into the eyes' images `indices`.
+    unsafe fn fill_moved(
+        &self,
+        indices: [usize; 2],
+        frame: &Frame,
+        stereo: &Stereo,
+        moved: &[crate::afw::Warped; 2],
+    ) {
+        let Some(eyes) = self.eyes.as_ref() else {
+            return;
+        };
+        let first = self.next_allocator * VIEWS + TWEEN_TABLE;
+        let cpu = self.srv_heap.GetCPUDescriptorHandleForHeapStart().ptr;
+        let gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart().ptr;
+        for (i, (t, w)) in eyes.iter().zip(moved).enumerate() {
+            let base = first + i * TABLE;
+            for k in 0..TABLE {
+                self.device.CreateShaderResourceView(
+                    &w.tex,
+                    Some(&srv_desc(w.format)),
+                    D3D12_CPU_DESCRIPTOR_HANDLE {
+                        ptr: cpu + (base + k) * self.srv_size,
+                    },
+                );
+            }
+            self.list.SetPipelineState(&t.pso);
+            self.list.SetGraphicsRootDescriptorTable(
+                0,
+                D3D12_GPU_DESCRIPTOR_HANDLE {
+                    ptr: gpu + (base * self.srv_size) as u64,
+                },
+            );
+            let constants = stereo_constants(
+                frame,
+                t.format,
+                (t.width, t.height),
+                stereo,
+                if i == 0 { -1.0 } else { 1.0 },
+                Alt::Warped(w.bars, false),
+            );
+            self.fill(t, indices[i], &constants);
+        }
+    }
+
+    /// (0.5.110) The last stereo draw showed its picture at the moment asked for, not as it was.
+    pub(crate) fn tweened(&self) -> bool {
+        self.tweened
+    }
+
+    /// (0.5.110) `frame`, drawn before, can be shown again at another moment now.
+    pub(crate) fn can_tween(&self, stamp: u32) -> bool {
+        stamp != 0 && self.tween.has(stamp) && self.completed() >= self.afw_busy
+    }
+
+    /// A read of the game's textures that was announced as `value` is not going to be.
+    pub(crate) fn let_go(&mut self, value: u64) {
+        // SAFETY: a plain call on a live queue and fence.
+        if unsafe { self.queue.Signal(&self.read_fence, value) }.is_ok() {
+            self.last_signalled = value;
+        }
+    }
+
+    /// (0.5.110) The picture of the last stereo draw (`frame`) at the moment `part`, into the images
+    /// `indices` (left, right). The read fence is signalled with `value` in every case.
+    pub(crate) unsafe fn draw_moved(
+        &mut self,
+        indices: [usize; 2],
+        frame: &Frame,
+        stereo: &Stereo,
+        part: f32,
+        copy_fence: &ID3D12Fence,
+        value: u64,
+    ) -> Result<(), String> {
+        self.tweened = false;
+        let recorded = self.record_moved(indices, frame, stereo, part);
+        let recorded = recorded.and_then(|()| self.list.Close());
+        let result = self.submit(recorded, frame, copy_fence, value);
+        self.afw_busy = value;
+        if let Some(before) = self.tween.before() {
+            self.keep.push((value, before));
+        }
+        self.tweened = result.is_ok();
+        result
+    }
+
+    unsafe fn record_moved(
+        &mut self,
+        indices: [usize; 2],
+        frame: &Frame,
+        stereo: &Stereo,
+        part: f32,
+    ) -> windows::core::Result<()> {
+        let error = windows::core::Error::empty;
+        let eyes = self.eyes.as_ref().ok_or_else(error)?;
+        if indices[0] >= eyes[0].images.len() || indices[1] >= eyes[1].images.len() {
+            return Err(error());
+        }
+        self.begin(&eyes[0].pso, frame, None)?;
+        let moved = self.tween.record(&self.list, part).ok_or_else(error)?;
+        self.back();
+        self.fill_moved(indices, frame, stereo, &moved);
         Ok(())
     }
 
@@ -1401,8 +1593,6 @@ impl Renderer {
         }
         // The plugin set its own heaps and signatures: `begin`'s again.
         let a = self.next_allocator;
-        let mut srv_gpu = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
-        srv_gpu.ptr += (a * VIEWS * self.srv_size) as u64;
         let mut own_old = false;
         if let Some(w) = &warped {
             // (0.5.20) The warped eye's table: t0 its own last real picture (`other`, drawn for
@@ -1436,11 +1626,7 @@ impl Renderer {
             self.warped = true;
             self.own_made = own_made;
         }
-        self.list.SetGraphicsRootSignature(&self.root);
-        self.list.SetDescriptorHeaps(&[Some(self.srv_heap.clone())]);
-        self.list.SetGraphicsRootDescriptorTable(0, srv_gpu);
-        self.list
-            .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        self.back();
         warped.map(|w| (e, w, own_old))
     }
 
@@ -1490,6 +1676,7 @@ impl Drop for Renderer {
                 std::mem::forget(t);
             }
             std::mem::forget(std::mem::take(&mut self.own));
+            std::mem::forget(std::mem::take(&mut self.tween));
             std::mem::forget(std::mem::replace(&mut self.afw, crate::afw::Afw::new()));
         }
         // SAFETY: the event is ours and no longer waited on.
@@ -2079,7 +2266,7 @@ pub(crate) mod tests {
                 value += 1;
                 let started = std::time::Instant::now();
                 renderer
-                    .draw_stereo([0, 0], frame, other, how, None, &copy_fence, value)
+                    .draw_stereo([0, 0], frame, other, how, None, None, &copy_fence, value)
                     .unwrap();
                 assert!(renderer.wait_idle(20_000));
                 println!(

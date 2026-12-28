@@ -72,6 +72,11 @@ impl Period {
     }
 }
 
+/// The headset's refresh period (ns; 0: not known yet).
+pub(crate) fn period_ns() -> u64 {
+    PERIOD_NS.load(Ordering::Relaxed)
+}
+
 /// After each xrWaitFrame: the period it reported (periods under 5 ms or over 50 ms are not a
 /// headset's, not used) and one headset frame counted.
 pub(crate) fn set_period(ns: i64) {

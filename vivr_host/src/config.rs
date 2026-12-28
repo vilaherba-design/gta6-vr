@@ -184,6 +184,10 @@ pub(crate) struct Config {
     /// (0.5.62) With pure alternate eyes: the other eye of every frame is made by us (othereye.rs)
     /// and not by PureDark's add-on, which is then only for what this cannot do. Read live.
     pub own_other_eye: bool,
+    /// (0.5.110) With `own_other_eye`: pictures for the headset's frames between two of the game's
+    /// (between.rs), and how many at most for each of the game's.
+    pub between_pictures: crate::between::Way,
+    pub between_most: u32,
     /// The game's interface (HUD, menus, map) on a panel of its own, sharp, while the picture is
     /// around the head (needs larp with `LARP_VR_UI=1`; without it nothing changes).
     pub ui_panel: bool,
@@ -280,6 +284,8 @@ impl Config {
         stereo_alternate_pure: false,
         dlss_per_eye: false,
         own_other_eye: false,
+        between_pictures: crate::between::Way::Off,
+        between_most: 2,
         ui_panel: true,
         ui_capture: true,
         start_fixes: true,
@@ -552,6 +558,15 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "stereo_alternate_pure" | "ojos_alternos_puros" => {
                 parse_bool(v).map(|x| c.stereo_alternate_pure = x).is_some()
             }
+            "between_pictures" => crate::between::Way::parse(v)
+                .map(|x| c.between_pictures = x)
+                .is_some(),
+            "between_most" => v
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=3).contains(n))
+                .map(|n| c.between_most = n)
+                .is_some(),
             "own_other_eye" => parse_bool(v).map(|x| c.own_other_eye = x).is_some(),
             "dlss_per_eye" | "dlss_por_ojo" => parse_bool(v).map(|x| c.dlss_per_eye = x).is_some(),
             "stereo_fill" => parse_f32(v, 0.0, 1.0).map(|x| c.stereo_fill = x).is_some(),
@@ -705,6 +720,11 @@ pub(crate) fn load(first: bool) {
     );
     crate::log!("settings (0.5.60): dlss_per_eye={}", c.dlss_per_eye);
     crate::log!("settings (0.5.62): own_other_eye={}", c.own_other_eye);
+    crate::log!(
+        "settings (0.5.110): between_pictures={:?} between_most={}",
+        c.between_pictures,
+        c.between_most
+    );
     crate::log!("settings (0.5.63): wheel_two_hands={}", c.wheel_two_hands);
     crate::log!("settings (0.5.70): start_fixes={}", c.start_fixes);
     crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
@@ -732,6 +752,11 @@ mod tests {
         let (c, _, bad) = parse("puredark = si\npuredark_baseline = 0,064\n");
         assert!(c.puredark && (c.puredark_baseline - 0.064).abs() < 1e-6 && bad.is_empty());
         assert!(parse("own_other_eye = true\n").0.own_other_eye && !parse("").0.own_other_eye);
+        let (c, _, bad) = parse("between_pictures = \"ahead\"\nbetween_most = 1\n");
+        assert_eq!(c.between_pictures, crate::between::Way::Ahead);
+        assert!(c.between_most == 1 && bad.is_empty());
+        assert_eq!(parse("").0.between_pictures, crate::between::Way::Off);
+        assert_eq!(parse("between_pictures = x\nbetween_most = 9").2.len(), 2);
         assert!(parse("dlss_per_eye = true\n").0.dlss_per_eye && !parse("").0.dlss_per_eye);
         assert!(!parse("start_fixes = false\n").0.start_fixes && parse("").0.start_fixes);
         assert_eq!(parse("").0.move_dir, MoveDir::Hand);

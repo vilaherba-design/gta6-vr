@@ -352,7 +352,87 @@ fn the_made_eye_sees_what_it_should() {
 #[test]
 #[ignore = "needs pictures kept from the game"]
 fn kept_frames() {
-    use crate::render::tests::{download, run, upload};
+    use crate::render::tests::{download, run};
+
+    kept(|device, queue, frames, eyes, root| {
+        let [a, b, ..] = frames else {
+            panic!("a and b are needed");
+        };
+        let mut pairs = vec![("b", b, a), ("a", a, b)];
+        pairs.extend(frames.get(2).map(|c| ("c", c, b)));
+        for (now, n, t) in pairs {
+            let (mut n, mut t) = (n.clone(), t.clone());
+            (n.stamp, t.stamp) = (8, 7);
+            // SAFETY: Direct3D 12 calls on objects made by `kept`.
+            unsafe {
+                let mut own = OtherEye::now(device);
+                let mut made = None;
+                run(device, queue, |list| {
+                    made = own.record(device, list, &n, Some(&t), 0.0, eyes);
+                });
+                let made = made.expect("a picture");
+                // With VIVR_TIME: how long the card takes over it (the best of some, against nothing).
+                if std::env::var_os("VIVR_TIME").is_some() {
+                    let mut best = [f64::MAX; 2];
+                    for i in 1..=40u32 {
+                        let (mut n, mut t) = (n.clone(), t.clone());
+                        (n.stamp, t.stamp) = (8 + 2 * i, 7 + 2 * i);
+                        for (k, best) in best.iter_mut().enumerate() {
+                            let start = std::time::Instant::now();
+                            run(device, queue, |list| {
+                                if k == 1 {
+                                    own.record(device, list, &n, Some(&t), 0.0, eyes).unwrap();
+                                }
+                            });
+                            *best = best.min(start.elapsed().as_secs_f64() * 1e3);
+                        }
+                    }
+                    println!("{now}: {:.2} ms", best[1] - best[0]);
+                }
+                let out = download(device, queue, &made.tex, READABLE);
+                let shown = if std::env::var_os("VIVR_SHOW").is_some() {
+                    "_colours"
+                } else {
+                    ""
+                };
+                let name = root.join(format!("made_{now}{shown}.bmp"));
+                write(&name, (n.width, n.height), n.format, out);
+                println!("{} (the eye beside eye {})", name.display(), n.eye);
+            }
+        }
+    });
+}
+
+/// Writes a picture as a BMP: a header, then blue, green, red and one more, the top row first.
+#[cfg(windows)]
+pub(crate) fn write(
+    name: &std::path::Path,
+    size: (u32, u32),
+    format: DXGI_FORMAT,
+    mut out: Vec<u8>,
+) {
+    if format == DXGI_FORMAT_R8G8B8A8_UNORM {
+        out.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    }
+    let mut file = b"BM".to_vec();
+    file.extend((54 + out.len() as u32).to_le_bytes());
+    for v in [0, 54, 40, size.0] {
+        file.extend(v.to_le_bytes());
+    }
+    file.extend((-(size.1 as i32)).to_le_bytes());
+    file.extend([1, 0, 32, 0]);
+    file.extend([0; 24]);
+    file.extend(out);
+    std::fs::write(name, file).unwrap();
+}
+
+/// The pictures kept from the game in `VIVR_FRAMES`: a, b (and c), one after the other, on the card;
+/// with the distance between the eyes and the folder.
+#[cfg(windows)]
+pub(crate) fn kept(
+    with: impl FnOnce(&ID3D12Device, &ID3D12CommandQueue, &[Frame], f32, &std::path::Path),
+) {
+    use crate::render::tests::upload;
     use std::path::Path;
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
 
@@ -447,58 +527,11 @@ fn kept_frames() {
                 aspect: k.number("\naspect"),
             }
         };
-        for (now, then) in [("b", "a"), ("a", "b"), ("c", "b")] {
-            let (Some(n), Some(t)) = (Kept::read(&root.join(now)), Kept::read(&root.join(then)))
-            else {
-                continue;
-            };
-            let (n, t) = (frame(&n, 8), frame(&t, 7));
-            let mut own = OtherEye::now(&device);
-            let mut made = None;
-            run(&device, &queue, |list| {
-                made = own.record(&device, list, &n, Some(&t), 0.0, eyes);
-            });
-            let made = made.expect("a picture");
-            // With VIVR_TIME: how long the card takes over it (the best of some, against nothing).
-            if std::env::var_os("VIVR_TIME").is_some() {
-                let mut best = [f64::MAX; 2];
-                for i in 1..=40u32 {
-                    let (mut n, mut t) = (n.clone(), t.clone());
-                    (n.stamp, t.stamp) = (8 + 2 * i, 7 + 2 * i);
-                    for (k, best) in best.iter_mut().enumerate() {
-                        let start = std::time::Instant::now();
-                        run(&device, &queue, |list| {
-                            if k == 1 {
-                                own.record(&device, list, &n, Some(&t), 0.0, eyes).unwrap();
-                            }
-                        });
-                        *best = best.min(start.elapsed().as_secs_f64() * 1e3);
-                    }
-                }
-                println!("{now}: {:.2} ms", best[1] - best[0]);
-            }
-            let mut out = download(&device, &queue, &made.tex, READABLE);
-            // (BMP: a header, then blue, green, red and one more, the top row first.)
-            if n.format == DXGI_FORMAT_R8G8B8A8_UNORM {
-                out.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-            }
-            let mut file = b"BM".to_vec();
-            file.extend((54 + out.len() as u32).to_le_bytes());
-            for v in [0, 54, 40, n.width] {
-                file.extend(v.to_le_bytes());
-            }
-            file.extend((-(n.height as i32)).to_le_bytes());
-            file.extend([1, 0, 32, 0]);
-            file.extend([0; 24]);
-            file.extend(out);
-            let shown = if std::env::var_os("VIVR_SHOW").is_some() {
-                "_colours"
-            } else {
-                ""
-            };
-            let name = root.join(format!("made_{now}{shown}.bmp"));
-            std::fs::write(&name, file).unwrap();
-            println!("{} (the eye beside eye {})", name.display(), n.eye);
-        }
+        let frames: Vec<Frame> = ["a", "b", "c"]
+            .iter()
+            .zip(7..)
+            .map_while(|(name, stamp)| Some(frame(&Kept::read(&root.join(name))?, stamp)))
+            .collect();
+        with(&device, &queue, &frames, eyes, root);
     }
 }

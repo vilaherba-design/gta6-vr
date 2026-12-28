@@ -90,7 +90,7 @@ const PASSES: [(PCSTR, &str); 6] = [
 const KEPT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 /// The state textures are read in here.
-const READABLE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+pub(crate) const READABLE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 
 struct Gpu {
     device: ID3D12Device,
@@ -104,6 +104,8 @@ struct Gpu {
     /// What each eye saw behind the hands, at half size: two for the left eye (one is written from
     /// the other), two for the right one.
     kept: Vec<ID3D12Resource>,
+    /// (0.5.110, `between.rs`) The made picture before this one, when it is wanted (`OtherEye::two`).
+    spare: Option<ID3D12Resource>,
     /// Which of an eye's two is the newest, and the picture last put in it (its stamp and camera).
     newest: [usize; 2],
     kept_of: [Option<(u32, Cam)>; 2],
@@ -130,8 +132,46 @@ struct Last<'a> {
     aspect: f32,
 }
 
+/// (0.5.110) What the last picture was made with, for `between.rs`.
+#[derive(Clone, Copy)]
+pub(crate) struct Of {
+    pub stamp: u32,
+    /// The eye the frame was drawn for: 0 left, 1 right.
+    pub drawn: usize,
+    /// The motion leads to the picture before, of the same view.
+    pub leads: bool,
+    /// The made picture before this one is there: of the frame before.
+    pub before: bool,
+    pub cam: Cam,
+    /// The way from the drawn eye to the made one (m), and the view's shape.
+    pub side: f32,
+    pub aspect: f32,
+    pub size: [u32; 2],
+    pub bar: f32,
+    pub full: f32,
+    pub shift: f32,
+    pub extent: [f32; 2],
+    pub format: DXGI_FORMAT,
+}
+
+/// (0.5.110) What the passes leave behind, all in the state textures are read in.
+pub(crate) struct Left<'a> {
+    pub guide: &'a ID3D12Resource,
+    pub way: &'a ID3D12Resource,
+    pub shaped: &'a ID3D12Resource,
+    pub landed: &'a ID3D12Resource,
+    pub made: &'a ID3D12Resource,
+    /// The made picture before it (itself, when there is none).
+    pub before: &'a ID3D12Resource,
+    /// What each eye saw behind the hands, and the camera it was seen with.
+    pub kept: [(&'a ID3D12Resource, Option<Cam>); 2],
+}
+
 #[derive(Default)]
 pub(crate) struct OtherEye {
+    /// (0.5.110) The made picture before the last one is kept too.
+    pub(crate) two: bool,
+    of: Option<Of>,
     gpu: Option<Gpu>,
     /// The shaders being made on a thread of their own (they take a second, and the headset's
     /// picture would stand still for it).
@@ -151,6 +191,29 @@ impl OtherEye {
             g.forget();
         }
         self.last = None;
+        self.of = None;
+    }
+
+    /// (0.5.110) The last picture made: what it was made with, and what the passes left.
+    pub(crate) fn left(&self) -> Option<(Of, Left<'_>)> {
+        let (of, g) = (self.of?, self.gpu.as_ref()?);
+        let [guide, way, shaped, landed, made] = g.ours.first_chunk::<OURS>()?;
+        let kept = |eye: usize| {
+            let cam = g.kept_of[eye].map(|(_, cam)| cam);
+            Some((g.kept.get(eye * 2 + g.newest[eye])?, cam))
+        };
+        Some((
+            of,
+            Left {
+                guide,
+                way,
+                shaped,
+                landed,
+                made,
+                before: g.spare.as_ref().unwrap_or(made),
+                kept: [kept(0)?, kept(1)?],
+            },
+        ))
     }
 
     /// Whether the shaders are there; asks for them the first time.
@@ -352,12 +415,38 @@ impl OtherEye {
                 });
             }
         }
+        let before = self.of.take();
+        let mut of = Of {
+            stamp: frame.stamp,
+            drawn: eye,
+            leads: consts.flags & MOTION_LEADS != 0 && then.as_ref().is_some_and(|o| o.fits),
+            before: false,
+            cam,
+            side,
+            aspect,
+            size,
+            bar: consts.bar,
+            full: consts.full,
+            shift: consts.shift,
+            extent: consts.extent,
+            format,
+        };
+        // (Made of the frame just before, for the eye this one was drawn for.)
+        let follows = before.is_some_and(|b| {
+            b.drawn == 1 - eye
+                && b.stamp != 0
+                && of.stamp.wrapping_sub(b.stamp) == 1
+                && (b.size, b.format) == (of.size, of.format)
+        });
         let made = self.draw(list, &now, motion, then.as_ref(), format, consts);
         match made {
             Ok(()) => {
                 MADE.fetch_add(1, Ordering::Relaxed);
                 self.last = Some(key);
-                self.gpu.as_ref().map(|g| warped(g, bar, frame.width))
+                let gpu = self.gpu.as_ref()?;
+                of.before = follows && gpu.spare.is_some();
+                self.of = Some(of);
+                Some(warped(gpu, bar, frame.width))
             }
             Err(why) => {
                 self.give_up(&why);
@@ -402,6 +491,16 @@ impl OtherEye {
                 consts.shift
             );
         }
+        if self.two {
+            // (The card has finished with it: one list at a time.)
+            let next = match gpu.spare.take() {
+                Some(t) => t,
+                None => texture(&gpu.device, consts.size[0], consts.size[1], format)?,
+            };
+            gpu.spare = Some(std::mem::replace(&mut gpu.ours[OURS - 1], next));
+        } else {
+            gpu.spare = None;
+        }
         // (The same last picture again, with a newer frame: it is in there already.)
         let mut keep = false;
         if let Some(o) = then {
@@ -435,76 +534,128 @@ fn warped(gpu: &Gpu, bar: u32, width: u32) -> Warped {
     }
 }
 
+/// The signature of compute passes that read `read` textures (t0 on) and write `written` (u0 on),
+/// one table for all, with `constants` numbers (b0) and a linear sampler (s0).
+pub(crate) unsafe fn compute_root(
+    device: &ID3D12Device,
+    read: usize,
+    written: usize,
+    constants: u32,
+) -> Result<ID3D12RootSignature, String> {
+    let range = |kind, count: usize, start: usize| D3D12_DESCRIPTOR_RANGE {
+        RangeType: kind,
+        NumDescriptors: count as u32,
+        BaseShaderRegister: 0,
+        RegisterSpace: 0,
+        OffsetInDescriptorsFromTableStart: start as u32,
+    };
+    let ranges = [
+        range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, read, 0),
+        range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, written, read),
+    ];
+    let params = [
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                    NumDescriptorRanges: ranges.len() as u32,
+                    pDescriptorRanges: ranges.as_ptr(),
+                },
+            },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                Constants: D3D12_ROOT_CONSTANTS {
+                    ShaderRegister: 0,
+                    RegisterSpace: 0,
+                    Num32BitValues: constants,
+                },
+            },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+    ];
+    let clamp = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    let sampler = D3D12_STATIC_SAMPLER_DESC {
+        Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+        AddressU: clamp,
+        AddressV: clamp,
+        AddressW: clamp,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        ..Default::default()
+    };
+    let desc = D3D12_ROOT_SIGNATURE_DESC {
+        NumParameters: params.len() as u32,
+        pParameters: params.as_ptr(),
+        NumStaticSamplers: 1,
+        pStaticSamplers: &sampler,
+        Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
+    };
+    render::serialize_root(device, &desc)
+}
+
+pub(crate) unsafe fn compute_pass(
+    device: &ID3D12Device,
+    root: &ID3D12RootSignature,
+    code: &[u8],
+) -> Result<ID3D12PipelineState, String> {
+    device
+        .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            // SAFETY: a copy of the pointer without a reference of its own, never dropped.
+            pRootSignature: ManuallyDrop::new(std::mem::transmute_copy(root)),
+            CS: D3D12_SHADER_BYTECODE {
+                pShaderBytecode: code.as_ptr().cast(),
+                BytecodeLength: code.len(),
+            },
+            ..Default::default()
+        })
+        .map_err(|e| format!("CreateComputePipelineState: {e}"))
+}
+
+/// A texture the passes can write, in the state they read in.
+pub(crate) unsafe fn texture(
+    device: &ID3D12Device,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+) -> Result<ID3D12Resource, String> {
+    let heap = D3D12_HEAP_PROPERTIES {
+        Type: D3D12_HEAP_TYPE_DEFAULT,
+        ..Default::default()
+    };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Alignment: 0,
+        Width: u64::from(width),
+        Height: height,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    let mut tex: Option<ID3D12Resource> = None;
+    device
+        .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, READABLE, None, &mut tex)
+        .map_err(|e| format!("CreateCommittedResource (own_other_eye): {e}"))?;
+    tex.ok_or_else(|| "CreateCommittedResource gave no texture".into())
+}
+
 impl Gpu {
     unsafe fn new(device: ID3D12Device) -> Result<Gpu, String> {
         let e = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
-        let range = |kind, count: usize, start: usize| D3D12_DESCRIPTOR_RANGE {
-            RangeType: kind,
-            NumDescriptors: count as u32,
-            BaseShaderRegister: 0,
-            RegisterSpace: 0,
-            OffsetInDescriptorsFromTableStart: start as u32,
-        };
-        let ranges = [
-            range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, READ, 0),
-            range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, WRITTEN, READ),
-        ];
-        let params = [
-            D3D12_ROOT_PARAMETER {
-                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
-                        NumDescriptorRanges: ranges.len() as u32,
-                        pDescriptorRanges: ranges.as_ptr(),
-                    },
-                },
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-            },
-            D3D12_ROOT_PARAMETER {
-                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    Constants: D3D12_ROOT_CONSTANTS {
-                        ShaderRegister: 0,
-                        RegisterSpace: 0,
-                        Num32BitValues: CONSTANTS,
-                    },
-                },
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-            },
-        ];
-        let clamp = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-        let sampler = D3D12_STATIC_SAMPLER_DESC {
-            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
-            AddressU: clamp,
-            AddressV: clamp,
-            AddressW: clamp,
-            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-            ..Default::default()
-        };
-        let desc = D3D12_ROOT_SIGNATURE_DESC {
-            NumParameters: params.len() as u32,
-            pParameters: params.as_ptr(),
-            NumStaticSamplers: 1,
-            pStaticSamplers: &sampler,
-            Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
-        };
-        let root = render::serialize_root(&device, &desc)?;
+        let root = compute_root(&device, READ, WRITTEN, CONSTANTS)?;
         let pass = |i: usize| -> Result<(ID3D12PipelineState, (u32, u32)), String> {
             let (entry, before) = PASSES[i];
             let start = std::time::Instant::now();
             let code = render::compile(&format!("{before}{SHADER}"), entry, s!("cs_5_0"))?;
             let compiled = start.elapsed().as_millis() as u32;
-            let pso = device
-                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                    // SAFETY: a copy of the pointer without a reference of its own, never dropped.
-                    pRootSignature: ManuallyDrop::new(std::mem::transmute_copy(&root)),
-                    CS: D3D12_SHADER_BYTECODE {
-                        pShaderBytecode: code.as_ptr().cast(),
-                        BytecodeLength: code.len(),
-                    },
-                    ..Default::default()
-                })
-                .map_err(e("CreateComputePipelineState (own_other_eye)"))?;
+            let pso = compute_pass(&device, &root, &code)?;
             let all = start.elapsed().as_millis() as u32;
             Ok((pso, (compiled, all - compiled)))
         };
@@ -540,6 +691,7 @@ impl Gpu {
             increment,
             ours: Vec::new(),
             kept: Vec::new(),
+            spare: None,
             newest: [0; 2],
             kept_of: [None; 2],
             made_for: (0, 0, DXGI_FORMAT_UNKNOWN),
@@ -550,6 +702,7 @@ impl Gpu {
     fn forget(&mut self) {
         self.ours.clear();
         self.kept.clear();
+        self.spare = None;
         self.kept_of = [None; 2];
     }
 
@@ -571,47 +724,15 @@ impl Gpu {
         }
         self.forget();
         for format in Self::formats(f) {
-            self.ours.push(self.texture(width, height, format)?);
+            self.ours
+                .push(texture(&self.device, width, height, format)?);
         }
         for _ in 0..4 {
             let half = (width.div_ceil(2), height.div_ceil(2));
-            self.kept.push(self.texture(half.0, half.1, KEPT)?);
+            self.kept.push(texture(&self.device, half.0, half.1, KEPT)?);
         }
         self.made_for = (width, height, f);
         Ok(true)
-    }
-
-    /// A texture the passes can write, in the state they read in.
-    unsafe fn texture(
-        &self,
-        width: u32,
-        height: u32,
-        format: DXGI_FORMAT,
-    ) -> Result<ID3D12Resource, String> {
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Alignment: 0,
-            Width: u64::from(width),
-            Height: height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        };
-        let mut tex: Option<ID3D12Resource> = None;
-        self.device
-            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, READABLE, None, &mut tex)
-            .map_err(|e| format!("CreateCommittedResource (own_other_eye): {e}"))?;
-        tex.ok_or_else(|| "CreateCommittedResource gave no texture".into())
     }
 
     /// `keep`: the last picture is not in what is kept yet.
@@ -737,16 +858,7 @@ impl Gpu {
         list.ResourceBarrier(&[done(0), done(1), write(2), write(3)]);
         go(2);
         // (What the second pass emptied is written on by the third.)
-        let settle = D3D12_RESOURCE_BARRIER {
-            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-            Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                    // SAFETY: a copy of the pointer without a reference of its own, never dropped.
-                    pResource: std::mem::transmute_copy(&self.ours[3]),
-                }),
-            },
-        };
+        let settle = render::settled(&self.ours[3]);
         list.ResourceBarrier(&[done(2), settle]);
         go(3);
         list.ResourceBarrier(&[done(3), write(4)]);
@@ -765,4 +877,4 @@ impl Gpu {
 
 #[cfg(test)]
 #[path = "othereye_tests.rs"]
-mod tests;
+pub(crate) mod tests;

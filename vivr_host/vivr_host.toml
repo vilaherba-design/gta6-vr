@@ -112,6 +112,14 @@ dlss_per_eye = false
 # for smoother movement and whole edges round the gun, the hands and the cars. Goes before puredark,
 # except while the game's markers or weapon wheel blur the picture, and needs no other file.
 own_other_eye = false
+# With own_other_eye (experimental): pictures of ours for the headset's frames between two of the
+# game's, so that hands, people, cars and the world going past move at the headset's rate.
+# "off", "between" (cleaner, but everything is seen about half a game frame later) or "ahead"
+# (nothing later, but it guesses: marks behind what moves fast). Takes some of the card's time. Turn
+# off the runtime's own (Virtual Desktop: Synchronous Spacewarp).
+between_pictures = "off"
+# At most this many for each of the game's (1 to 3; 3 suits a headset at 120 Hz).
+between_most = 2
 # With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
 # PDAFWPlugin.dll beside this file (not included: it is not ours).
 puredark = false
