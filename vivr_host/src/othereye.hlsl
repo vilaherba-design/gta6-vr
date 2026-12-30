@@ -962,6 +962,33 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             }
         }
     }
+    // The same with the hand moving: how far off is what is hidden here? For each distance the frame has one
+    // place, and if a nearer thing is there, its way (less, for what is farther) leads to where that would
+    // have been: it is what this eye had there, if that was as far.
+    [branch] if (flags & 1) {
+        float least = max(near_plane / 1.5, far_z * 1.12);
+        float2 turn = with_head(pf, 0);
+        [loop] for (int i = 13; i >= 0; i--) {
+            float d = near_plane / 1.5 * pow(1.18, float(i));
+            float at = float(p.x) - over(d);
+            if (d < least || at < 0 || at > size.x - 1.0) continue;
+            int2 c = int2(int(round(at)), p.y);
+            float front = guide.Load(int3(c, 0));
+            if (front <= d * 1.05) continue;
+            float2 slope = (way.Load(int3(c, 0)) - turn) / front;
+            float2 q = pf + turn + slope * d;
+            if (!in_old(q)) continue;
+            float there = old_z(q);
+            if (abs(there - d) > 0.12 * d) continue;
+            q = pf + turn + slope * there;
+            if (!in_old(q)) continue;
+            float again = old_z(q);
+            if (abs(again - there) <= 0.05 * there && old_range(q).x > least && could_be(p, again)) {
+                result[p] = show(old_at(q), float3(1, 0.6, 0.8));
+                return;
+            }
+        }
+    }
     if (crack) {
         float t = float(p.x - away) / float(toward - away);
         result[p] = show(lerp(frame_at(int2(away, p.y)), frame_at(int2(toward, p.y)), t), float3(1, 1, 1));
