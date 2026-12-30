@@ -773,7 +773,12 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     float near_z = -1;
     float2 near_way = 0;
     [branch] if (toward >= 0 && (flags & 1)) {
-        static const int NEAR[11] = {1, 3, 6, 9, 16, 24, 36, 48, 68, 96, 160};
+        static const int NEAR[16] = {1, 3, 6, 9, 16, 24, 36, 48, 68, 96, 160, 240, 360, 520, 760, 1100};
+        // (A gun's stock at the face lies hundreds of pixels to the side of its place in the frame, and
+        // hides that much of the arm behind it: that far only where this eye had something within reach.)
+        int reach = 11;
+        float2 stood_at = pf + with_head(pf, 0);
+        if (in_old(stood_at) && old_z(stood_at) > max(near_plane / 1.5, far_z * 1.12)) reach = 16;
         // (In a hole: what is within reach of the hand first. A crack in the ground beside a gun is as
         // much of the gun's side as the ground there.)
         int before = -1;
@@ -786,10 +791,12 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             float need = max(far_z * 1.05, near_plane / 1.2);
             float less = max(far_z * 1.05, hole ? (look == 1 ? 0.0005 : 1) : 0.01);
             int found = -1, other = -1;
-            [loop] for (int i = hole ? -1 : 0; i < 11; i++) {
+            [loop] for (int i = hole ? -1 : 0; i < reach; i++) {
                 int x = toward + dir * (i < 0 ? 0 : NEAR[max(i, 0)]);
                 if (x < 0 || x >= width) break;
                 float there = made_z(int2(x, p.y));
+                // (No farther from its edge than it is moved to the side: there it hides nothing from the frame.)
+                if (i >= 11 && (there < near_plane / 1.5 || abs(shift) * (there - far_z) < NEAR[max(i, 0)] * 0.9)) continue;
                 if (there > (hole && look == 1 ? less : need)) { found = x; break; }
                 if (other < 0 && there > less) other = x;
             }
@@ -922,6 +929,35 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                             return;
                         }
                     }
+                }
+            }
+        }
+    }
+    // The forearm behind a gun close to the face, when the gun's edge is not beside it in this row (it is
+    // past the picture's border, or another part of the arm is between them): this eye had something
+    // within reach here, and in the frame a nearer thing, that hardly moved, stands before its place.
+    [branch] if (flags & 1) {
+        float2 turn = with_head(pf, 0);
+        float2 q = pf + turn;
+        float d = in_old(q) ? old_z(q) : 0;
+        float least = max(near_plane / 1.5, far_z * 1.12);
+        float at = float(p.x) - over(d);
+        [branch] if (d > least && at >= 0 && at <= size.x - 1.0) {
+            int2 before = int2(int(round(at)), p.y);
+            // (Or a few pixels beside it: where the one starts to hide the other their soft edge is.)
+            float front = guide.Load(int3(before, 0));
+            [unroll] for (int i = -1; i <= 1; i += 2) {
+                int2 c = inside(int2(int(round(at)) + 4 * i, p.y));
+                float there = guide.Load(int3(c, 0));
+                if (there > front * 1.03) { front = there; before = c; }
+            }
+            float2 m = way.Load(int3(before, 0));
+            if (front > d * 1.03 && all(abs(m - turn) < 12)) {
+                q = pf + m;
+                // (Well inside it: at its edge it can have moved from here.)
+                if (in_old(q) && old_range(q).x > least && could_be(p, old_z(q))) {
+                    result[p] = show(old_at(q), float3(1, 0.3, 0.6));
+                    return;
                 }
             }
         }
