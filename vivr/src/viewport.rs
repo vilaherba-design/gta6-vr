@@ -600,7 +600,7 @@ unsafe fn put_scene(frame: usize, eye: u32) -> Option<u32> {
     }
     let ours = from_global(&m);
     let (out, v) = crate::scene::put(&m, ours).filter(|(m, _)| basis_ok(m))?;
-    crate::scene::trace(eye, &m, &out, ours, v.seq, crate::synced::clock_ms());
+    crate::scene::trace(eye, &m, &out, ours, v.seq);
     core::ptr::write_unaligned(frame as *mut [f32; 16], out);
     lens(frame, v.fov, v.near);
     Some(v.seq)
