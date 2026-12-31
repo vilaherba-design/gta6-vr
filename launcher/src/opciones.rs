@@ -285,7 +285,7 @@ pub static PAGINAS: &[Pagina] = &[
                     ("Del hombro a la muñeca. Se mide igual.", "From shoulder to wrist. Measured the same way.")),
                 op(&["drawn_size"], M, SI, OFF,
                     ("Manos a tamaño real", "Hands at real size"),
-                    ("En pruebas: acerca las manos del personaje a tus mandos, unos 2 cm.", "Being tested: brings the character's hands back onto your controllers, about 2 cm.")),
+                    ("En pruebas: pone las manos del personaje justo en tus mandos; hoy se van de 2 a 4 cm.", "Being tested: puts the character's hands right on your controllers; now they are 2 to 4 cm off.")),
                 op(&["seated"], M, SI, OFF,
                     ("Jugar sentado", "Play seated"),
                     ("Tú en la silla y el personaje de pie.", "You on a chair, the character standing.")),

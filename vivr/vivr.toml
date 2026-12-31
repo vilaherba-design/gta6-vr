@@ -137,8 +137,8 @@ scenes_tilt = false
 # Being tested: lamps at the edge of the view do not go off and on by themselves. More lights are
 # drawn, which may cost some frames a second.
 steady_lamps = false
-# Being tested: the game draws the character a little larger than its skeleton (1.027 for one of the
-# leads); this brings the hands back onto your controllers, about 2 cm with the arm held out.
+# Being tested: the game does not draw the characters at the size of their skeletons (Lucia at 0.942,
+# Jason at 1.027), so the hands are 2 to 4 cm off your controllers; this puts them on them.
 drawn_size = false
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true

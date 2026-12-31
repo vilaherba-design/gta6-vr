@@ -1,12 +1,13 @@
-//! The hands on the controllers for a character drawn larger than its skeleton (0.9.213, `drawn_size`,
-//! off by default: not seen in the game yet).
+//! The hands on the controllers for a character not drawn at its skeleton's size (0.9.213, `drawn_size`,
+//! off by default: measured in the game with the simulated headset, not judged in a real one yet).
 //!
 //! The game draws a character larger or smaller than its skeleton, by a number of its model and from
-//! the body's origin: 1.027 for one of the leads, about 2 cm at a hand held out. This mod puts the
-//! hands' bones where the controllers are; drawn, they are then a little past them. With the setting on
-//! the arms are posed for a goal that much nearer to the origin, so that what is drawn is on the
-//! controller. What the game hangs from a hand is where the hand is drawn, so it comes back with it, and
-//! so does a shot's line, which is taken from the gun as drawn.
+//! the body's origin: 0.942 for Lucia, 1.027 for Jason (both also told by the gun in the hand, 31 Dec
+//! 2026). This mod puts the hands' bones where the controllers are; drawn, Lucia's are 3 to 4 cm short
+//! of them and Jason's about 2 cm past them. With the setting on the arms are posed for a goal that much
+//! farther from the origin, or nearer to it, so that what is drawn is on the controller. What the game
+//! hangs from a hand is where the hand is drawn, so it goes with it, and so does a shot's line, which is
+//! taken from the gun as drawn.
 //!
 //! The number's place and the idea are from larp-vr v0.9.53 (GPL-3.0-or-later,
 //! github.com/egaliTechnology/larp-vr, `body_size` in `crates/larp-hle/src/arm_ik.rs`, by ARVRgold).
@@ -202,7 +203,7 @@ pub fn note() -> String {
     let [last, most] = [0, 1].map(|i: usize| f32::from_bits(MOVED[i].load(Ordering::Relaxed)));
     if most > 0.0 {
         out += &alloc::format!(
-            ", hands brought back {:.1} cm (most {:.1})",
+            ", hands moved {:.1} cm (most {:.1})",
             last * 100.0,
             most * 100.0
         );

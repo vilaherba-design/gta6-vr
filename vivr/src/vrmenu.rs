@@ -208,7 +208,7 @@ static TESTING: &[Item] = &[
     flag("Steady lamps", "steady_lamps", M, false,
         "Lamps at the edge of the view no longer go off and on by themselves. May cost some smoothness."),
     flag("Hands at real size", "drawn_size", M, false,
-        "The game draws the character a little larger than its skeleton. This brings the hands back onto your controllers (about 2 cm)."),
+        "The game draws the characters a little larger or smaller than their skeletons. This puts the hands right on your controllers (2 to 4 cm)."),
 ];
 
 static PICTURE: &[Item] = &[
