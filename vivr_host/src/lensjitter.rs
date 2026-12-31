@@ -9,7 +9,8 @@
 //!
 //! So the game's call to the upscaler is given the jitter with the shift, as in the projection, and the
 //! shift is taken out again when the engine asks NVIDIA for the picture (`before_evaluate`, called first
-//! in our hook there): DLSS and Ray Reconstruction get the same numbers as ever. The engine may record
+//! in our hook there): DLSS and Ray Reconstruction get the same numbers as ever (the engine's frame
+//! generation does not: it is to be off in the headset anyway). The engine may record
 //! the call later, on another thread: each one is known again by its numbers.
 
 use std::ffi::c_void;
@@ -45,7 +46,8 @@ static ORIG: AtomicUsize = AtomicUsize::new(0);
 static TRIED: AtomicBool = AtomicBool::new(false);
 
 /// The game's upscaler (its context), calls since it is that one, and calls since the last time NVIDIA
-/// was asked for a picture: another maker's upscaler gets the numbers as they are.
+/// was asked for a picture with Ray Reconstruction: another maker's upscaler gets the numbers as they are
+/// (but for up to `MOST_UNANSWERED` pictures at the change, if its context is made at the same place).
 static CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicU64 = AtomicU64::new(0);
 static UNANSWERED: AtomicU64 = AtomicU64::new(0);
@@ -221,24 +223,32 @@ unsafe extern "system" fn hook_dispatch(context: *mut c_void, desc: *const u8) -
 
 /// First thing in the hook of NVIDIA's upscaling: its jitter without the shift.
 pub(crate) unsafe fn before_evaluate(params: *const c_void) {
-    if crate::config::get().lens_view {
-        install();
-    }
-    UNANSWERED.store(0, Ordering::Relaxed);
-    if GIVEN.load(Ordering::Relaxed) == 0 {
+    let given = GIVEN.load(Ordering::Relaxed) != 0;
+    if !given && !crate::config::get().lens_view {
         return;
     }
+    // (None: another thing of NVIDIA's, not an upscaling.)
     let Some(reversed) = [true, false]
         .into_iter()
         .find(|r| ngx_resource(params, c"Depth", *r).is_some())
     else {
         return;
     };
+    // Only Ray Reconstruction is given the normals, and only with it are there raw reflections. Any other
+    // call (DLSS 5, frame warp) must not count: the picture could be another maker's.
+    if ngx_resource(params, c"GBuffer.Normals", reversed).is_some() {
+        install();
+        UNANSWERED.store(0, Ordering::Relaxed);
+    }
+    if !given {
+        return;
+    }
     let names = [c"Jitter.Offset.X", c"Jitter.Offset.Y"];
     let (Some(x), Some(y)) = (
         ngx_f32(params, names[0], reversed),
         ngx_f32(params, names[1], reversed),
     ) else {
+        STRANGE.fetch_add(1, Ordering::Relaxed);
         return;
     };
     let own = match NOTES.own([x, y]) {
