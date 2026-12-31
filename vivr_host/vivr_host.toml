@@ -42,8 +42,8 @@ square_turn_ms = 80
 # cut. The outer edge of each eye is then new in every second picture only. It needs square_view,
 # stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.212 or later (with
 # 0.9.203 to 0.9.211 things at the nose side of the view come and go; not seen again with 0.9.212, with a
-# simulated headset). (0.5.118) Before, vodka-continued turned its raw reflections off some seconds after
-# this came on, until the game was closed; the cure for that is not yet seen in the game.
+# simulated headset). Before the host 0.5.118, vodka-continued turned its raw reflections off some seconds
+# after this came on, until the game was closed.
 lens_view = false
 
 # true if the game's field of view number turns out to be the horizontal one.
