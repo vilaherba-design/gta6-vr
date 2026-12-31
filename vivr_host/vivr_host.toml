@@ -39,7 +39,8 @@ square_turn_ms = 80
 
 # (Test) The game draws for each eye only what that eye sees: an eye sees further out than towards the
 # nose, and further down than up. About a quarter more detail across with the same pixels, and nothing
-# cut. The outer edge of each eye is then new in every second picture only. It needs square_view,
+# cut. The outer edge of each eye is then new in every second picture only. So what is
+# close and moves fast there can look cut or broken (seen with a rifle at the face and in a cutscene). It needs square_view,
 # stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.212 or later (with
 # 0.9.203 to 0.9.211 things at the nose side of the view come and go; not seen again with 0.9.212, with a
 # simulated headset). Before the host 0.5.118, vodka-continued turned its raw reflections off some seconds
