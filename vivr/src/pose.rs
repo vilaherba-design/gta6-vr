@@ -3102,6 +3102,9 @@ unsafe extern "system" fn record_detour(weapon: usize) -> usize {
 /// The line of a gun whose barrels hang open (turn, place in the world), lifted back to where it
 /// is with them shut. `None`: they are shut.
 unsafe fn record_untipped(entity: usize, q: [f32; 4], p: Vec3) -> Option<([f32; 4], Vec3)> {
+    if !crate::magazine::is_tipped(entity) {
+        return None;
+    }
     let (er, ep) = ped_axes(entity)?;
     let d = rotate(q, Vec3::new(1.0, 0.0, 0.0));
     let fwd = Vec3::new(d.dot(er[0]), d.dot(er[1]), d.dot(er[2]));
