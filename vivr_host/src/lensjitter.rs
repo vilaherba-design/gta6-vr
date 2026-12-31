@@ -149,7 +149,8 @@ unsafe fn install() {
     };
     if !mem_ok(current, 16, true)
         || !mem_ok(base + VIEWPORTS, 4 * VIEWPORT_SIZE, false)
-        || !mem_ok(base + DRAWN_INDEX, 4, false)
+        // (Both indices: `mem_ok` takes only whole eights.)
+        || !mem_ok(base + DRAWN_INDEX - 4, 8, false)
     {
         log!("lens_view: the game's import ffxDispatch or its viewports are not where they were expected: {why}");
         return;
