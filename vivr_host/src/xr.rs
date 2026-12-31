@@ -3289,6 +3289,15 @@ impl<'a> Session<'a> {
                 "stats: upscalings known by their view with the game 0/1/2/3+ frames ahead: {}/{}/{}/{}; not known {}",
                 ahead[0], ahead[1], ahead[2], ahead[3], ahead[4]
             );
+            if cfg.lens_view {
+                let [given, taken, strange] = [
+                    &crate::lensjitter::GIVEN,
+                    &crate::lensjitter::TAKEN,
+                    &crate::lensjitter::STRANGE,
+                ]
+                .map(|n| n.load(Ordering::Relaxed));
+                log!("stats: lens_view: upscalings given the shift {given}, taken out of {taken}, not known {strange} (since the start)");
+            }
             log!(
                 "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
                 self.cuts.total,
