@@ -763,8 +763,54 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             z = there;
             o = pf + with_head(pf, z);
         }
+        // (0.5.120) Somebody or something that moves by itself, cut by the frame's border: the rest of it is
+        // here, and went as what the frame shows of it, in this row or in one above or below.
+        static const int BY[13] = {0, -12, 12, -32, 32, -72, 72, -140, 140, -260, 260, -420, 420};
+        float gone_z = -1;
+        float2 gone_by = 0;
+        [loop] for (int i = 0; i < 26; i++) {
+            // (At the border itself first, then a little inside: a thin arm.)
+            int2 c = int2(rim + (rim == 0 ? 1 : -1) * (i < 13 ? 3 : 40), p.y + BY[i % 13]);
+            if (c.y < 0 || c.y >= int(size.y)) continue;
+            float cz = guide.Load(int3(c, 0));
+            if (cz < near_plane / 12) continue;
+            float2 still = with_head(float2(float(c.x) + over(cz), c.y), cz);
+            float2 its = way.Load(int3(c, 0)) - still;
+            if (all(abs(its) < 1.5 + 0.05 * length(still))) continue;
+            float2 q = pf + with_head(pf, cz) + its;
+            if (!in_old(q)) continue;
+            float there = old_z(q);
+            // (What is within reach has parts at other distances: they went by their own.)
+            bool held = cz > near_plane / 1.5 && there > near_plane / 1.5;
+            if (abs(there - cz) > (held ? 0.6 : 0.15) * cz) {
+                if (gone_z < 0) { gone_z = cz; gone_by = its; }
+                continue;
+            }
+            float2 finer = pf + with_head(pf, there) + its * (there / cz);
+            if (in_old(finer) && abs(old_z(finer) - there) < 0.05 * there) q = finer;
+            result[p] = show(old_sharp(q), float3(0.6, 1, 0.2));
+            return;
+        }
+        // It was at this place then, and has gone on: what is behind it, from just beside where it was.
+        [branch] if (found && gone_z > 0 && abs(old_z(o) - gone_z) < 0.15 * gone_z) {
+            [loop] for (int i = 2; i <= 8; i++) {
+                float2 q = o + gone_by * (i * 0.5);
+                if (!in_old(q)) break;
+                if (old_wide(q).y < gone_z * 0.85) {
+                    result[p] = show(old_at(q), float3(0.9, 0.9, 0.2));
+                    return;
+                }
+            }
+        }
         if (found) {
             result[p] = show(old_sharp(o), float3(0.2, 0.4, 1));
+            return;
+        }
+        // (The head's turn brings in what neither picture has: the edge of this eye's own, drawn out. What
+        // follows would put a piece of something near the border there.)
+        o = pf + with_head(pf, 0);
+        if (any(o < 0) || any(o > float2(size) - 1)) {
+            result[p] = show(old_at(clamp(o, 0, float2(size) - 1)), float3(0.4, 0.4, 0.4));
             return;
         }
     }
