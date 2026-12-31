@@ -603,11 +603,16 @@ fn tip(b: Bone, turn: Q, hinge: Vec3) -> Bone {
 static TIPPED_ON: AtomicUsize = AtomicUsize::new(0);
 static TIPPED_AT: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 
+/// Whether this gun's barrels are drawn tipped: only a look at memory of ours.
+pub fn is_tipped(entity: usize) -> bool {
+    entity != 0 && TIPPED_ON.load(Ordering::Acquire) == entity
+}
+
 /// The game keeps a gun's line from its muzzle, which hangs down with barrels that tip: the turn
 /// that lifts it and the hinge that turn is about, in the gun's axes. `fwd`: where that line
 /// points in the same axes. `None`: this gun's barrels are not drawn tipped, or not in this line.
 pub fn untip(entity: usize, fwd: Vec3) -> Option<(Q, Vec3)> {
-    if entity == 0 || TIPPED_ON.load(Ordering::Acquire) != entity {
+    if !is_tipped(entity) {
         return None;
     }
     let [x, y, z] = [0, 1, 2].map(|i| f32::from_bits(TIPPED_AT[i].load(Ordering::Relaxed)));
