@@ -231,7 +231,9 @@ fn set(id: u64, a: f32) {
 }
 
 /// (0.9.207) The game's own function that tells where in the map an object comes from (16 bytes), and its
-/// start. A door's number is made out of that.
+/// start. A door's number is made out of that. Found by following a crash (a scene's door, 30-12-2026):
+/// the command that gives a door's number calls it on the object (the call is at RVA 0x03CE2A25) and
+/// looks the record up with what it gives.
 const ORIGIN: usize = 0x052C_AC70;
 const ORIGIN_STARTS: [u8; 20] = [
     0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0xC5, 0xF8, 0x57, 0xC0, 0xC5, 0xF8, 0x11, 0x02, 0x8B, 0x81,

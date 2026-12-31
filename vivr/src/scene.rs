@@ -400,7 +400,7 @@ pub fn set_trace(on: bool) {
 }
 
 /// A frame of a scene, on the render path: only memory is written.
-pub fn trace(eye: u32, game: &[f32; 16], out: &[f32; 16], ours: bool, seq: u32, clock: u32) {
+pub fn trace(eye: u32, game: &[f32; 16], out: &[f32; 16], ours: bool, seq: u32) {
     if !TRACE_ON.load(Ordering::Relaxed) {
         return;
     }
@@ -411,7 +411,7 @@ pub fn trace(eye: u32, game: &[f32; 16], out: &[f32; 16], ours: bool, seq: u32, 
         eye,
         u32::from(ours),
         SHOTS.load(Ordering::Relaxed),
-        clock,
+        crate::synced::clock_ms(),
         game[12].to_bits(),
         game[13].to_bits(),
         game[14].to_bits(),
