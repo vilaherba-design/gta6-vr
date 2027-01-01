@@ -769,24 +769,16 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     }
 
     // The hand and what it holds, moving, cut by the frame's border: all of what the frame shows of it says
-    // how it went, and so whether a part of it is here now. If none is, no piece of it is to be drawn.
+    // how it went, and so whether a part of it is here now, or near. If none is, no piece of it is to be
+    // drawn. (Only that: where there is one, its own row's way is the better one, and leaves no step.)
     bool none_held = false;
     int cut = shift > 0 ? 0 : width - 1;
     [branch] if (hole && !crack && (flags & 1) && aside == 0 && past_border(p.x, 1)) {
         float4 went;
         if (held_ways(p, cut, went)) {
-            float2 part = held_past(pf, went);
-            if (part.x >= 0) {
-                result[p] = show(old_sharp(part), float3(0.1, 0.8, 0.5));
-                return;
-            }
-            // (A thread in the middle of it, where one of its edges hid a little of it: as just beside.)
-            float2 before = held_past(pf - float2(5, 0), went);
-            [branch] if (before.x >= 0 && held_past(pf + float2(5, 0), went).x >= 0) {
-                result[p] = show(old_at(before), float3(0.1, 0.8, 0.5));
-                return;
-            }
+            static const float2 NEARBY[5] = {{0, 0}, {-8, 0}, {8, 0}, {0, -8}, {0, 8}};
             none_held = true;
+            [loop] for (int k = 0; k < 5 && none_held; k++) none_held = held_past(pf + NEARBY[k], went).x < 0;
         }
     }
 
