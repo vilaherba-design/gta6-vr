@@ -9,7 +9,7 @@ Cómo activar la VR, ajustarla y jugar con el mod. Para instalarlo, mira el
 
 ## Antes de empezar
 
-- **Ajustes de VODKA o larp (F10):** generación de fotogramas **apagada** y HDR **apagado**. Si no, la imagen tiembla.
+- **Ajustes de VODKA o larp (F10):** generación de fotogramas **apagada** y HDR **apagado**. Con la generación de fotogramas la imagen tiembla. En VODKA y vodka-continued el mod ya abre el juego sin HDR, sin cambiar tu ajuste.
 - **Gafas:** abre Virtual Desktop en el PC y conecta las Quest 3 **antes** de abrir el juego.
 - **Teclado:** Bloq Num **encendido**. Las teclas del mod están en el teclado numérico.
 - **Ropa:** de momento se ve mejor una camiseta de manga corta.
@@ -53,13 +53,27 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 - Caminas hacia donde miras. De lado y hacia atrás andas sin girarte.
 - El giro puede ser suave o a saltos: menú VR > **Mandos** > **Giro**.
 - **Media vuelta:** tira del stick derecho hacia atrás y miras justo a tu espalda. Se apaga en menú VR > **Mandos** > **Mirar atrás**.
-- **B:** un toque es el tiempo bala, al soltarlo. Mantenido, te cubres o dejas de cubrirte. Ningún botón te agacha: agáchate de verdad.
+- **B:** un toque es el tiempo bala, al soltarlo. Mantenido, te cubres o dejas de cubrirte. El tiempo bala también salta si aprietas los dos sticks un momento y los sueltas, como enseña el aviso del juego; si los mantienes medio segundo, se abre el menú VR. Ningún botón te agacha: agáchate de verdad.
 - **Cruceta:** se inclina el mismo stick derecho que aprietas (izquierda, la radio; derecha, los compañeros). Con el izquierdo sigues andando.
-- **Radar y marcadores:** aprieta el stick derecho y sale el radar. Si lo mantienes apretado salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, y fija el destino con el gatillo derecho.
+- **Radar y marcadores:** aprieta el stick derecho y sale el radar. Si lo mantienes apretado salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, fija el destino con el gatillo derecho y pasa de uno a otro con los agarres.
 - **Mapa:** se abre solo desde el menú de pausa. Aprieta el botón de menú (mano izquierda) y pulsa **A** en el mapa.
 - **Los controles de antes** siguen valiendo: el stick derecho apretado e inclinado arriba (móvil) o abajo (radar), o con el agarre derecho (cubrirse). Si prefieres solo esos, apaga **Controles fáciles** en la página Mandos del lanzador.
 - **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. En el cinturón el agarre coge un cargador, y en el lado izquierdo del pecho saca comida si subes la mano hacia la boca nada más cerrarlo. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Rueda de armas 3D** en menú VR > **Mandos**.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
+
+**Lo que hace el juego con cada botón**, a pie:
+
+| Para | Haz esto |
+|---|---|
+| Correr | Aprieta el stick izquierdo |
+| Saltar o trepar | **A** |
+| Subir a un vehículo o usar algo | **Y** |
+| Golpear | Da el golpe con el brazo (mira [Armas](#armas)), o **X** con las manos vacías |
+| Bloquear o esquivar en una pelea | **A**, o los dos puños ante la cara |
+| Zoom al apuntar | Aprieta el stick derecho |
+| Cambiar la radio | Stick derecho apretado e inclinado a la izquierda. Mantenido, el menú de la radio |
+| Detonar un explosivo que has puesto | Stick derecho apretado e inclinado a la derecha |
+| Abrir el menú de compañeros | Lo mismo, mantenido |
 
 ## Armas
 
@@ -88,6 +102,10 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 - **Escopetas y revólveres:** los cartuchos entran de uno en uno.
 - **Escopeta de dos cañones:** con la mano izquierda en los cañones, cierra el agarre y tira rápido hacia abajo para abrirla. Mete los cartuchos con ella abierta y sube los cañones desde abajo para cerrarla. Abierta no dispara. **X** también la abre y la cierra.
 
+**Puñetazos:** a pie y con las manos vacías, mantén un gatillo para cerrar esa mano y da el golpe rápido. Se apagan añadiendo `fists = false` en `vivr.toml`. El gatillo izquierdo solo sigue sirviendo para hablar, registrar y fijar a alguien.
+
+**Puñetazos de verdad** (en pruebas): el puño daña a quien toca y donde lo toca, y la mano abierta empuja. Los dos puños ante la cara paran casi todo un golpe. Se apagan en menú VR > **En pruebas** > **Puñetazos de verdad**, y entonces el golpe rápido es el puñetazo del propio juego.
+
 **Cuchillos y bates:** mantén el gatillo derecho y da el golpe moviendo rápido el brazo. Se apaga en menú VR > **Armas** > **Cuchillos y bates**, y entonces ataca el gatillo.
 
 **Si un arma queda mal en tu mano:** cógela, abre el menú y entra en **Armas** > **Arma en la mano**. Puedes moverla, girarla e inclinarla, y ves cómo cambia. Cada arma guarda lo suyo, también al cerrar el juego. **Como estaba** la deja como al principio.
@@ -102,9 +120,12 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 <img src="guide/es/throw.svg" alt="Lanzar con el brazo" width="900">
 
-Si sueltas el gatillo con la mano quieta, el juego lanza como siempre.
+Si sueltas el gatillo con la mano quieta, el juego lanza como siempre. También puedes llevar la granada con el agarre cerrado, dar impulso y abrir la mano. Vale también para las bombas lapa.
 
 <img src="guide/es/pick-up.svg" alt="Coger cosas" width="900">
+
+- **Cosas de las tiendas** (en pruebas): las manos cogen también lo pequeño de las estanterías, y cae lo que tenía encima. Menú VR > **En pruebas** > **Coger de estantes**.
+- **Alguien sin sentido** (en pruebas): cierra el agarre sobre esa persona con la mano vacía para arrastrarla; suéltala con impulso y sale lanzada. Menú VR > **En pruebas** > **Arrastrar a gente**.
 
 ## Puertas
 
@@ -120,6 +141,7 @@ Pon la mano vacía en la puerta, cierra el agarre cuando vibre el mando y tira o
 - **Volante con las manos:** pon las manos donde está el volante y cierra los agarres. Gíralas como si giraras el volante. Con una basta, y puedes ir cambiando de mano: mientras una lo sujete, el volante sigue girado. Al soltarlo con las dos vuelves a girar con el stick izquierdo. Se apaga en menú VR > **Mandos** > **Volante con la mano**.
 - **El agarre izquierdo** coge el volante si esa mano está en el volante, y la pistola en cualquier otro sitio, por ejemplo junto a la ventanilla o levantada para apuntar. La pistola se queda en la mano al soltar el agarre, y se guarda cuando esa mano coge el volante, si sueltas el agarre con la mano en el regazo o tras unos 15 a 20 segundos sin usarla (`veh_gun_stays = false` en `vivr.toml`: nada más soltar). Con esa mano en el volante, su gatillo no dispara. Si quieres el agarre izquierdo solo para la pistola: menú VR > **Mandos** > **Volante a dos manos**. En moto y en barco solo gira la mano derecha.
 - **Tus propias manos:** dentro de un coche tus manos están donde tus mandos. La que coge el volante se queda sobre él y gira con él. Si conduces con el stick sin coger nada, las manos del personaje van en el volante. Para tener siempre esas, apaga «Tus manos en el coche» en el lanzador.
+- **Claxon en el volante** (en pruebas): empuja el centro del volante con la mano abierta. Si el coche lleva nitro, salta el nitro. Menú VR > **En pruebas** > **Claxon en el volante**.
 - Con una mano en el volante el stick es para acelerar y frenar; solo gira si lo empujas bien hacia un lado.
 - **Mirar atrás:** mantén el stick derecho hacia atrás y ves lo que tienes detrás; al soltarlo vuelves a mirar al frente. Con el agarre izquierdo cerrado en la pistola no, porque entonces ese stick conduce.
 - **En moto:** echa el cuerpo hacia atrás para levantar la rueda de delante.
@@ -181,15 +203,23 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | VR encendida | Activar o apagar la VR |
 | Recentrar | Recentrar la vista, como Num 5 |
 | Imagen | Campo de visión, tamaño de imagen, 3D y pantalla plana |
-| HUD | Panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
-| Mandos | Vibración, zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
+| HUD | Tamaño de este menú, panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
+| Mandos | Vibración (y propia de cada arma), zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
 | Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
-| Cuerpo | Calibrar, altura, largo de brazos y jugar sentado |
+| Cuerpo | Calibrar, altura, largo de brazos, jugar sentado y trepar con las manos |
 | Armas | Culata virtual, mira telescópica y su aumento, punto de impacto, retroceso, balas rectas, cuchillos y bates |
 | Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
 | Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
 | Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
+| En pruebas | Novedades aún sin confirmar. Vienen encendidas: puñetazos de verdad, arrastrar a gente, coger de estantes y claxon en el volante. Apagadas: lámparas fijas, manos a tamaño real, gente se tambalea y nadar con los brazos |
 | Salir del juego | Cierra el juego sin quitarte las gafas: guarda antes y pulsa **A** dos veces |
+
+## Cerrar el juego
+
+1. Guarda la partida. El botón de menú del mando izquierdo abre el menú de pausa del juego.
+2. Abre el menú VR (los dos sticks apretados), baja a **Salir del juego** y pulsa **A** y otra vez **A**. El juego se cierra tal como está, sin guardar.
+
+También puedes cerrar la ventana del juego en el PC: Virtual Desktop te enseña el escritorio sin quitarte las gafas.
 
 ## Archivos de ajustes
 
@@ -202,10 +232,11 @@ Están en la carpeta de mods, junto a los DLL, y el menú y el lanzador los escr
 | No se ve nada en las gafas | Conecta Virtual Desktop antes de abrir el juego |
 | Los mandos no hacen nada | Abre el juego con `GTA6-VR.exe` o con `play_vr_vodka.cmd` |
 | La imagen tiembla o se ve doble | Apaga la generación de fotogramas (F10) |
-| Todo parece demasiado grande | Menú > Picture: activa 3D depth (necesita DLSS) |
-| Las manos no te cuadran | Menú > Body > Calibrate, y luego Arm length |
+| Todo parece demasiado grande | Menú VR > **Imagen**: activa **Relieve** (necesita DLSS) |
+| Las manos no te cuadran | Menú VR > **Cuerpo** > **Calibrar**, y luego **Largo del brazo** |
 | La vista mira hacia otro lado | Num 5 |
-| Te mareas | Menú > Controllers > Turn: giro a saltos |
+| Te mareas | Menú VR > **Mandos** > **Giro**: a saltos |
+| Los colores se ven grises o el HUD parpadea | El HDR está encendido. Actualiza a la 0.9.209 o posterior, que lo quita, o apágalo en VODKA o larp (F10) |
 | El juego se cierra al arrancar | A veces pasa también sin mods: ábrelo otra vez |
 
 Si el juego se cierra, manda `vivr_host.log` y `vivr.log` en un [aviso de fallo](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
@@ -214,4 +245,6 @@ Si el juego se cierra, manda `vivr_host.log` y `vivr.log` en un [aviso de fallo]
 
 - Las granadas cegadoras están sin probar.
 - Al mirar recto hacia abajo agachado, aún se puede cortar una esquina de la manga.
-- Todo lo nuevo desde la 0.9.175 solo se ha probado con unas gafas simuladas.
+- Casi todo lo nuevo desde la 0.9.175 solo se ha probado con unas gafas simuladas.
+- Con un rifle de francotirador movido muy deprisa junto a la cara, puede asomar un instante una mancha negra pequeña.
+- En un camión, las manos se apoyan en el volante en vez de cerrarse sobre él.
