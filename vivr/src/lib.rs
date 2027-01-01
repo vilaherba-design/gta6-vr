@@ -121,6 +121,7 @@ mod scan;
 mod scene;
 mod scope;
 mod screen;
+mod settled;
 mod sharp;
 mod sidestep;
 mod snap;

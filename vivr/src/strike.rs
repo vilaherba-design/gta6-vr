@@ -496,6 +496,10 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
     if !on() && !GUARDED.load(Ordering::Relaxed) {
         return Ok(());
     }
+    if !crate::settled::yes() {
+        READY.store(0, Ordering::Release);
+        return Ok(());
+    }
     STORE.with(|s| step(game, s)).unwrap_or(Ok(()))
 }
 

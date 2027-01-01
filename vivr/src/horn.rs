@@ -141,7 +141,7 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
     static VEHICLE: AtomicUsize = AtomicUsize::new(0);
     let now = viper_rt::sys::now_us();
     let drives = DRIVES_US.load(Ordering::Relaxed);
-    if !on() || now.saturating_sub(drives) > FRESH_US {
+    if !on() || now.saturating_sub(drives) > FRESH_US || !crate::settled::yes() {
         return Ok(());
     }
     if now.saturating_sub(LOOKED.load(Ordering::Relaxed)) < LOOK_US {

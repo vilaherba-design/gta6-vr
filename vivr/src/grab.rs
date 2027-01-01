@@ -27,6 +27,7 @@ use viper_rt::engine;
 use viper_rt::math::Vec3;
 
 use crate::head::{qmul, rotate};
+use crate::magazine::get;
 use crate::memok::readable;
 use crate::pose::quat_of;
 
@@ -407,6 +408,7 @@ static THROWN: AtomicU32 = AtomicU32::new(0);
 static MISSED: AtomicU32 = AtomicU32::new(0);
 static FIXED: AtomicU32 = AtomicU32::new(0);
 static FREED: AtomicU32 = AtomicU32::new(0);
+static BUILT: AtomicU32 = AtomicU32::new(0);
 static PLAYER: AtomicUsize = AtomicUsize::new(0);
 
 pub fn thing(e: &Entity<'_>) -> Thing {
@@ -520,6 +522,11 @@ pub fn tick(g: &Game<'_>) -> Result<()> {
         return Ok(());
     }
     if !known() {
+        return Ok(());
+    }
+    if !crate::settled::yes() {
+        // A menu, or a game being loaded: nothing is touched, and what a hand has stays in it.
+        STATE.store(0, Ordering::Release);
         return Ok(());
     }
     STORE.with(|s| step(g, s)).unwrap_or(Ok(()))
@@ -712,6 +719,26 @@ fn is_scripts(t: Thing) -> bool {
     unsafe { core::mem::transmute::<usize, extern "C" fn(usize) -> usize>(of)(t.ptr) != 0 }
 }
 
+/// How firmly a thing is fixed where it is, as the game knows of its body: 0 for what lies or stands
+/// by itself (build 1.0.2.1). From ARVRgold's larp-vr (as above, 93f728d), measured there in a store
+/// and a house: of 126 models that fall when they are lifted one says more than 0, and 49 of 66 that
+/// hang in the air do. `None`: it has no body, or that cannot be read.
+fn held_by(t: Thing) -> Option<f32> {
+    // SAFETY: `get` checks that each address can be read.
+    held_from(t.ptr, |at| unsafe { get::<u32>(at) })
+}
+fn held_from(entity: usize, word: impl Fn(usize) -> Option<u32>) -> Option<f32> {
+    const BODY: usize = 0x38;
+    const DEFINITION: usize = 0x1A8;
+    const HELD_BY: usize = 0xBC;
+    let pointer = |at: usize| {
+        let p = (word(at + 4)? as usize) << 32 | word(at)? as usize;
+        (p >= 0x1_0000).then_some(p)
+    };
+    let definition = pointer(pointer(entity + BODY)? + DEFINITION)?;
+    Some(f32::from_bits(word(definition + HELD_BY)?)).filter(|by| by.is_finite())
+}
+
 /// Whether the game keeps it where it is.
 fn is_frozen(t: Thing) -> bool {
     // SAFETY: a live object; the command gives a bool.
@@ -802,6 +829,13 @@ fn reach(
         if unsafe { run(ATTACHED, Args::new().handle(handle(t.ptr)), 1) }.bool()
             || is_frozen(t) && !(can_free() && is_goods(lo, hi) && !is_scripts(t))
         {
+            continue;
+        }
+        // (A till, a card terminal, the filled-in back of a shelf.)
+        if let Some(by) = held_by(t).filter(|by| *by != 0.0) {
+            if pressed && BUILT.fetch_add(1, Ordering::Relaxed) < 12 {
+                viper::log!("vr grab: {model:#018x} is part of the building ({by:.1}): let be");
+            }
             continue;
         }
         best = Some((d, t));
@@ -1046,6 +1080,29 @@ mod tests {
             Vec3::new(0.0, 0.0, 1.0),
         );
         qmul(about(z, a.z), qmul(about(x, a.x), about(y, a.y)))
+    }
+
+    #[test]
+    fn the_game_says_what_is_part_of_the_building() {
+        const ENTITY: usize = 0x2_0000_1000;
+        const BODY: usize = 0x2_0000_2000;
+        const DEFINITION: usize = 0x2_0000_3000;
+        let says = |body: usize, by: f32| {
+            held_from(ENTITY, |at| match at {
+                _ if at == ENTITY + 0x38 => Some(body as u32),
+                _ if at == ENTITY + 0x3C => Some((body >> 32) as u32),
+                _ if at == BODY + 0x1A8 => Some(DEFINITION as u32),
+                _ if at == BODY + 0x1AC => Some((DEFINITION >> 32) as u32),
+                _ if at == DEFINITION + 0xBC => Some(by.to_bits()),
+                _ => None,
+            })
+        };
+        assert_eq!(says(BODY, 0.0), Some(0.0));
+        assert_eq!(says(BODY, 150.0), Some(150.0));
+        // What cannot be read, or has no body, says nothing.
+        assert_eq!(says(BODY, f32::NAN), None);
+        assert_eq!(says(0, 150.0), None);
+        assert_eq!(says(BODY + 8, 150.0), None);
     }
 
     #[test]
