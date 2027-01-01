@@ -239,6 +239,10 @@ pub(crate) fn swap_chain_made(chain: IDXGISwapChain1, queue: ID3D12CommandQueue)
         log!("swap chain: too small to be the game's, left alone (still following {followed:?})");
         return;
     }
+    // SAFETY: a plain call on a live object.
+    if let Ok(window) = unsafe { chain.GetHwnd() } {
+        crate::exit::note_window(window.0);
+    }
     shm::create();
     // (0.5.19) The camera block the mod writes each frame's camera into (PureDark AFW, `square_view`).
     if !crate::cam::create() {

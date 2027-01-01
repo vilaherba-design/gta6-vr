@@ -77,6 +77,8 @@ enum Act {
     /// The weapon in the hand back as the game holds it (adjust.rs).
     Unadjust,
     Close,
+    /// Closes the game, through the host (`vivr_host_exit`), at the second press.
+    Exit,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -199,6 +201,11 @@ static MAIN: &[Item] = &[
         "Being tested",
         10,
         "New things to try, not sure yet. All of them come turned off.",
+    ),
+    act(
+        "Exit game",
+        Act::Exit,
+        "Closes the game as it is: save first. Press A, then A again.",
     ),
     act(
         "Close",
@@ -1492,6 +1499,31 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
     }
 }
 
+/// Whether a press on "Exit game" at `now` confirms the first one (at `first`, 0: none), us: not so
+/// soon that the menu has not asked for it yet, nor so late that the first one is forgotten.
+fn confirms(first: u64, now: u64) -> bool {
+    first != 0 && (250_000..=8_000_000).contains(&now.saturating_sub(first))
+}
+
+/// Asks the host to close the game (its export `vivr_host_exit`, exit.rs): it closes the game's
+/// window as its X would, and ends the program if that is not taken. `false`: no such host.
+/// From Synergistic's fork (see THIRD_PARTY.md).
+fn ask_host_exit() -> bool {
+    // SAFETY: looks an export up in a loaded DLL; the host's takes nothing and returns at once.
+    unsafe {
+        // `vivr_host.dll`, or the old name, as in `host_toml`.
+        let export = viper::host::resolve_proc("vivr_host.dll", "vivr_host_exit")
+            .or_else(|| viper::host::resolve_proc("viper_vr_host.dll", "vivr_host_exit"));
+        match export {
+            Some(p) => {
+                let f: unsafe extern "system" fn() -> u32 = core::mem::transmute(p);
+                f() != 0
+            }
+            None => false,
+        }
+    }
+}
+
 // --- The menu (home thread) ------------------------------------------------------------------------
 
 struct Menu {
@@ -1511,6 +1543,8 @@ struct Menu {
     calib_asked: bool,
     /// The weapon in the hand and its name, for its page.
     weapon: (u32, String),
+    /// When "Exit game" was pressed for the first time, us (0: it was not): see [`confirms`].
+    exit_armed: u64,
 }
 
 impl Menu {
@@ -1526,6 +1560,7 @@ impl Menu {
             placed: f32::NAN,
             calib_asked: false,
             weapon: (0, String::new()),
+            exit_armed: 0,
         }
     }
 
@@ -1549,6 +1584,7 @@ impl Menu {
             self.host_path.as_deref().unwrap_or("no host loaded")
         );
         self.stack = alloc::vec![(0, 0)];
+        self.exit_armed = 0;
         OPEN.store(true, Ordering::Relaxed);
     }
 
@@ -1602,6 +1638,11 @@ impl Menu {
         let items = page_items(page);
         let item = items[sel.min(items.len() - 1)];
         let count = items.len();
+        // "Exit game" asks twice: anything else in between takes the first press back.
+        let now = viper_rt::sys::now_us().max(1);
+        let exit_again = confirms(core::mem::take(&mut self.exit_armed), now)
+            && n == Nav::Select
+            && matches!(item.kind, Kind::Act(Act::Exit));
         match n {
             Nav::Up => self.stack.last_mut().unwrap().1 = (sel + count - 1) % count,
             Nav::Down => self.stack.last_mut().unwrap().1 = (sel + 1) % count,
@@ -1624,6 +1665,23 @@ impl Menu {
                 }
                 Kind::Page(p) => self.stack.push((p, 0)),
                 Kind::Act(Act::Close) => self.close(),
+                Kind::Act(Act::Exit) if exit_again => {
+                    let asked = ask_host_exit();
+                    viper::log!(
+                        "vr menu: exit game: {}",
+                        if asked {
+                            "the host was asked to close the game"
+                        } else {
+                            "the host cannot (not loaded, or older than this mod)"
+                        }
+                    );
+                    let _ = g.notify(if asked {
+                        t("VR: closing the game")
+                    } else {
+                        t("VR: the headset host cannot close the game")
+                    });
+                }
+                Kind::Act(Act::Exit) => self.exit_armed = now,
                 Kind::Act(Act::Calibrate) => self.calibrate(g),
                 Kind::Act(Act::Unadjust) => adjust_weapon(g, None),
                 Kind::Act(Act::Recenter) => {
@@ -1738,6 +1796,14 @@ impl Menu {
                 Kind::Act(Act::Calibrate) => {
                     let detail = if self.calib_asked {
                         t("measuring…")
+                    } else {
+                        ""
+                    };
+                    encode_row(&mut rows, "a", t(it.label), detail)
+                }
+                Kind::Act(Act::Exit) => {
+                    let detail = if self.exit_armed != 0 {
+                        t("press again")
                     } else {
                         ""
                     };
@@ -2207,6 +2273,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn exit_game_wants_a_second_press_in_time() {
+        let s = 1_000_000;
+        assert!(!confirms(0, 5 * s)); // no first press
+        assert!(!confirms(5 * s, 5 * s)); // both in one frame
+        assert!(confirms(5 * s, 6 * s));
+        assert!(!confirms(5 * s, 60 * s)); // the controller was put down in between
     }
 
     #[test]
