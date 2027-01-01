@@ -65,6 +65,8 @@ const DPAD_OFF: f32 = 0.35;
 const TAP_MS: u64 = 400;
 /// How long that R3 press lasts for the game.
 const PULSE_MS: u64 = 150;
+/// (0.5.162) L3 is up for at least this long before L3+R3 (three pictures of the game).
+const L3_GAP_MS: u64 = 100;
 
 /// (0.5.155) A press of the right stick this long, not tilted, is the direction pad's down held.
 const MARKS_MS: u64 = 300;
@@ -415,6 +417,10 @@ pub struct Mapper {
     /// until then.
     both_since: Option<u64>,
     both_until: u64,
+    /// (0.5.162) Since when the left stick's own L3 is kept back: the two were down together, and the
+    /// game hears L3+R3 only when both are new. Until the left one is let go of.
+    l3_kept: Option<u64>,
+    both_from: u64,
 }
 
 impl Mapper {
@@ -545,7 +551,11 @@ impl Mapper {
         if now_ms < self.pulse_until {
             buttons |= RIGHT_THUMB;
         }
-        if self.both_pressed(t, now_ms) {
+        let both = self.both_pressed(t, now_ms);
+        if self.l3_kept.is_some() {
+            buttons &= !LEFT_THUMB;
+        }
+        if both {
             buttons |= LEFT_THUMB | RIGHT_THUMB;
         }
         let pulled = unit(t.right_trigger) >= if self.rt_was { GRIP_OFF } else { GRIP_ON };
@@ -625,6 +635,12 @@ impl Mapper {
             && !t.menu
             && !t.b;
         let down = t.left_click && t.right_click;
+        let kept = self.l3_kept;
+        self.l3_kept = match kept {
+            _ if !t.left_click || !t.easy.press => None,
+            None if down => Some(now_ms),
+            since => since,
+        };
         match self.both_since {
             None if down && alone => self.both_since = Some(now_ms),
             // Something else came with them: over until one is let go of (never a tap by then).
@@ -632,12 +648,13 @@ impl Mapper {
             Some(since) if !down => {
                 self.both_since = None;
                 if alone && since != 0 && now_ms.saturating_sub(since) < TAP_MS {
-                    self.both_until = now_ms + PULSE_MS;
+                    self.both_from = now_ms.max(kept.unwrap_or(0) + L3_GAP_MS);
+                    self.both_until = self.both_from + PULSE_MS;
                 }
             }
             _ => {}
         }
-        t.easy.press && now_ms < self.both_until
+        t.easy.press && (self.both_from..self.both_until).contains(&now_ms)
     }
 
     /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
@@ -1214,7 +1231,7 @@ mod tests {
             ..tilt(0.0, 0.0)
         };
         m.map(&both, 5000, DEAD);
-        assert_eq!(m.map(&both, 5500, DEAD).buttons, LEFT_THUMB);
+        assert_eq!(m.map(&both, 5500, DEAD).buttons, 0);
         assert_eq!(m.map(&easy(), 5600, DEAD).buttons, 0);
     }
 
@@ -1230,12 +1247,22 @@ mod tests {
         for first in [true, false] {
             let mut m = Mapper::default();
             m.map(&press(first, !first), 1000, DEAD);
-            assert_eq!(m.map(&press(true, true), 1060, DEAD).buttons, LEFT_THUMB);
+            assert_eq!(m.map(&press(true, true), 1060, DEAD).buttons, 0);
             assert_eq!(m.map(&press(!first, first), 1200, DEAD).buttons, both);
             assert_eq!(m.map(&easy(), 1240, DEAD).buttons, both);
             assert_eq!(m.map(&easy(), 1400, DEAD).buttons, 0);
             assert!(!m.map_held());
         }
+        // Let go at once: L3 is up for a moment before the two; and a left stick still down after
+        // them is not L3 again.
+        let mut m = Mapper::default();
+        m.map(&press(true, false), 1000, DEAD);
+        m.map(&press(true, true), 1100, DEAD);
+        assert_eq!(m.map(&press(true, false), 1190, DEAD).buttons, 0);
+        assert_eq!(m.map(&press(true, false), 1210, DEAD).buttons, both);
+        assert_eq!(m.map(&press(true, false), 1400, DEAD).buttons, 0);
+        m.map(&easy(), 1450, DEAD);
+        assert_eq!(m.map(&press(true, false), 1500, DEAD).buttons, LEFT_THUMB);
         // Held on they are the mod's menu.
         let mut m = Mapper::default();
         m.map(&press(true, true), 1000, DEAD);
