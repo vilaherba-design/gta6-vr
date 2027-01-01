@@ -291,7 +291,7 @@ float black_beside(float y) {
     return min(a.x, a.y);
 }
 
-// (0.5.120) How much black the game has put over the whole of its interface (a fade): the least at
+// (0.5.140) How much black the game has put over the whole of its interface (a fade): the least at
 // places all over it, and 0 unless it is black there.
 float whole_black() {
     float least = 1.0, light = 1.0;
@@ -357,7 +357,7 @@ float4 ps_ui(V i) : SV_Target {
     if (view == 2) c.a = 1.0 - c.a;
     if (view == 1) c.rgb *= c.a;
     if (steps == 4) c = without_bar(c, i.uv.y);
-    // (0.5.120) A fade is over the eyes' pictures already: what is written stays (`inverted`: 1).
+    // (0.5.140) A fade is over the eyes' pictures already: what is written stays (`inverted`: 1).
     if (inverted > 0.0) {
         float e = whole_black();
         if (e > 0.02) c.a = max(brightest(c), (c.a - e) / max(1.0 - e, 0.02));
@@ -621,7 +621,7 @@ pub(crate) struct Renderer {
     ps_remember: Vec<u8>,
     vs_fade: Vec<u8>,
     ps_fade: Vec<u8>,
-    /// (0.5.120) For the eyes' targets: a fade of the game's over the whole view.
+    /// (0.5.140) For the eyes' targets: a fade of the game's over the whole view.
     fade: Option<ID3D12PipelineState>,
     srv_heap: ID3D12DescriptorHeap,
     srv_size: usize,
@@ -689,7 +689,7 @@ pub(crate) struct UiLook {
     pub hide_center: f32,
     /// (0.5.106) A cutscene seen around the head: the game's cinema bars are left out.
     pub no_bars: bool,
-    /// (0.5.120) A fade to black is put over the whole view, not only over the panel (0.5.106 had a
+    /// (0.5.140) A fade to black is put over the whole view, not only over the panel (0.5.106 had a
     /// black rectangle with the scene still to be seen round it).
     pub fades: bool,
     /// (0.5.86) The markers are open: their parts are drawn too, below (`math::markers_at`).
@@ -1699,7 +1699,7 @@ impl Renderer {
         Ok(())
     }
 
-    /// (0.5.120) The game's fade to black over both eyes' pictures, after `record_ui` (whose views
+    /// (0.5.140) The game's fade to black over both eyes' pictures, after `record_ui` (whose views
     /// of the interface it uses).
     unsafe fn record_fade(&self, indices: [usize; 2], frame: &Frame, ui: Option<(usize, UiLook)>) {
         let (Some((_, look)), Some(_), Some(_)) = (ui, frame.ui.as_ref(), self.ui.as_ref()) else {
@@ -2261,7 +2261,7 @@ pub(crate) mod tests {
         })
     }
 
-    /// (0.5.120) A fade of the game's to black is over the whole of both eyes' pictures and no longer
+    /// (0.5.140) A fade of the game's to black is over the whole of both eyes' pictures and no longer
     /// on the panel, where what is written stays; with something to be seen through, nothing is.
     #[test]
     fn a_fade_is_over_the_whole_view() {
