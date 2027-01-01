@@ -4399,6 +4399,16 @@ impl Frame {
                     body_pitch,
                     self.center_yaw,
                 );
+                // For the log: the same seen from the head, and from where (see `dot_tick`).
+                let q = p.orient;
+                let seen = head::rotate([-q[0], -q[1], -q[2], q[3]], Vec3::new(d[0], d[1], d[2]));
+                let [side, high] = dot_angles(seen.x, seen.y, -seen.z);
+                for (to, n) in DOT_CHECK
+                    .iter()
+                    .zip([side, high, camera.x, camera.y, camera.z])
+                {
+                    to.store(n.to_bits(), Ordering::Relaxed);
+                }
                 dot = guide::dot_at(d, dot_side() / DOT_SIDE)
                     .filter(|_| ahead > 0.0)
                     .map(|(v, radius)| guide::Mark {
@@ -5952,6 +5962,16 @@ static DOT_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
 static DOT_FAR: AtomicU32 = AtomicU32::new(0x437A_0000);
 /// The host draws the dot (guide.rs): none in the interface.
 static DOT_IN_SPACE: AtomicBool = AtomicBool::new(false);
+/// Where the host's dot is from the head (degrees to the right and up) and the place its way
+/// starts at (world): for the log.
+static DOT_CHECK: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+/// How far to the right and up something is (degrees), by how far it is to the right, up and ahead.
+fn dot_angles(right: f32, up: f32, ahead: f32) -> [f32; 2] {
+    [
+        libm::atan2f(right, ahead).to_degrees(),
+        libm::atan2f(up, libm::hypotf(right, ahead)).to_degrees(),
+    ]
+}
 /// Whether the dot's task runs.
 static DOT_TASK: AtomicBool = AtomicBool::new(false);
 /// Where the two images are on screen now (0: not shown; see [`dot_pack`]).
@@ -6316,6 +6336,18 @@ fn dot_tick(g: &Game<'_>, pictures: &mut [DotPicture; 2]) -> Result<Flow> {
         DOT_DRAWN.fetch_add(1, Ordering::Relaxed);
     }
     if runs.is_multiple_of(60) {
+        // The two ways to the same place must agree: by the headset, as the host draws it, and by the
+        // camera the game drew with.
+        let c: [f32; 5] =
+            core::array::from_fn(|i| f32::from_bits(DOT_CHECK[i].load(Ordering::Relaxed)));
+        let [right, fwd, up] = dot_axes(view.rotation);
+        let d = l.start + l.dir * ahead - view.position;
+        let [side, high] = dot_angles(d.dot(right), d.dot(up), d.dot(fwd));
+        let off = Vec3::new(c[2], c[3], c[4]) - view.position;
+        viper::log!(
+            "vr dot: from the head {:.2} deg right {:.2} up, in the game's picture {side:.2} right {high:.2} up; the eyes used are [{:.3}, {:.3}, {:.3}] m (right, ahead, up) from its camera",
+            c[0], c[1], off.dot(right), off.dot(fwd), off.dot(up)
+        );
         viper::log!(
             "vr dot: fov {:.1}, eyes [{:.2}, {:.2}, {:.2}], muzzle [{:.2}, {:.2}, {:.2}] | {}",
             view.fov,
