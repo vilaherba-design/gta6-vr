@@ -55,6 +55,7 @@
 <text x="890" y="240" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Stick derecho</text>
 <text x="890" y="268" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Atrás: ver lo de atrás.</text>
 <text x="890" y="294" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Con la pistola, conduce</text>
+<text x="890" y="320" font-size="20" fill="#a9b6c2" text-anchor="start" font-weight="400">Arriba: móvil. Apretar: radar</text>
 <text x="600" y="618" font-size="21" fill="#f5b14c" text-anchor="middle" font-weight="400">Apunta con la mano izquierda. Inclínate para mirar por la ventanilla.</text>
 <path d="M683.75 390.0L801 442H878" fill="none" stroke="#f5b14c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
 <text x="890" y="450" font-size="23" fill="#f2f5f7" text-anchor="start" font-weight="700">Agarre der. (mantener)</text>
