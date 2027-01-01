@@ -276,7 +276,7 @@ pub static PAGINAS: &[Pagina] = &[
             Grupo { nombre: ("Tus medidas", "Your measures"), opciones: &[
                 op(&["player_height"], M, Tipo::Numero(1.2, 2.3, 0.01, 2, "m"), 0.0,
                     ("Altura", "Height"),
-                    ("La mide el menú VR del juego en Body > Calibrate; aquí la ajustas.", "The game's VR menu measures it in Body > Calibrate; fine-tune it here.")),
+                    ("La mide el menú VR del juego en Cuerpo > Calibrar; aquí la ajustas.", "The game's VR menu measures it in Body > Calibrate; fine-tune it here.")),
                 op(&["arm_length"], M, Tipo::Numero(0.4, 0.9, 0.01, 2, "m"), 0.0,
                     ("Largo del brazo", "Arm length"),
                     ("Del hombro a la muñeca. Se mide igual.", "From shoulder to wrist. Measured the same way.")),

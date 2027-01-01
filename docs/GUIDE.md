@@ -287,6 +287,8 @@ The other Ctrl/Shift + numpad keys are developer tests: avoid them while playing
 Open it with **both thumbsticks held in**, or **Ctrl+Alt+M**. Move with the left stick (up/down
 picks a row, left/right changes it), **A** chooses, **B** goes back. With the keyboard: arrows,
 Enter, Backspace. You don't walk while the menu is open. Changes apply at once and are saved.
+The menu is in Spanish when Windows is, and in English otherwise (`menu_language` in `vivr.toml` chooses by
+hand: `"es"` or `"en"`).
 
 | Page | What you set there |
 |------|--------------------|

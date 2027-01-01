@@ -105,6 +105,9 @@ back_on_respawn = true
 # Weapons fire at their real speed at any frame rate (from Fire Rate Fix, by lagman).
 fire_rate = true
 
+# The VR menu's language: "auto" (Spanish if Windows is in Spanish, otherwise English), "es" or "en".
+menu_language = "auto"
+
 # Hands and weapons (all of them also in the VR menu).
 # On foot the game does not reload for you: magazine from the belt to the gun with your left hand.
 reload_only_hand = true

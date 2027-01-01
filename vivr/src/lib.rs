@@ -118,6 +118,7 @@ mod screen;
 mod sharp;
 mod sidestep;
 mod snap;
+mod spanish;
 mod spread;
 mod stock;
 mod strafe;
@@ -5133,18 +5134,26 @@ impl Frame {
                                 "vr lead: calibrated: height {:.2} m, eyes {:.2} m, arm {:.2} m (put player_height = {:.2} and arm_length = {:.2} in vivr.toml to keep it)",
                                 c.height, c.eyes, c.arm, c.height, c.arm
                             ));
-                            self.calib_msg = Some(alloc::format!(
-                                "VR: calibrated. Height {:.2} m, arm {:.2} m",
-                                c.height,
-                                c.arm
-                            ));
+                            self.calib_msg = Some(if spanish::on() {
+                                alloc::format!(
+                                    "VR: calibrado. Altura {:.2} m, brazo {:.2} m",
+                                    c.height,
+                                    c.arm
+                                )
+                            } else {
+                                alloc::format!(
+                                    "VR: calibrated. Height {:.2} m, arm {:.2} m",
+                                    c.height,
+                                    c.arm
+                                )
+                            });
                         }
                         Err(e) => {
                             self.lead_note =
                                 Some(alloc::format!("vr lead: calibration failed: {e}"));
-                            self.calib_msg = Some(String::from(
+                            self.calib_msg = Some(String::from(spanish::t(
                                 "VR: calibration failed. Stand straight, arms out to the sides, and try again",
-                            ));
+                            )));
                         }
                     }
                 }
@@ -6091,11 +6100,11 @@ fn dot_switch(g: &Game<'_>) -> Result<()> {
         if on { "on" } else { "off" },
         dot_note()
     );
-    g.notify(if on {
+    g.notify(spanish::t(if on {
         "VR: aim dot ON"
     } else {
         "VR: aim dot OFF"
-    })
+    }))
 }
 
 /// Shift+NumMenos: the dot's next size (and the dot on).
@@ -6295,7 +6304,7 @@ fn dot_tick(g: &Game<'_>, pictures: &mut [DotPicture; 2]) -> Result<Flow> {
 /// [`FRAME`] could not be taken in time (a hook call that holds it is stuck): nothing changed. Says
 /// so on screen, as the other refusals do (VIper's own text for `Error::Busy` blames another mod).
 fn busy(g: &Game<'_>) -> Error {
-    let _ = g.notify("VR: busy, press again");
+    let _ = g.notify(spanish::t("VR: busy, press again"));
     Error::Refused("the VR camera was busy; nothing changed")
 }
 
@@ -6695,7 +6704,7 @@ fn register(m: &mut Mod) {
             .with(|f| f.want_recenter = true)
             .ok_or_else(|| busy(g))?;
         scene::restart();
-        g.notify("VR: recentered")
+        g.notify(spanish::t("VR: recentered"))
     });
     m.action("simulate", Chord::new(Key::Numpad5).ctrl(), |g| {
         let (on, was_moving) = FRAME
@@ -7315,7 +7324,9 @@ fn register(m: &mut Mod) {
             })
             .ok_or_else(|| busy(g))?;
         viper::log!("vr lead: calibration asked: measuring in 4 s");
-        g.notify("VR: calibrating. Stand straight with your arms out to the sides (4 s)")
+        g.notify(spanish::t(
+            "VR: calibrating. Stand straight with your arms out to the sides (4 s)",
+        ))
     });
     m.action("viewport_test", Chord::new(Key::V).alt().ctrl(), |g| {
         let (t, said) = viewport::next_test();
@@ -7651,19 +7662,19 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
     if shared.borrow().enabled {
         deactivate(g, shared, false);
         viper::log!("vr: off (Numpad0)");
-        return g.notify("VR: OFF");
+        return g.notify(spanish::t("VR: OFF"));
     }
     // Refusals say why on screen too: VIper only logs a failed action.
     if shared.borrow().pending_off {
-        let _ = g.notify("VR: turning off, press again in a moment");
+        let _ = g.notify(spanish::t("VR: turning off, press again in a moment"));
         return Err(Error::Refused("VR is still turning off"));
     }
     if g.cutscene_active() {
-        let _ = g.notify("VR: not possible during a cutscene");
+        let _ = g.notify(spanish::t("VR: not possible during a cutscene"));
         return Err(Error::Refused("not possible during a cutscene"));
     }
     if g.player()?.death_state().is_ok_and(|d| d.is_dead()) {
-        let _ = g.notify("VR: wait until you respawn");
+        let _ = g.notify(spanish::t("VR: wait until you respawn"));
         return Err(Error::Refused("the player is dead"));
     }
     if g.cameras_rendering() {
@@ -7678,7 +7689,7 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         };
         if !second {
             // Forcing takes the screen from a mission's or a shop's own shot: the hint says when to.
-            let _ = g.notify("VR: another camera is active (scene or shop). If there is none, press Numpad0 again to force VR on");
+            let _ = g.notify(spanish::t("VR: another camera is active (scene or shop). If there is none, press Numpad0 again to force VR on"));
             return Err(Error::Refused("another script camera is active"));
         }
         // A second press soon after: switch script cameras off (a mission's shot, or a camera left
@@ -7779,11 +7790,11 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         },
         if cfg.hide_body { "hidden" } else { "shown" }
     );
-    g.notify(if headset {
+    g.notify(spanish::t(if headset {
         "VR: ON (headset found). Numpad5 = recenter"
     } else {
         "VR: ON without headset. Ctrl+Numpad5 = simulated head"
-    })
+    }))
 }
 
 /// What [`move_line`] says of one sample: the speed over the ground, where the ped moves to
