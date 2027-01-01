@@ -1505,6 +1505,11 @@ fn confirms(first: u64, now: u64) -> bool {
     first != 0 && (250_000..=8_000_000).contains(&now.saturating_sub(first))
 }
 
+/// Whether the first press (at `first`, 0: none) is too long ago to be confirmed, us.
+fn forgotten(first: u64, now: u64) -> bool {
+    first != 0 && now.saturating_sub(first) > 8_000_000
+}
+
 /// Asks the host to close the game (its export `vivr_host_exit`, exit.rs): it closes the game's
 /// window as its X would, and ends the program if that is not taken. `false`: no such host.
 /// From Synergistic's fork (see THIRD_PARTY.md).
@@ -1954,6 +1959,10 @@ impl Menu {
             }
         }
         self.calibration_done(g);
+        // (Too late for the second press: the row no longer asks for it.)
+        if forgotten(self.exit_armed, viper_rt::sys::now_us()) {
+            self.exit_armed = 0;
+        }
         self.render(g);
         if !OWN_MENU.load(Ordering::Relaxed) {
             self.follow_larpvr_arms(g);
@@ -2283,6 +2292,8 @@ mod tests {
         assert!(!confirms(5 * s, 5 * s)); // both in one frame
         assert!(confirms(5 * s, 6 * s));
         assert!(!confirms(5 * s, 60 * s)); // the controller was put down in between
+        assert!(!forgotten(0, 60 * s) && !forgotten(5 * s, 13 * s)); // the row asks as long as it is confirmed
+        assert!(forgotten(5 * s, 14 * s));
     }
 
     #[test]

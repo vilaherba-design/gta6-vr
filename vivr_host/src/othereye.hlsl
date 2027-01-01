@@ -774,8 +774,12 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     bool none_held = false;
     int cut = shift > 0 ? 0 : width - 1;
     [branch] if (hole && !crack && (flags & 1) && aside == 0 && past_border(p.x, 1)) {
+        // (Only for what is at the face, as a gun's stock: an arm in a car leaves the door there, as near as
+        // itself, and nothing says which of the two was seen.)
+        float2 as_row = pf + way.Load(int3(cut, p.y, 0)), stood = pf + with_head(pf, 0);
+        float close = max(in_old(as_row) ? old_z(as_row) : 0, in_old(stood) ? old_z(stood) : 0);
         float4 went;
-        if (held_ways(p, cut, went)) {
+        if (close > near_plane / 0.17 && held_ways(p, cut, went)) {
             static const float2 NEARBY[5] = {{0, 0}, {-8, 0}, {8, 0}, {0, -8}, {0, 8}};
             none_held = true;
             [loop] for (int k = 0; k < 5 && none_held; k++) none_held = held_past(pf + NEARBY[k], went).x < 0;
