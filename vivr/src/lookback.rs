@@ -39,6 +39,23 @@ pub fn body_rate(left: f32, always: f32) -> f32 {
     (left.abs() * BODY_EASE).clamp(BODY_LEAST, BODY_RATE)
 }
 
+/// (0.9.221) The body turned round comes at once, in the picture the view turns in: coming round at
+/// a speed, the eyes were for a moment over its chest or its open neck. What it is told shows a few
+/// frames later, so for this long (us) after, it is told nothing more; what is left then goes as above.
+pub const ROUND_WAIT_US: u64 = 150_000;
+
+/// One call of the body coming round, `since` (us) after the view was: how much of `left` (radians)
+/// to turn now (`None`: at `body_rate`). `told`: it has been turned for this pull already.
+pub fn round_step(told: &mut bool, since: u64, left: f32) -> Option<f32> {
+    if !left.is_finite() {
+        return None;
+    }
+    if !core::mem::replace(told, true) {
+        return Some(left);
+    }
+    (since < ROUND_WAIT_US).then_some(0.0)
+}
+
 /// The player's own smooth turn while the game's camera comes round (radians/s at a full push):
 /// about the game's.
 const OWN_RATE: f32 = 2.0;
@@ -238,6 +255,18 @@ mod tests {
             told = [told[1], step];
         }
         assert!((3.0 - at).abs() < 0.15, "{at}");
+    }
+
+    #[test]
+    fn the_body_comes_round_at_once_and_only_once() {
+        let mut told = false;
+        assert_eq!(round_step(&mut told, 0, 3.0), Some(3.0));
+        // Not seen yet: it is not turned the same again.
+        assert_eq!(round_step(&mut told, 30_000, 3.0), Some(0.0));
+        assert_eq!(round_step(&mut told, ROUND_WAIT_US, 0.2), None);
+        let mut told = false;
+        assert_eq!(round_step(&mut told, 0, f32::NAN), None);
+        assert!(!told);
     }
 
     #[test]

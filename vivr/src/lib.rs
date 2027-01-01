@@ -2661,6 +2661,8 @@ struct Frame {
     pull: lookback::Pull,
     back: bool,
     round_us: u64,
+    /// The body has been turned round for it.
+    round_told: bool,
     own_turn: lookback::OwnTurn,
     /// When the turning of the game's camera under the view was last looked at (us).
     align_call_us: u64,
@@ -2917,6 +2919,7 @@ impl Frame {
             pull: lookback::Pull::NEW,
             back: false,
             round_us: 0,
+            round_told: true,
             own_turn: lookback::OwnTurn::NEW,
             align_call_us: 0,
             prev_gp: None,
@@ -3752,6 +3755,7 @@ impl Frame {
             self.aligning_since = now_us.max(1);
             self.prev_gp = Some(body_yaw);
             self.round_us = now_us.max(1);
+            self.round_told = false;
             // Whether there is room to turn round the eyes was asked for another way of facing:
             // on the spot until the timer has asked again.
             TURN_ROOM.store(false, Ordering::Relaxed);
@@ -5664,7 +5668,16 @@ impl Frame {
             },
         );
         self.turning = turning;
-        let Some(step) = step.filter(|s| s.is_finite()) else {
+        // (Walking, `step` is none: the game's own walk turns the body.)
+        let since = now_us.saturating_sub(self.round_us);
+        let step = step.map(|s| {
+            if self.round_us == 0 || since >= lookback::BODY_US {
+                return s;
+            }
+            lookback::round_step(&mut self.round_told, since, wrap_angle(view - heading))
+                .unwrap_or(s)
+        });
+        let Some(step) = step.filter(|s| s.is_finite() && *s != 0.0) else {
             return;
         };
         // SAFETY: as above.
