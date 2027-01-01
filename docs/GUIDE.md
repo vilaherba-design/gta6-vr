@@ -102,6 +102,7 @@ list, the right stick turns the thing round, and B, held, closes the list.
 | Right stick click (press and let go) | The radar and the bars. While aiming, R3 (zoom) |
 | Right stick held pressed in | The game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination |
 | Menu button (left hand) | Pause menu. The map is in there: press A on it. No other button opens it |
+| Both sticks pressed in for a moment and let go | Bullet time, as the game's own prompt shows it (L3+R3) |
 | **Both sticks held in for half a second** | **VR menu** |
 | Right stick pressed in and tilted | D-pad: left, radio; right, partner menu. The left stick goes on walking |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |

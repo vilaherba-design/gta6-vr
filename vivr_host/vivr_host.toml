@@ -186,6 +186,8 @@ controllers = true
 #                                        While aiming on foot it is still R3
 #   B on foot                          = bullet time when you let go (crouched by the game: stand
 #                                        up); held on, take or leave cover (RB)
+#   Both sticks pressed in and let go  = bullet time too, as the game's prompt shows it
+#                                        (held for half a second: the VR menu)
 # The ways above go on working too. false = only those: B acts as you press it, and the right
 # stick's click is R3 everywhere.
 easy_controls = true

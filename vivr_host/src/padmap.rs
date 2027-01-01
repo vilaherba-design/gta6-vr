@@ -411,6 +411,10 @@ pub struct Mapper {
     hush: bool,
     menu_was: bool,
     menu_late: Option<(u64, u64)>,
+    /// (0.5.161) Since when both sticks are pressed with nothing else; the L3+R3 that gives lasts
+    /// until then.
+    both_since: Option<u64>,
+    both_until: u64,
 }
 
 impl Mapper {
@@ -541,6 +545,9 @@ impl Mapper {
         if now_ms < self.pulse_until {
             buttons |= RIGHT_THUMB;
         }
+        if self.both_pressed(t, now_ms) {
+            buttons |= LEFT_THUMB | RIGHT_THUMB;
+        }
         let pulled = unit(t.right_trigger) >= if self.rt_was { GRIP_OFF } else { GRIP_ON };
         self.pick = pulled && (self.pick || !self.rt_was && self.dpad == DPAD_DOWN);
         self.rt_was = pulled;
@@ -605,6 +612,32 @@ impl Mapper {
             || self
                 .up_since
                 .is_some_and(|since| now_ms.saturating_sub(since) >= UP_HOLD_MS)
+    }
+
+    /// (0.5.161) Both sticks pressed for a moment and let go: the game's L3+R3 (bullet time), which
+    /// is what its own prompts show. The easy layout has the right stick's press for the radar, so
+    /// the game got only L3. Held on, they are the mod's menu (from half a second).
+    fn both_pressed(&mut self, t: &Touch, now_ms: u64) -> bool {
+        let alone = t.easy.press
+            && self.dpad == 0
+            && self.taken == [false; 2]
+            && !self.hush
+            && !t.menu
+            && !t.b;
+        let down = t.left_click && t.right_click;
+        match self.both_since {
+            None if down && alone => self.both_since = Some(now_ms),
+            // Something else came with them: over until one is let go of (never a tap by then).
+            Some(_) if down && !alone => self.both_since = Some(0),
+            Some(since) if !down => {
+                self.both_since = None;
+                if alone && since != 0 && now_ms.saturating_sub(since) < TAP_MS {
+                    self.both_until = now_ms + PULSE_MS;
+                }
+            }
+            _ => {}
+        }
+        t.easy.press && now_ms < self.both_until
     }
 
     /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
@@ -1183,6 +1216,64 @@ mod tests {
         m.map(&both, 5000, DEAD);
         assert_eq!(m.map(&both, 5500, DEAD).buttons, LEFT_THUMB);
         assert_eq!(m.map(&easy(), 5600, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn easy_both_sticks_pressed_for_a_moment_are_bullet_time() {
+        let press = |left: bool, right: bool| Touch {
+            left_click: left,
+            right_click: right,
+            ..easy()
+        };
+        let both = LEFT_THUMB | RIGHT_THUMB;
+        // Whichever goes down or comes up first; and no radar after it.
+        for first in [true, false] {
+            let mut m = Mapper::default();
+            m.map(&press(first, !first), 1000, DEAD);
+            assert_eq!(m.map(&press(true, true), 1060, DEAD).buttons, LEFT_THUMB);
+            assert_eq!(m.map(&press(!first, first), 1200, DEAD).buttons, both);
+            assert_eq!(m.map(&easy(), 1240, DEAD).buttons, both);
+            assert_eq!(m.map(&easy(), 1400, DEAD).buttons, 0);
+            assert!(!m.map_held());
+        }
+        // Held on they are the mod's menu.
+        let mut m = Mapper::default();
+        m.map(&press(true, true), 1000, DEAD);
+        m.map(&press(true, true), 1400, DEAD);
+        assert_eq!(m.map(&easy(), 1410, DEAD).buttons, 0);
+        // With a tilt or a grip they were something else, and where the world has not the buttons.
+        for other in [
+            Touch {
+                right_stick: [1.0, 0.0],
+                ..press(true, true)
+            },
+            Touch {
+                right_grip: 1.0,
+                ..press(true, true)
+            },
+        ] {
+            let mut m = Mapper::default();
+            m.map(&press(true, true), 1000, DEAD);
+            m.map(&other, 1050, DEAD);
+            m.map(&press(true, true), 1100, DEAD);
+            assert_eq!(m.map(&easy(), 1150, DEAD).buttons, 0);
+        }
+        let mut m = Mapper::default();
+        let out = Touch {
+            easy: Easy::default(),
+            ..press(true, true)
+        };
+        m.map(&out, 1000, DEAD);
+        let up = Touch::default();
+        assert_eq!(m.map(&up, 1100, DEAD).buttons & LEFT_THUMB, 0);
+        // While aiming too.
+        let aim = |t: Touch| Touch {
+            left_trigger: 1.0,
+            ..t
+        };
+        let mut m = Mapper::default();
+        m.map(&aim(press(true, true)), 1000, DEAD);
+        assert_eq!(m.map(&aim(easy()), 1100, DEAD).buttons, both);
     }
 
     #[test]
