@@ -201,6 +201,11 @@ pub(crate) fn horn() -> bool {
     told(shm::GAME_FISTS | shm::GAME_IN_VEHICLE)
 }
 
+/// (0.5.152) Whether the mod throws what the hand let go of: the trigger is pulled for it.
+pub(crate) fn throws() -> bool {
+    told(shm::GAME_ON_FOOT | shm::GAME_IN_VEHICLE)
+}
+
 /// Whether the mod says the phone is out now.
 pub(crate) fn phone_out() -> bool {
     told(shm::GAME_PHONE)

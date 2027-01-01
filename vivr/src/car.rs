@@ -488,6 +488,59 @@ fn is_pending(p: Option<u32>) -> bool {
     p.is_some_and(|p| p != u32::MAX)
 }
 
+/// (0.9.247) How long the eye point still goes after the head once the player sits (us), and how
+/// long a head has to be away from it (m) after that for it to be how the ped sits now (us).
+const SEAT_TAKE_US: u64 = 4_000_000;
+const SEAT_AWAY_M: f32 = 0.10;
+const SEAT_AGAIN_US: u64 = 60_000_000;
+
+/// The seat's eye point stays where it was taken. Until 0.9.247 it went to any head that kept still
+/// for a while: a blow or shots bent the driver ahead and the view was left up to 30 cm off the seat,
+/// coming back only as slowly (a Quest's log, 1-1-2027).
+#[derive(Clone, Copy, Debug)]
+pub struct SeatHold {
+    since: u64,
+    away_since: u64,
+}
+
+impl SeatHold {
+    pub const NEW: SeatHold = SeatHold {
+        since: 0,
+        away_since: 0,
+    };
+
+    pub fn forget(&mut self) {
+        *self = SeatHold::NEW;
+    }
+
+    /// Whether the eye point stays at `anchor` on this call, whatever the head bone does.
+    pub fn holds(&mut self, anchor: Option<Vec3>, head: Option<Vec3>, now_us: u64) -> bool {
+        let Some(a) = anchor else {
+            self.forget();
+            return false;
+        };
+        if self.since == 0 {
+            self.since = now_us.max(1);
+        }
+        if now_us.saturating_sub(self.since) < SEAT_TAKE_US {
+            return false;
+        }
+        if let Some(h) = head.filter(|h| h.is_finite()) {
+            if (h - a).length() <= SEAT_AWAY_M {
+                self.away_since = 0;
+            } else if self.away_since == 0 {
+                self.away_since = now_us.max(1);
+            } else if now_us.saturating_sub(self.away_since) >= SEAT_AGAIN_US {
+                // Taken anew, and time again to settle there.
+                self.since = now_us.max(1);
+                self.away_since = 0;
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Ducking in the seat (B held): the seat's eye point only goes to a head that has kept still at
 /// a new place, which took close to 4 s, and then the picture jumped there (22 cm, 27-12-2026). While the
 /// head is this far below the eye point (m), for this long (us), the picture goes with it.
@@ -612,6 +665,32 @@ mod tests {
 
     fn near(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-4
+    }
+
+    #[test]
+    fn a_seats_eye_point_stays_though_the_driver_is_bent_for_a_while() {
+        let seat = Vec3::new(0.08, -0.09, 0.40);
+        let bent = Vec3::new(0.14, 0.20, 0.34);
+        let mut s = SeatHold::NEW;
+        assert!(!s.holds(None, Some(seat), 1_000_000));
+        // Just sat down: still free to settle.
+        assert!(!s.holds(Some(seat), Some(seat), 2_000_000));
+        assert!(!s.holds(Some(seat), Some(bent), 5_000_000));
+        let mut t = 6_100_000;
+        assert!(s.holds(Some(seat), Some(seat), t));
+        // Bent ahead for 20 s, and back.
+        for _ in 0..200 {
+            t += 100_000;
+            assert!(s.holds(Some(seat), Some(bent), t));
+        }
+        assert!(s.holds(Some(seat), Some(seat), t));
+        // For good: that is how the ped sits.
+        let mut free = false;
+        for _ in 0..700 {
+            t += 100_000;
+            free |= !s.holds(Some(seat), Some(bent), t);
+        }
+        assert!(free);
     }
 
     #[test]

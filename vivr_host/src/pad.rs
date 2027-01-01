@@ -480,6 +480,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         if on_foot && !paused && s.told(crate::shm::GAME_NO_FIRE) && !crate::fist::blade() {
             quest.rt = 0;
         }
+        // (0.5.152) Thrown by letting go of the grip.
+        if s.active && on_foot && !paused && !menu_now && crate::fist::throws() {
+            quest.rt = 255;
+        }
         // (0.5.32) With the phone out the right stick is the direction pad, all the phone listens to.
         let phone = s.active
             && !menu_now

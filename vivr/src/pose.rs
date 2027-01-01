@@ -1814,6 +1814,22 @@ pub fn set_crouched(on: bool) {
     CROUCHED.store(on, Ordering::Relaxed);
 }
 
+/// (0.9.247) The player is down by their own legs: the picture goes as low as the headset, the body
+/// only as far as its legs fold (0.6 m), and a hand on the floor stopped some 15 cm above it.
+static STOOPS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The headset this far down (m) and no longer this far.
+const STOOP_M: f32 = 0.30;
+const STOOP_UP_M: f32 = 0.22;
+
+/// lib.rs, each step on foot: how far down the headset has the head (m; 0 otherwise).
+pub fn set_stoop(down: f32) {
+    let was = STOOPS.load(Ordering::Relaxed);
+    STOOPS.store(
+        down > if was { STOOP_UP_M } else { STOOP_M },
+        Ordering::Relaxed,
+    );
+}
+
 fn load3(a: &[AtomicU32; 3]) -> Vec3 {
     let v = |i: usize| f32::from_bits(a[i].load(Ordering::Relaxed));
     Vec3::new(v(0), v(1), v(2))
@@ -1877,6 +1893,8 @@ fn slide_towards(now: Vec3, want: Vec3, step: f32) -> Vec3 {
 fn slide_step(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32, live: bool, now: u64) -> Vec3 {
     let want = if live && CROUCHED.load(Ordering::Relaxed) {
         slide_crouched(k, head, s, goal, len)
+    } else if live && STOOPS.load(Ordering::Relaxed) {
+        slide_wanted(s, goal, len)
     } else {
         Vec3::new(0.0, 0.0, 0.0)
     };
