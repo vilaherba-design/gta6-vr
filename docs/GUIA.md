@@ -42,7 +42,7 @@ En la lista de la izquierda hay una página para cada parte del mod: Imagen, HUD
 
 <img src="guide/es/calibrate.svg" alt="Calibrar: de pie con los brazos en cruz, pulsa A y quédate quieto 4 segundos" width="900">
 
-En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrededor con la cabeza y cada plano nuevo empieza delante de ti. Si las prefieres en la pantalla plana, apaga **Picture** > **Scenes in 3D**. Las tiendas, las llamadas y las demás cámaras del juego se ven igual; para tenerlas en la pantalla plana, apaga «Tiendas y llamadas en 3D» en el lanzador. Los zooms y la cámara del móvil siguen en la pantalla plana, y después regresa la VR.
+En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrededor con la cabeza y cada plano nuevo empieza delante de ti. Si las prefieres en la pantalla plana, apaga **Picture** > **Scenes in 3D**. Las tiendas, las llamadas y las demás cámaras del juego se ven igual; para tenerlas en la pantalla plana, apaga «Tiendas y llamadas en 3D» en el lanzador. Los zooms y la cámara del móvil siguen en la pantalla plana, y después regresa la VR. En la lista de una tienda (la armería, por ejemplo), lo que eliges cuelga delante de ti: el stick izquierdo recorre la lista, el derecho gira el objeto y B, mantenido, la cierra.
 
 ## Los mandos a pie
 

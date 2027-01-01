@@ -8762,7 +8762,8 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         .unwrap_or((false, false));
     let held = held || map;
     // 0.9.187: nor does the game show its big map while the view is ours: only the marks on it.
-    let menu = viewport::paused();
+    // 0.9.242: a shop's list of goods goes there too if it is not to be seen around the head.
+    let menu = viewport::paused() || !(scene::shots() && scene::on()) && wheel::shop();
     let (long, was, cam, blocked) = {
         let mut st = shared.borrow_mut();
         if !held {
