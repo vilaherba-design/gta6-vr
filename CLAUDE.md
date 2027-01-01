@@ -78,6 +78,10 @@ green; don't skip or delete tests to make it pass.
 
 ## Working style
 
+- Version numbers: run `python scripts/versions.py take mod host` (only the crates you change) on
+  your branch **before** building a new version; it takes the next free number and pushes it, so that
+  two branches never have the same one. A build made by joining branches gets its own number and its
+  branch is pushed too. `versions.py release` and `versions.py zip FILE` check a release.
 - Small, focused PRs, following `.github/pull_request_template.md`. Say what was tested in game
   (game build, larp version, GPU, headset/runtime) or "builds only".
 - You can't run the game. Don't claim something works in game unless a human tested it; say what
