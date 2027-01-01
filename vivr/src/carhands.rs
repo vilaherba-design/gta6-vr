@@ -48,6 +48,9 @@ const PALM_ALONG_M: f32 = 0.06;
 /// And its thumb is up along the rim (the cosine at the least): a hand at rest under the wheel, the
 /// palm up, held it the wrong way round wherever it was then turned to.
 const THUMB_UP: f32 = 0.5;
+/// The game's hands rest on the rim with their fingers half open; closed round it a hand is this much
+/// nearer the axis (m).
+const CLOSER_M: f32 = 0.03;
 /// The game's hand counts as holding once it has kept its place on the wheel for this long (us),
 /// within this much (m): not on its way there or to the lap.
 const RESTS_US: u64 = 250_000;
@@ -302,7 +305,12 @@ fn hold(rim: &Rim, k: usize) -> Option<Hold> {
 /// Hand `k` on the wheel, the controller's wrist at `to`.
 pub fn on_rim(k: usize, to: Vec3) -> Option<Hold> {
     let rim = rim()?;
-    rim.held(&hold(&rim, k.min(1))?, to)
+    let h = rim.held(&hold(&rim, k.min(1))?, to)?;
+    let [out, _] = rim.ways(k, h.at)?;
+    Some(Hold {
+        at: h.at - out * CLOSER_M,
+        ..h
+    })
 }
 
 /// Whether the place of the wheel is to be looked for (again).
@@ -626,11 +634,12 @@ mod tests {
         game_hand(1, lap);
         assert!(learnt().is_some_and(|l| l.contains("right")) && learnt().is_none());
         let held = on_rim(1, r.middle + v(0.2, 0.0, 0.0)).unwrap();
-        assert!(near(held.at, three(&r).at));
+        let closer = v(-CLOSER_M, 0.0, 0.0);
+        assert!(near(held.at, three(&r).at + closer));
         // And the left one from it, its thumb up too.
         assert!(r.holds(0, &r.other(&three(&r))) && !r.holds(1, &under));
         let left = on_rim(0, r.middle + v(-0.2, 0.0, 0.0)).unwrap();
-        assert!(near(left.at, r.other(&three(&r)).at));
+        assert!(near(left.at, r.other(&three(&r)).at - closer));
         forget();
         assert!(rim().is_none());
         assert!(before_the_seat(v(0.0, 0.45, 0.2)) && !before_the_seat(v(-0.75, 0.45, 0.2)));
