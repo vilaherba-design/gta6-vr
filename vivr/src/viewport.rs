@@ -735,6 +735,13 @@ pub fn stamps() -> u32 {
 /// (0.9.152) The vertical fov (deg, f32 bits) of the newest frame built, and how many so far.
 static DRAWN_FOV: AtomicU32 = AtomicU32::new(0);
 
+/// (0.9.211) The same as the game made it, before this mod put a view of its own on it.
+static GAME_FOV: AtomicU32 = AtomicU32::new(0);
+
+pub fn game_fov() -> f32 {
+    f32::from_bits(GAME_FOV.load(Ordering::Relaxed))
+}
+
 /// The vertical fov (degrees) the newest frame is drawn with, and the frames counted so far.
 pub fn drawn_fov() -> (f32, u64) {
     (
@@ -785,6 +792,13 @@ unsafe extern "system" fn making_viewport(viewport: usize, frame: usize) {
         // SAFETY: the game's local copy of the camera frame, its matrix first.
         let game = core::ptr::read_unaligned(frame as *const [f32; 16]);
         let external = EXTERNAL.load(Ordering::Relaxed) != 0;
+        // (Not of a frame made again from what was left in the global camera.)
+        if !from_global(&game) {
+            GAME_FOV.store(
+                fov_degrees(core::ptr::read_unaligned((frame + FRAME_FOV) as *const f32)).to_bits(),
+                Ordering::Relaxed,
+            );
+        }
         // (0.9.188) The mod's own view while the weapon wheel is open: before the stamp, which
         // says the field of view and the pose the frame is drawn with.
         // (0.9.200) Or a cutscene from the head (scene.rs).

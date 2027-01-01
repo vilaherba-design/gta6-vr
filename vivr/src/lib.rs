@@ -2079,6 +2079,48 @@ impl OtherView {
     }
 }
 
+/// (0.9.211, `shots_3d`) A shot of the game's that is no cutscene (a shop's counter, a phone call, an
+/// arrest), drawn around the head as the cutscenes are (scene.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shot {
+    /// None, since ours has had the screen.
+    #[default]
+    No,
+    /// Another script's camera has had the screen since then (us): soon a shot.
+    Soon(u64),
+    /// By another script's camera.
+    Script,
+    /// By a camera of the game's own, over ours ([`OtherView`]).
+    Game,
+}
+
+/// A narrower view than this (deg) is an optic's or a zoom's: from the head, with the headset's wide
+/// one, nothing of what it is for could be seen. The narrowest shots seen in the logs have 33.
+const SHOT_FOV_DEG: f32 = 25.0;
+
+impl Shot {
+    fn on(self) -> bool {
+        matches!(self, Self::Script | Self::Game)
+    }
+
+    /// One timer run with another script's camera on the screen or not: whether its shot is to start.
+    /// (Scripts also take the screen for a moment: as with `OtherView`, those are over sooner.)
+    fn script(&mut self, now_us: u64, lost_screen: bool) -> bool {
+        match *self {
+            _ if !lost_screen => *self = Self::No,
+            Self::No => *self = Self::Soon(now_us),
+            Self::Soon(since) => return now_us.saturating_sub(since) >= OTHER_VIEW_US,
+            Self::Script | Self::Game => {}
+        }
+        false
+    }
+}
+
+/// Whether a shot with this field of view (deg) is one to be in.
+fn shot_wide(fov: f32) -> bool {
+    (SHOT_FOV_DEG..=170.0).contains(&fov)
+}
+
 fn should_hide_body(hide_body: bool, hide_on_fall: bool, lost_screen: bool, fallen: bool) -> bool {
     !lost_screen && (hide_body || (hide_on_fall && fallen))
 }
@@ -2119,6 +2161,8 @@ struct State {
     other_view: OtherView,
     /// Where the player was when it began.
     other_from: Option<(Vec3, u64)>,
+    /// 0.9.211: a shot of the game's that is no cutscene (see [`Shot`]).
+    shot: Shot,
     cam: Option<Camera>,
     tick: Option<TaskId>,
     attached: Option<(usize, u32, bool)>,
@@ -6620,6 +6664,7 @@ fn register(m: &mut Mod) {
     fingers::set_gun_poses(bool_setting(m, "gun_fingers", true));
     wheel::set_on(bool_setting(m, "wheel_3d", true));
     scene::set_on(bool_setting(m, "scenes_3d", true));
+    scene::set_shots(bool_setting(m, "shots_3d", true));
     scene::set_tilt(bool_setting(m, "scenes_tilt", false));
     scene::set_trace(bool_setting(m, "scene_trace", false));
     lookback::set_on(bool_setting(m, "look_back", true));
@@ -6669,6 +6714,7 @@ fn register(m: &mut Mod) {
         paused_for_cutscene: false,
         other_view: OtherView::default(),
         other_from: None,
+        shot: Shot::No,
         cam: None,
         tick: None,
         attached: None,
@@ -7749,6 +7795,7 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
         st.enabled = true;
         st.paused_for_cutscene = false;
         st.other_view = OtherView::default();
+        st.shot = Shot::No;
         st.turning = false;
         st.turn_us = 0;
         st.turns = 0;
@@ -8094,6 +8141,7 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
         st.pending_off = false;
         st.paused_for_cutscene = false;
         st.other_view = OtherView::default();
+        st.shot = Shot::No;
         st.attached = None;
         (st.cam.take(), st.tick.take())
     };
@@ -8260,6 +8308,100 @@ fn scene_live(shared: &Shared) {
     viper::log!("vr scene: drawn around the head");
 }
 
+/// Whether the player is still where they were as another camera took the picture, not long ago.
+fn stayed_put(from: Option<(Vec3, u64)>, now: Option<Vec3>, now_us: u64) -> bool {
+    match (from, now) {
+        (Some((a, at)), Some(b)) => {
+            (a - b).length() < OTHER_STAYED_M && now_us.saturating_sub(at) < OTHER_SHORT_US
+        }
+        _ => false,
+    }
+}
+
+/// Takes the view away from the per-call update for a while, keeping the seat it was in.
+fn pause_view(f: &mut Frame) {
+    // (Not while getting in: the eye point is still the one on foot.)
+    let sat = f.ride_veh != 0 && !f.car_following;
+    let getting_in = f.ride_veh != 0 && f.car_following;
+    let seat = f.eye.kept().filter(|_| sat).map(|e| (f.ride_veh, e));
+    f.unpublish();
+    f.seat_eye = seat;
+    if getting_in {
+        f.seat_paused = viper_rt::sys::now_us();
+    }
+}
+
+/// The view goes on after that: `same`, looking where it did.
+fn resume_view(f: &mut Frame, same: bool) {
+    f.steady_resume = same;
+    let at = core::mem::take(&mut f.seat_paused);
+    if at != 0 {
+        f.car
+            .stood_still(viper_rt::sys::now_us().saturating_sub(at));
+    }
+}
+
+/// (0.9.211) A shot of the game's starts, by `kind`'s camera: the view goes into it, around the head.
+/// Our camera stays as it is, below the other. `false`: the shot is to be seen as before.
+fn shot_start(shared: &Shared, kind: Shot) -> bool {
+    let fov = viewport::game_fov();
+    if !(scene::shots() && scene::on())
+        || shared.borrow().config.larpvr_view
+        || !viewport::hooked()
+        || viewport::paused()
+        || !shot_wide(fov)
+        // (The phone's own camera: its picture is the one on the phone.)
+        || phone::out(viper_rt::sys::now_us())
+    {
+        return false;
+    }
+    let was = {
+        let Ok(mut st) = shared.try_borrow_mut() else {
+            return false;
+        };
+        core::mem::replace(&mut st.shot, kind)
+    };
+    // A hook call holds the camera right now: on the next run.
+    if FRAME.with(pause_view).is_none() {
+        shared.borrow_mut().shot = was;
+        return false;
+    }
+    scene::set_live(true);
+    viper::log!(
+        "vr shot: {} (field of view {fov:.0}): drawn around the head",
+        if kind == Shot::Script {
+            "another script's camera"
+        } else {
+            "a camera of the game's own"
+        }
+    );
+    true
+}
+
+/// (0.9.211) One timer run in such a shot: whether it goes on.
+fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
+    let fov = viewport::game_fov();
+    if !(scene::shots() && scene::on()) || !shot_wide(fov) {
+        return false;
+    }
+    if g.player()
+        .is_ok_and(|me| me.death_state().is_ok_and(|d| d.is_dead()))
+    {
+        return false;
+    }
+    let cam = shared.borrow().cam.filter(|c| c.exists());
+    let ours = cam.is_some_and(|c| c.is_rendering());
+    if kind == Shot::Script {
+        return g.cameras_rendering() && !ours;
+    }
+    // The game's own: until the frames have our field of view again.
+    let (at, frames) = (viper_rt::sys::now_us(), viewport::drawn_fov().1);
+    let wanted = FRAME.with(|f| f.applied_fov).unwrap_or(0.0);
+    let mut st = shared.borrow_mut();
+    let made = st.config.fov;
+    st.other_view.step(at, (fov, frames), wanted, made)
+}
+
 /// VIper's timer, on its home thread: everything but turning the camera (unless `every_call` is
 /// off), plus the rate report. Never returns an error: that would stop it for good.
 fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
@@ -8273,6 +8415,32 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     scene::traced(|line| viper::log!("{line}"));
     // 0.9.200 (`scenes_3d`): it is drawn around the head (scene.rs), not on the flat screen.
     // (`None`: a hook call holds the view right now: on the next run.)
+    let shot = shared.borrow().shot;
+    if shot.on() && !in_scene {
+        if shot_goes_on(g, shared, shot) {
+            return Ok(Flow::Continue);
+        }
+        let (frames, shots) = scene::counts();
+        // (`None`: a hook call holds the view right now: on the next run. What `pause_view` kept stays.)
+        let over = FRAME.with(|f| {
+            f.game.stopped();
+            scene::set_live(false);
+        });
+        if over.is_none() {
+            return Ok(Flow::Continue);
+        }
+        shared.borrow_mut().shot = Shot::No;
+        viper::log!("vr shot: over: {frames} pictures from the head, in {shots} shots");
+        if shot == Shot::Script {
+            let from = shared.borrow_mut().other_from.take();
+            let stayed = g.player().is_ok_and(|me| {
+                stayed_put(from, me.entity().position().ok(), viper_rt::sys::now_us())
+            });
+            FRAME.with(|f| resume_view(f, stayed));
+        }
+    } else if in_scene && shot != Shot::No {
+        shared.borrow_mut().shot = Shot::No;
+    }
     if scene::live() && !(in_scene && scene::on()) {
         let (frames, shots) = scene::counts();
         if FRAME.with(|f| f.unpublish()).is_none() {
@@ -8363,15 +8531,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             return Ok(Flow::Continue);
         }
         let Some(lost) = FRAME.with(|f| {
-            // (Not while getting in: the eye point is still the one on foot.)
-            let sat = f.ride_veh != 0 && !f.car_following;
-            let getting_in = f.ride_veh != 0 && f.car_following;
-            let seat = f.eye.kept().filter(|_| sat).map(|e| (f.ride_veh, e));
-            f.unpublish();
-            f.seat_eye = seat;
-            if getting_in {
-                f.seat_paused = viper_rt::sys::now_us();
-            }
+            pause_view(f);
             f.lost.take()
         }) else {
             shared.borrow_mut().wheel = false;
@@ -8403,14 +8563,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         return Ok(Flow::Continue);
     }
     if was {
-        FRAME.with(|f| {
-            f.steady_resume = true;
-            let at = core::mem::take(&mut f.seat_paused);
-            if at != 0 {
-                f.car
-                    .stood_still(viper_rt::sys::now_us().saturating_sub(at));
-            }
-        });
+        FRAME.with(|f| resume_view(f, true));
         viper::log!("vr: the menu or the weapon wheel is closed: the VR view goes on");
     }
     let Ok(me) = g.player() else {
@@ -8441,6 +8594,11 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
                 // Another script's camera is on screen: the player shows in it.
                 show_player(g, shared);
                 sharp::release(g);
+                let now_us = viper_rt::sys::now_us();
+                let start = shared.borrow_mut().shot.script(now_us, true);
+                if start && shot_start(shared, Shot::Script) {
+                    shared.borrow_mut().other_from = None;
+                }
                 return Ok(Flow::Continue);
             }
             let Ok(c) = create_camera(g, shared) else {
@@ -8548,13 +8706,15 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     if other {
         if !was {
             // A hook call holds the camera right now: on the next run.
-            if FRAME.with(|f| f.unpublish()).is_none() {
+            let drawn = viewport::drawn_fov().0;
+            let in_it = shot_start(shared, Shot::Game);
+            if !in_it && FRAME.with(pause_view).is_none() {
                 shared.borrow_mut().other_view.on = false;
                 return Ok(Flow::Continue);
             }
             viper::log!(
-                "vr: the game draws a camera of its own (field of view {:.0}, ours {ours:.0}): flat until it ends",
-                viewport::drawn_fov().0
+                "vr: the game draws a camera of its own (field of view {drawn:.0}, ours {ours:.0}){}",
+                if in_it { "" } else { ": flat until it ends" }
             );
             shared.borrow_mut().other_from = me
                 .entity()
@@ -8570,18 +8730,21 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         // Still where they were: the view goes on looking where it did, not where the game's
         // camera was left. Taken elsewhere (an arrest, a respawn): the game's heading.
         let from = shared.borrow_mut().other_from.take();
-        let stayed = match (from, me.entity().position().ok()) {
-            (Some((a, at)), Some(b)) => {
-                (a - b).length() < OTHER_STAYED_M
-                    && viper_rt::sys::now_us().saturating_sub(at) < OTHER_SHORT_US
-            }
-            _ => false,
-        };
-        FRAME.with(|f| f.steady_resume = stayed);
+        let stayed = stayed_put(from, me.entity().position().ok(), viper_rt::sys::now_us());
+        FRAME.with(|f| resume_view(f, stayed));
         viper::log!(
             "vr: the game's own camera is over: the VR view goes on{}",
             if stayed { ", looking where it did" } else { "" }
         );
+    }
+    // 0.9.211: another script's camera has the screen: a shot to be in, once it lasts.
+    let now_us = viper_rt::sys::now_us();
+    let start = shared.borrow_mut().shot.script(now_us, lost_screen);
+    if start && shot_start(shared, Shot::Script) {
+        shared.borrow_mut().other_from = me.entity().position().ok().map(|p| (p, now_us));
+        show_player(g, shared);
+        sharp::release(g);
+        return Ok(Flow::Continue);
     }
     if lost_screen {
         show_player(g, shared);
@@ -9214,6 +9377,41 @@ mod tests {
         );
         // Even with arms_in_vehicle enabled, fallen still pauses unless arms_on_fall is set.
         assert_eq!(arm_pause(false, false, true, true, false), ArmPause::Fallen);
+    }
+
+    #[test]
+    fn another_scripts_camera_is_a_shot_once_it_lasts() {
+        let mut s = Shot::default();
+        assert!(!s.script(1_000, true) && s == Shot::Soon(1_000));
+        assert!(!s.script(1_000 + OTHER_VIEW_US - 1, true));
+        // Ours had the screen in between: from the start again.
+        assert!(!s.script(500_000, false) && s == Shot::No);
+        assert!(!s.script(2_000_000, true));
+        assert!(s.script(2_000_000 + OTHER_VIEW_US, true) && !s.on());
+        // In it, it does not start again.
+        s = Shot::Script;
+        assert!(!s.script(9_000_000, true) && s.on());
+    }
+
+    #[test]
+    fn a_zoom_is_no_shot_to_be_in() {
+        assert!([33.0, 45.0, 99.0].into_iter().all(shot_wide));
+        assert!(![0.0, 4.0, 20.0, f32::NAN].into_iter().any(shot_wide));
+    }
+
+    #[test]
+    fn the_player_stays_put_only_near_and_for_a_short_time() {
+        let now = 50_000_000;
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        assert!(stayed_put(Some((at(0.0), now)), Some(at(1.0)), now + 1));
+        assert!(!stayed_put(
+            Some((at(0.0), now)),
+            Some(at(1.0)),
+            now + OTHER_SHORT_US
+        ));
+        assert!(!stayed_put(Some((at(0.0), now)), Some(at(9.0)), now));
+        assert!(!stayed_put(None, Some(at(0.0)), now));
+        assert!(!stayed_put(Some((at(0.0), now)), None, now));
     }
 
     #[test]

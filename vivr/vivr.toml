@@ -130,6 +130,9 @@ wheel_3d = true
 # The game's cutscenes in 3D around you, seen from where they are filmed; you look with your head
 # (as larp-vr does it). false: on the flat screen.
 scenes_3d = true
+# The same in shops, phone calls, after an arrest and wherever else the game uses a camera of its own
+# (not its zooms, nor the phone's camera). Needs scenes_3d.
+shots_3d = true
 # true: scenes filmed steeply from above or below start turned that way, so that you see what they show;
 # the ground leans meanwhile, which can make you sick. false: always level, and you look down yourself
 # (as larp-vr).
