@@ -93,7 +93,7 @@ list, the right stick turns the thing round, and B, held, closes the list.
 |------------|-------------|
 | Left stick | Walk (towards where you look; side and back step without turning) |
 | Right stick | Turn (smooth, or snap turn if you set it in the menu). Pulled back: turn round (menu > Controllers > "Look back") |
-| Right stick pushed up, not pressed | Phone. Held: the app the game keeps there, or what you can do from the vehicle |
+| Right stick pushed up, not pressed | Phone, as you let go. Held for half a second: the app the game keeps there, or what you can do from the vehicle |
 | Right trigger | Shoot (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
@@ -231,7 +231,7 @@ The other buttons, in any vehicle on land or water:
 | The same, held left | Vehicle menu |
 | The same, held right | Partner menu |
 | Right stick click | The radar. Held: the markers |
-| Right stick pushed up | Phone. Held: what you can do from the vehicle. Not while the left hand holds the pistol |
+| Right stick pushed up | Phone, as you let go. Held for half a second: what you can do from the vehicle. Not while the left hand holds the pistol |
 
 ### In the air
 

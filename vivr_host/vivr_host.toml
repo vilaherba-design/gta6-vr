@@ -180,10 +180,12 @@ fps_lock = "off"
 controllers = true
 
 # What is used most, with no press and tilt at once:
-#   Right stick pushed up, not pressed = phone (d-pad up; held on, up held on)
+#   Right stick pushed up, not pressed = phone (d-pad up), as you let go; pushed for half a second,
+#                                        d-pad up held on
 #   Right stick click                  = radar (d-pad down); held on, the markers in the world.
 #                                        While aiming on foot it is still R3
-#   B on foot                          = bullet time when you let go; held on, take cover (RB)
+#   B on foot                          = bullet time when you let go (crouched by the game: stand
+#                                        up); held on, take or leave cover (RB)
 # The ways above go on working too. false = only those: B acts as you press it, and the right
 # stick's click is R3 everywhere.
 easy_controls = true

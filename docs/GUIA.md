@@ -137,7 +137,7 @@ Los demás botones, en cualquier vehículo de tierra o agua:
 | Lo mismo, mantenido a la izquierda | Menú del vehículo |
 | Lo mismo, mantenido a la derecha | Menú de compañeros |
 | Apretar el stick derecho | El radar; mantenido, los marcadores |
-| Stick derecho hacia arriba | Móvil; mantenido, interactuar desde el vehículo. No mientras la mano izquierda sujeta la pistola |
+| Stick derecho hacia arriba | Móvil, al soltarlo; mantenido medio segundo, interactuar desde el vehículo. No mientras la mano izquierda sujeta la pistola |
 
 ## En el aire
 
