@@ -6707,7 +6707,6 @@ fn register(m: &mut Mod) {
     recoil::set_on(bool_setting(m, "recoil_off", true));
     recoil::set_early(bool_setting(m, "shake_early", true));
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
-    spread::set_from_muzzle(bool_setting(m, "shot_from_muzzle", false));
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
     let fire_rate = bool_setting(m, "fire_rate", true);
     cadence::set_on(fire_rate);
