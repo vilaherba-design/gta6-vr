@@ -45,6 +45,9 @@ const ALONG_M: [f32; 2] = [-0.06, 0.20];
 const PALM_M: f32 = 0.085;
 const PALM_OUT_M: [f32; 2] = [0.13, 0.26];
 const PALM_ALONG_M: f32 = 0.06;
+/// And its thumb is up along the rim (the cosine at the least): a hand at rest under the wheel, the
+/// palm up, held it the wrong way round wherever it was then turned to.
+const THUMB_UP: f32 = 0.5;
 /// The game's hand counts as holding once it has kept its place on the wheel for this long (us),
 /// within this much (m): not on its way there or to the lap.
 const RESTS_US: u64 = 250_000;
@@ -113,12 +116,41 @@ impl Rim {
             && (ALONG_M[0]..=ALONG_M[1]).contains(&along)
     }
 
-    /// Whether that is a hand that holds the rim.
-    fn holds(&self, h: &Hold) -> bool {
+    /// Out from the axis at `at`, and along the rim there, up for hand `k` on its own side.
+    fn ways(&self, k: usize, at: Vec3) -> Option<[Vec3; 2]> {
+        let v = at - self.middle;
+        let v = v - self.axis * v.dot(self.axis);
+        let n = v.length();
+        (v.is_finite() && n > HUB_M).then(|| {
+            let out = v * (1.0 / n);
+            let round = cross(self.axis, out);
+            [out, if k == 1 { round } else { round * -1.0 }]
+        })
+    }
+
+    /// How a hold points, for the log: its fingers and its thumb out from the axis, up along the rim
+    /// and to the player.
+    fn points(&self, k: usize, h: &Hold) -> [f32; 6] {
+        let [out, up] = self.ways(k, h.at).unwrap_or([Vec3::new(0.0, 0.0, 0.0); 2]);
+        [
+            h.along.dot(out),
+            h.along.dot(up),
+            h.along.dot(self.axis),
+            h.thumb.dot(out),
+            h.thumb.dot(up),
+            h.thumb.dot(self.axis),
+        ]
+    }
+
+    /// Whether that is hand `k` holding the rim.
+    fn holds(&self, k: usize, h: &Hold) -> bool {
         let (out, along) = self.off_axis(h.at + h.along * PALM_M);
         self.has(h.at)
             && (PALM_OUT_M[0]..=PALM_OUT_M[1]).contains(&out)
             && along.abs() <= PALM_ALONG_M
+            && self
+                .ways(k, h.at)
+                .is_some_and(|[_, up]| h.thumb.dot(up) >= THUMB_UP)
     }
 
     /// Where round the axis `at` is (radians from the top, against the clock as the player sees it).
@@ -202,7 +234,7 @@ pub fn rim() -> Option<Rim> {
 pub fn game_hand(k: usize, hold: Hold, now_us: u64) {
     let k = k.min(1);
     let Some(rim) =
-        rim().filter(|r| r.holds(&hold) && hold.along.is_finite() && hold.thumb.is_finite())
+        rim().filter(|r| r.holds(k, &hold) && hold.along.is_finite() && hold.thumb.is_finite())
     else {
         RESTS_SINCE[k].store(0, Ordering::Relaxed);
         return;
@@ -241,9 +273,10 @@ pub fn learnt() -> Option<alloc::string::String> {
     let (out, along) = rim.off_axis(h.at);
     let (palm, deep) = rim.off_axis(h.at + h.along * PALM_M);
     Some(alloc::format!(
-        "vr car hands: the game's {} hand holds the wheel {:.0} degrees round from the top: its wrist {out:.2} m out and {along:.2} before it, the palm {palm:.2} out and {deep:.2}",
+        "vr car hands: the game's {} hand holds the wheel {:.0} degrees round from the top: its wrist {out:.2} m out and {along:.2} before it, the palm {palm:.2} out and {deep:.2}; fingers and thumb out, up the rim and to the player {:.2?}",
         if k == 0 { "left" } else { "right" },
-        rim.round(h.at).unwrap_or(0.0).to_degrees()
+        rim.round(h.at).unwrap_or(0.0).to_degrees(),
+        rim.points(k, &h)
     ))
 }
 
@@ -476,8 +509,8 @@ mod tests {
     fn three(r: &Rim) -> Hold {
         Hold {
             at: r.middle + v(0.20, 0.0, 0.0) + r.axis * 0.03,
-            along: cross(r.axis, v(1.0, 0.0, 0.0)),
-            thumb: r.axis,
+            along: r.axis * -1.0,
+            thumb: cross(r.axis, v(1.0, 0.0, 0.0)),
         }
     }
 
@@ -489,7 +522,7 @@ mod tests {
         // The same place: the same hold, however far from the rim the controller is.
         let same = r.held(&h, r.middle + v(0.35, 0.0, 0.0)).unwrap();
         assert!(near(same.at, h.at) && near(same.along, h.along));
-        // At the top: as far from the middle, its fingers then to the left.
+        // At the top: as far from the middle, its thumb then to the left.
         let up = cross(r.axis, v(1.0, 0.0, 0.0));
         assert!(up.z > 0.8, "{up:?}");
         let top = r.held(&h, r.middle + up * 0.15).unwrap();
@@ -497,7 +530,7 @@ mod tests {
             near(top.at, r.middle + up * 0.20 + r.axis * 0.03),
             "{top:?}"
         );
-        assert!(near(top.along, v(-1.0, 0.0, 0.0)) && near(top.thumb, r.axis));
+        assert!(near(top.thumb, v(-1.0, 0.0, 0.0)) && near(top.along, r.axis * -1.0));
         // On the hub there is no telling.
         assert!(r.held(&h, r.middle + r.axis * 0.2).is_none());
     }
@@ -529,6 +562,13 @@ mod tests {
         };
         game_hand(1, lap);
         assert!(on_rim(1, r.middle + v(0.2, 0.0, 0.0)).is_none());
+        // Under the wheel, the palm up.
+        let under = Hold {
+            thumb: three(&r).thumb * -1.0,
+            ..three(&r)
+        };
+        game_hand(1, under);
+        assert!(on_rim(1, r.middle + v(0.2, 0.0, 0.0)).is_none());
         // On its way.
         super::game_hand(1, three(&r), 1);
         super::game_hand(1, three(&r), 100_000);
@@ -538,7 +578,8 @@ mod tests {
         assert!(learnt().is_some_and(|l| l.contains("right")) && learnt().is_none());
         let held = on_rim(1, r.middle + v(0.2, 0.0, 0.0)).unwrap();
         assert!(near(held.at, three(&r).at));
-        // And the left one from it.
+        // And the left one from it, its thumb up too.
+        assert!(r.holds(0, &r.other(&three(&r))) && !r.holds(1, &under));
         let left = on_rim(0, r.middle + v(-0.2, 0.0, 0.0)).unwrap();
         assert!(near(left.at, r.other(&three(&r)).at));
         forget();
