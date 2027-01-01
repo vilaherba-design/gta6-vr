@@ -50,7 +50,10 @@ const PALM_ALONG_M: f32 = 0.06;
 const THUMB_UP: f32 = 0.5;
 /// The game's hands rest on the rim with their fingers half open; closed round it a hand is this much
 /// nearer the axis (m).
-const CLOSER_M: f32 = 0.03;
+const CLOSER_M: f32 = 0.015;
+/// A hold nearer the axis than the one known, by more than this (m), is not learnt: a hand of the
+/// game's going across the wheel as it turns is on its spokes, not on the rim.
+const NARROWER_M: f32 = 0.015;
 /// The game's hand counts as holding once it has kept its place on the wheel for this long (us),
 /// within this much (m): not on its way there or to the lap.
 const RESTS_US: u64 = 250_000;
@@ -260,6 +263,10 @@ pub fn game_hand(k: usize, hold: Hold, now_us: u64) {
     if now_us.saturating_sub(since) < RESTS_US {
         return;
     }
+    let palm = |h: &Hold| rim.off_axis(h.at + h.along * PALM_M).0;
+    if kept(k).is_some_and(|was| palm(&hold) < palm(&was) - NARROWER_M) {
+        return;
+    }
     let to = &HELD[k];
     store(&to[..3], hold.at);
     store(&to[3..6], hold.along);
@@ -288,17 +295,19 @@ pub fn learnt() -> Option<alloc::string::String> {
     ))
 }
 
+/// The game's last hold of hand `k` on this wheel.
+fn kept(k: usize) -> Option<Hold> {
+    let h = &HELD[k];
+    let hold = Hold {
+        at: load(&h[..3]),
+        along: load(&h[3..6]),
+        thumb: load(&h[6..]),
+    };
+    (hold.at.is_finite() && hold.along.is_finite()).then_some(hold)
+}
+
 /// How hand `k` holds the wheel (from the other's, if the game never had that one on it).
 fn hold(rim: &Rim, k: usize) -> Option<Hold> {
-    let kept = |k: usize| {
-        let h = &HELD[k];
-        let hold = Hold {
-            at: load(&h[..3]),
-            along: load(&h[3..6]),
-            thumb: load(&h[6..]),
-        };
-        (hold.at.is_finite() && hold.along.is_finite()).then_some(hold)
-    };
     kept(k).or_else(|| kept(1 - k).map(|h| rim.other(&h)))
 }
 
@@ -636,6 +645,14 @@ mod tests {
         let held = on_rim(1, r.middle + v(0.2, 0.0, 0.0)).unwrap();
         let closer = v(-CLOSER_M, 0.0, 0.0);
         assert!(near(held.at, three(&r).at + closer));
+        // Going across the wheel as it turns: what is known stays.
+        let across = Hold {
+            at: r.middle + v(0.17, 0.0, 0.0) + r.axis * 0.03,
+            ..three(&r)
+        };
+        assert!(r.holds(1, &across));
+        game_hand(1, across);
+        assert_eq!(on_rim(1, r.middle + v(0.2, 0.0, 0.0)), Some(held));
         // And the left one from it, its thumb up too.
         assert!(r.holds(0, &r.other(&three(&r))) && !r.holds(1, &under));
         let left = on_rim(0, r.middle + v(-0.2, 0.0, 0.0)).unwrap();
