@@ -114,6 +114,8 @@ struct Shared {
     /// (0.5.155, `easy_controls`) B on foot: tapped, bullet time until then; held, cover until then.
     b_press: TapHold,
     b_tap_until: u64,
+    /// (0.5.156) That B was pressed with the player crouched by the game: a touch stands up.
+    b_tap_stands: bool,
     cover_until: u64,
     /// For the log: cover was asked for.
     covered: bool,
@@ -384,6 +386,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     b_stands: None,
     b_press: TapHold::Up,
     b_tap_until: 0,
+    b_tap_stands: false,
     cover_until: 0,
     covered: false,
 });
@@ -645,8 +648,12 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // A short RB, as held on it throws; and not where RB is something else.
             if crate::config::get().easy_controls {
                 let now = now_ms();
-                let (ducked, free) = (s.b_stands == Some(true), !phone && !using && !paused);
-                let usable = on_foot && !menu_now && free && !ducked;
+                // (0.5.156) Behind a low cover the game has the player crouched: held, B leaves it
+                // there too, and a touch is the game's B, which stands up.
+                if let Some(ducked) = s.b_stands {
+                    s.b_tap_stands = ducked;
+                }
+                let usable = on_foot && !menu_now && !phone && !using && !paused;
                 match s.b_press.step(
                     quest.focus || quest.b_over,
                     usable && !quest.b_over,
@@ -663,8 +670,15 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                     }
                     _ => {}
                 }
-                focus = usable && now < s.b_tap_until;
+                let tapped = usable && now < s.b_tap_until;
+                focus = tapped && !s.b_tap_stands;
                 cover = usable && now < s.cover_until;
+                if usable && real.buttons & crate::padmap::B == 0 {
+                    merged.buttons &= !crate::padmap::B;
+                    if tapped && s.b_tap_stands {
+                        merged.buttons |= crate::padmap::B;
+                    }
+                }
             }
             focus &= crate::config::get().b_bullet_time;
             if no_b && real.buttons & crate::padmap::B == 0 {

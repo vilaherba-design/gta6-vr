@@ -20,7 +20,8 @@
 //!
 //! | Xbox pad            | Touch                                                    |
 //! |---------------------|----------------------------------------------------------|
-//! | direction pad up    | push the right stick straight up, not pressed (held on too) |
+//! | direction pad up    | push the right stick straight up, not pressed, and let it go; |
+//! |                     | pushed for half a second, up held on                     |
 //! | direction pad down  | press the right stick; held on, down held on             |
 //! | R3                  | press the right stick while aiming (left trigger)        |
 //! | L3+R3 / RB          | B, when it is let go / held on (pad.rs, on foot)         |
@@ -75,6 +76,12 @@ const PUSH: f32 = 0.75;
 const ASKEW: f32 = 0.5;
 /// ... and let go nearer the middle than this.
 const LET_GO: f32 = 0.45;
+/// (0.5.156) Pushed for longer than this it is up held on; let go of sooner, a short press of up.
+/// The game takes up for held from about 250 ms on, which an easy push of the thumb passes.
+const UP_HOLD_MS: u64 = 500;
+/// (0.5.156) The menu button pressed with the radar or the markers held: the game does not hear it
+/// while down is held, so down is let go of first and the button comes this much later.
+const MENU_WAIT_MS: u64 = 150;
 /// Both ways nearer the middle than this: the next push counts.
 const REARM: f32 = 0.30;
 
@@ -394,10 +401,16 @@ pub struct Mapper {
     /// The short press of it: down until then.
     radar_until: u64,
     radar_now: bool,
-    /// The right stick came from its middle: a push up counts; it is pushed up; up until then.
+    /// The right stick came from its middle: a push up counts; since when it is pushed up; the
+    /// short press of up lasts until then.
     up_armed: bool,
-    up: bool,
+    up_since: Option<u64>,
     up_until: u64,
+    /// (0.5.156) The menu button was pressed with down held: the direction pad rests until the right
+    /// stick is let go of, and the game gets the button from .. to (and for as long as it is held).
+    hush: bool,
+    menu_was: bool,
+    menu_late: Option<(u64, u64)>,
 }
 
 impl Mapper {
@@ -414,7 +427,24 @@ impl Mapper {
         set(t.x, X);
         set(t.y, Y);
         set(t.left_click, LEFT_THUMB);
-        set(t.menu, START);
+        // (0.5.156) With down held the game does not hear the menu button: down goes first.
+        let menu_new = t.menu && !self.menu_was;
+        self.menu_was = t.menu;
+        if menu_new && t.right_click && self.dpad == DPAD_DOWN {
+            self.hush = true;
+            let from = now_ms + MENU_WAIT_MS;
+            self.menu_late = Some((from, from + PULSE_MS));
+        }
+        self.hush &= t.right_click;
+        let start = match self.menu_late {
+            Some((from, _)) if now_ms < from => false,
+            Some((_, to)) if t.menu || now_ms < to => true,
+            _ => {
+                self.menu_late = None;
+                t.menu
+            }
+        };
+        set(start, START);
 
         let was = [self.lb, self.rb];
         let had_wheel = self.taken[0];
@@ -453,7 +483,7 @@ impl Mapper {
             let since = *self.shift_since.get_or_insert(now_ms);
             // (Both sticks pressed are the mod's menu.)
             chorded |= t.menu || t.b || self.radar && t.left_click;
-            let tilt = if wheel {
+            let tilt = if wheel || self.hush {
                 0
             } else {
                 stick_dpad(tilt_x, tilt_y, if self.marks { 0 } else { self.dpad })
@@ -462,6 +492,7 @@ impl Mapper {
                 i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 >= MARKS_OUT * 32767.0;
             self.marks = self.taken == [false; 2]
                 && !t.easy.paused
+                && !self.hush
                 && if self.marks {
                     !far || tilt == DPAD_DOWN
                 } else {
@@ -539,32 +570,40 @@ impl Mapper {
     }
 
     /// (0.5.155) The right stick pushed straight up from its middle, not pressed: the direction pad's
-    /// up, for as long as it is pushed (and never so short that the game misses it). It turns nothing
-    /// then, until it is back in the middle.
+    /// up. (0.5.156) As it is let go, a short press; pushed on for [`UP_HOLD_MS`], up held until it is
+    /// let go. It turns nothing then, until it is back in the middle.
     fn push_up(&mut self, t: &Touch, wheel: bool, now_ms: u64) -> bool {
         let [x, y] = t.right_stick;
         // With a trigger pulled on foot the thumb is busy with a fight.
         let fights = t.easy.foot && t.left_trigger.max(t.right_trigger) >= GRIP_ON;
         let free = t.easy.up && !fights && !self.radar_now;
         if t.right_click || wheel {
-            (self.up_armed, self.up) = (false, false);
+            (self.up_armed, self.up_since) = (false, None);
         } else if t.easy.paused {
-            (self.up_armed, self.up, self.up_until) = (false, false, 0);
-        } else if self.up {
-            self.up = y >= LET_GO;
+            (self.up_armed, self.up_since, self.up_until) = (false, None, 0);
+        } else if let Some(since) = self.up_since {
+            if y < LET_GO {
+                self.up_since = None;
+                // (A controller that is lost lets everything go too: no more than a phone.)
+                if now_ms.saturating_sub(since) < UP_HOLD_MS {
+                    self.up_until = now_ms + PULSE_MS;
+                }
+            }
         } else if !free {
             self.up_armed = false;
         } else if self.up_armed && y >= PUSH && x.abs() <= ASKEW * y {
-            (self.up_armed, self.up) = (false, true);
-            self.up_until = now_ms + PULSE_MS;
+            (self.up_armed, self.up_since) = (false, Some(now_ms));
         } else if x.abs() < REARM && y.abs() < REARM {
             self.up_armed = true;
         } else if x.abs() >= LET_GO && x.abs() > y.abs() {
             // Gone to a side first: a turn, wherever it goes from there.
             self.up_armed = false;
         }
-        self.away |= self.up;
-        self.up || now_ms < self.up_until
+        self.away |= self.up_since.is_some();
+        now_ms < self.up_until
+            || self
+                .up_since
+                .is_some_and(|since| now_ms.saturating_sub(since) >= UP_HOLD_MS)
     }
 
     /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
@@ -985,8 +1024,11 @@ mod tests {
         m.map(&easy(), 0, DEAD);
         assert_eq!(m.map(&at(0.0, 0.6), 10, DEAD).buttons, 0);
         let p = m.map(&at(0.2, 0.9), 20, DEAD);
-        assert_eq!((p.buttons, p.rx, p.ry), (DPAD_UP, 0, 0));
+        assert_eq!((p.buttons, p.rx, p.ry), (0, 0, 0));
         assert!(m.stick_taken());
+        // Pushed on: up held.
+        assert_eq!(m.map(&at(0.0, 0.9), 519, DEAD).buttons, 0);
+        assert_eq!(m.map(&at(0.0, 0.9), 520, DEAD).buttons, DPAD_UP);
         assert_eq!(m.map(&at(0.0, 0.9), 900, DEAD).buttons, DPAD_UP);
         // It goes on once the phone it took out is there, and the view waits for the middle.
         let phone = |y: f32| Touch {
@@ -998,10 +1040,23 @@ mod tests {
         assert_eq!((p.buttons, p.rx), (0, 0));
         m.map(&easy(), 1010, DEAD);
         assert!(!m.stick_taken());
-        // A flick is long enough for the game to see it.
-        assert_eq!(m.map(&at(0.0, 1.0), 2000, DEAD).buttons, DPAD_UP);
-        assert_eq!(m.map(&easy(), 2030, DEAD).buttons, DPAD_UP);
-        assert_eq!(m.map(&easy(), 2151, DEAD).buttons, 0);
+        // A short press as it is let go, as long for a flick as for a slow push.
+        for (at_ms, pushed) in [(2000, 30), (4000, 400)] {
+            let up = at_ms + pushed;
+            assert_eq!(m.map(&at(0.0, 1.0), at_ms, DEAD).buttons, 0);
+            assert_eq!(m.map(&at(0.0, 1.0), up - 1, DEAD).buttons, 0);
+            assert_eq!(m.map(&easy(), up, DEAD).buttons, DPAD_UP);
+            assert_eq!(m.map(&easy(), up + 149, DEAD).buttons, DPAD_UP);
+            assert_eq!(m.map(&easy(), up + 150, DEAD).buttons, 0);
+        }
+        // Pressed in on the way: press and tilt, with no phone after it.
+        m.map(&at(0.0, 1.0), 6000, DEAD);
+        let click = Touch {
+            right_click: true,
+            ..at(0.0, 0.0)
+        };
+        m.map(&click, 6050, DEAD);
+        assert_eq!(m.map(&easy(), 6600, DEAD).buttons, 0);
     }
 
     #[test]
@@ -1193,9 +1248,56 @@ mod tests {
             right_stick: [0.0, 1.0],
             ..easy()
         };
-        assert_eq!(m.map(&up, 10, DEAD).buttons, DPAD_UP);
-        let p = m.map(&Touch { easy: paused, ..up }, 20, DEAD);
+        m.map(&up, 10, DEAD);
+        assert_eq!(m.map(&up, 600, DEAD).buttons, DPAD_UP);
+        let p = m.map(&Touch { easy: paused, ..up }, 620, DEAD);
         assert_eq!((p.buttons, p.ry), (0, 0));
+        // Nor does a short one come after the menu opened.
+        m.map(&easy(), 1000, DEAD);
+        m.map(&up, 1010, DEAD);
+        m.map(&Touch { easy: paused, ..up }, 1100, DEAD);
+        let shut = Touch {
+            easy: paused,
+            ..Touch::default()
+        };
+        assert_eq!(m.map(&shut, 1110, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn the_menu_button_lets_the_markers_go_first() {
+        for (easy, tilt) in [(WORLD, 0.0), (Easy::default(), -1.0)] {
+            let mut m = Mapper::default();
+            let hold = |menu: bool| Touch {
+                right_click: true,
+                right_stick: [0.0, tilt],
+                menu,
+                easy,
+                ..Touch::default()
+            };
+            m.map(&hold(false), 0, DEAD);
+            assert_eq!(m.map(&hold(false), 400, DEAD).buttons, DPAD_DOWN);
+            assert_eq!(m.map(&hold(true), 1000, DEAD).buttons, 0);
+            assert!(!m.map_held());
+            // Let go of before its time: the game still gets a press.
+            assert_eq!(m.map(&hold(false), 1100, DEAD).buttons, 0);
+            assert_eq!(m.map(&hold(false), 1150, DEAD).buttons, START);
+            assert_eq!(m.map(&hold(false), 1299, DEAD).buttons, START);
+            assert_eq!(m.map(&hold(false), 1300, DEAD).buttons, 0);
+            // Held on, as long as it is; and the markers wait for a new press of the stick.
+            m.map(&hold(false), 2000, DEAD);
+            assert_eq!(m.map(&hold(true), 2100, DEAD).buttons, START);
+            assert_eq!(m.map(&hold(false), 2200, DEAD).buttons, 0);
+            m.map(
+                &Touch {
+                    easy,
+                    ..Touch::default()
+                },
+                2300,
+                DEAD,
+            );
+            m.map(&hold(false), 2400, DEAD);
+            assert_eq!(m.map(&hold(false), 2800, DEAD).buttons, DPAD_DOWN);
+        }
     }
 
     #[test]
