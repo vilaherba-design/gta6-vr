@@ -1727,7 +1727,7 @@ impl<'a> Session<'a> {
                 stick,
                 left_stick,
                 touch.is_some(),
-                touch.is_some() && self.mapper.grips_taken()[0],
+                touch.is_some() && self.mapper.wheel_held(),
                 held.is_some_and(|s| s.hands[0]),
                 touch.is_some() && self.mapper.map_held(),
                 self.started.elapsed().as_micros() as u64,

@@ -304,11 +304,15 @@ pub(crate) fn easy() -> Easy {
         && !s.told(GAME_PHONE | GAME_USING | GAME_CHUTE | GAME_NO_B);
     // The left grip closed on the gun in a vehicle: the right stick drives (padmap.rs `drive`).
     let drives = s.driving && !s.left_steers && s.pad.buttons & crate::padmap::LEFT_SHOULDER != 0;
+    let steers = s
+        .wheel
+        .is_some_and(|(x, at)| x.hands != [false; 2] && at.elapsed() < STRAFE_STALE);
     Easy {
         press,
         up: press && !drives,
         foot,
         drives: s.driving,
+        steers,
         paused: false,
     }
 }
@@ -405,10 +409,12 @@ pub(crate) fn set(pad: Option<Pad>) {
     let mut s = shared();
     s.active = pad.is_some();
     s.pad = pad.unwrap_or_default();
-    if RADIO.swap(s.pad.radio, Ordering::Relaxed) != s.pad.radio {
+    let radio = s.pad.radio;
+    drop(s);
+    if RADIO.swap(radio, Ordering::Relaxed) != radio {
         log!(
             "pad: {}",
-            if s.pad.radio {
+            if radio {
                 "the radio's menu stays open with the right stick let go: that stick and the grips = stations, A and B = the menu's"
             } else {
                 "the radio's menu is let go of"

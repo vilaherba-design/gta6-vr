@@ -130,7 +130,7 @@ gun shoots where it points in your hand.
 | Hit | Swing your arm (see [Weapons](#weapons)), or **X** with empty hands |
 | Block or dodge in a fight | **A**, or both fists in front of your face |
 | Zoom while aiming | Right stick click |
-| Change the radio | In a vehicle, right stick pressed in and tilted left until the radio menu opens, then let go: it stays open. Tilt the stick or press the grips to change station; **A** and **B** do what the menu says. It closes by itself after 5 seconds without touching anything, or at once if you press the stick again. A short press and tilt is the turn signal |
+| Change the radio | In a vehicle, right stick pressed in and tilted left until the radio menu opens, then let go: it stays open. Tilt the stick or press the grips to change station (with a hand on the steering wheel, only the stick); **A** and **B** do what the menu says. It closes by itself after 5 seconds without touching anything, or at once if you press the stick again. A short press and tilt is the turn signal |
 | Set off an explosive you have placed | Right stick pressed in and tilted right |
 | Call up the partner menu | The same, held |
 

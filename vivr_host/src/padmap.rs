@@ -107,6 +107,8 @@ pub struct Easy {
     pub foot: bool,
     /// The left stick drives: the triggers are the gun and the handbrake.
     pub drives: bool,
+    /// A hand holds the steering wheel: the grips are for that.
+    pub steers: bool,
     /// The game's menu or map is open: what was held stops.
     pub paused: bool,
 }
@@ -440,6 +442,9 @@ pub struct Mapper {
     left_since: Option<u64>,
     radio: Option<u64>,
     radio_was: bool,
+    /// Per grip: it was pressed in the radio's menu (LB, RB there), and still is. Once the menu is
+    /// closed it is nothing until it is let go.
+    radio_grips: [bool; 2],
     click_was: bool,
     trigger_was: bool,
 }
@@ -482,16 +487,21 @@ impl Mapper {
         set(start, START);
 
         let was = [self.lb, self.rb];
-        let had_wheel = self.taken[0] && !radio;
+        let had_wheel = self.taken[0];
         self.lb = unit(t.left_grip) >= if self.lb { GRIP_OFF } else { GRIP_ON };
         self.rb = unit(t.right_grip) >= if self.rb { GRIP_OFF } else { GRIP_ON };
         for (k, down) in [self.lb, self.rb].into_iter().enumerate() {
-            let new = down && !was[k] && (t.right_click || radio);
-            self.taken[k] = down && (self.taken[k] || new);
+            let new = down && !was[k];
+            self.taken[k] = down && (self.taken[k] || new && t.right_click && !radio);
+            let station = new && radio && !t.easy.steers;
+            self.radio_grips[k] = down && (self.radio_grips[k] || station);
+            if station {
+                self.radio = Some(now_ms);
+            }
         }
         // (0.5.48) The left grip held on with a free hand: the weapon wheel, as LB on a pad.
         self.held_since = match self.held_since {
-            _ if !self.lb || !t.left_free || self.taken[0] => None,
+            _ if !self.lb || !t.left_free || self.taken[0] || self.radio_grips[0] => None,
             None if !was[0] => Some(now_ms),
             since => since,
         };
@@ -501,15 +511,14 @@ impl Mapper {
             (self.taken[0], self.held_since) = (true, None);
         }
         let mut chorded = self.taken != [false; 2];
-        set(self.lb, LEFT_SHOULDER);
-        set(self.rb, RIGHT_SHOULDER);
+        set(self.lb && (radio || !self.radio_grips[0]), LEFT_SHOULDER);
+        set(self.rb && (radio || !self.radio_grips[1]), RIGHT_SHOULDER);
 
         let (lx, ly) = stick(t.left_stick, dead_zone);
         let (mut rx, mut ry) = stick(t.right_stick, dead_zone);
         let (tilt_x, tilt_y) = stick(t.right_stick, 0.0);
         // (0.5.160) With down held the grips go through the game's markers (LB, RB): no weapon wheel.
-        // (0.5.164) Nor in the radio's menu, where they go through the stations.
-        let wheel = self.taken[0] && !(t.right_click && self.dpad == DPAD_DOWN) && !radio;
+        let wheel = self.taken[0] && !(t.right_click && self.dpad == DPAD_DOWN);
 
         if t.right_click {
             if self.shift_since.is_none() {
@@ -581,7 +590,7 @@ impl Mapper {
             (rx, ry) = (0, 0);
         }
         self.stick_taken = busy || radio;
-        if radio && (t.right_click || !middle || t.a || t.b || t.x || t.y || chorded) {
+        if radio && (t.right_click || !middle || t.a || t.b || t.x || t.y) {
             self.radio = Some(now_ms);
         }
         if now_ms < self.pulse_until {
@@ -600,7 +609,7 @@ impl Mapper {
         if self.pick && self.dpad == DPAD_DOWN {
             buttons |= RIGHT_THUMB;
         }
-        if self.map_held() || self.taken[0] && !radio {
+        if self.map_held() || self.taken[0] {
             self.blur_until = now_ms + BLUR_FADE_MS;
         }
 
@@ -618,8 +627,15 @@ impl Mapper {
             ry,
             focus: t.b && !t.right_click,
             b_over: t.b && t.right_click,
-            chord: if self.taken[0] { LEFT_SHOULDER } else { 0 }
-                | if self.taken[1] { RIGHT_SHOULDER } else { 0 },
+            chord: if self.taken[0] || radio && self.radio_grips[0] {
+                LEFT_SHOULDER
+            } else {
+                0
+            } | if self.taken[1] || radio && self.radio_grips[1] {
+                RIGHT_SHOULDER
+            } else {
+                0
+            },
             radio,
         }
     }
@@ -633,14 +649,16 @@ impl Mapper {
         let pull = pulled && !self.trigger_was;
         let click = t.right_click && !self.click_was;
         (self.trigger_was, self.click_was) = (pulled, t.right_click);
-        // The press that closes it is not the radar's.
-        self.chord |= click && self.radio.is_some();
+        // What closes it is that alone: no radar, and no direction until the stick is let go of.
+        if self.radio.is_some() && (click || pull && t.easy.drives) {
+            (self.radio, self.left_since) = (None, None);
+            (self.chord, self.hush, self.dpad) = (true, true, 0);
+        }
         let here = t.easy.press && !t.easy.foot;
         self.left_since = (here && t.right_click && self.dpad == DPAD_LEFT)
             .then(|| self.left_since.unwrap_or(now_ms));
         self.radio = match self.radio {
             _ if !here => None,
-            Some(_) if click || pull && t.easy.drives => None,
             Some(last) if now_ms.saturating_sub(last) >= RADIO_IDLE_MS => None,
             None if self
                 .left_since
@@ -725,7 +743,12 @@ impl Mapper {
 
     /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
     pub fn grips_taken(&self) -> [bool; 2] {
-        self.taken
+        [0, 1].map(|k| self.taken[k] || self.radio_grips[k])
+    }
+
+    /// The left grip is LB held for the weapon wheel (and not the radio's stations).
+    pub fn wheel_held(&self) -> bool {
+        self.taken[0]
     }
 
     /// The right stick is the direction pad (or on its way back): it does not turn the view.
@@ -1102,6 +1125,7 @@ mod tests {
         up: true,
         foot: true,
         drives: false,
+        steers: false,
         paused: false,
     };
 
@@ -1843,6 +1867,30 @@ mod tests {
         assert_eq!(m.map(&pull, 1000, DEAD).rx, 0);
         assert!(m.stick_taken());
 
+        // Closed with the stick still to a side: no other direction, and it does not open again.
+        for x in [1.0, -1.0] {
+            let mut m = radio_open();
+            m.map(&seat(x, false), 900, DEAD);
+            for now in [1000, 1100, 1400, 1800] {
+                assert_eq!(m.map(&seat(x, true), now, DEAD).buttons, 0, "{x} {now}");
+            }
+            let p = m.map(&seat(x, false), 1900, DEAD);
+            assert_eq!((p.buttons, p.rx), (0, 0));
+        }
+
+        // A trigger with the stick still pressed in and tilted.
+        let mut m = Mapper::default();
+        for now in [0, 10, 320] {
+            m.map(&seat(-1.0, true), now, DEAD);
+        }
+        let pull = Touch {
+            left_trigger: 1.0,
+            ..seat(-1.0, true)
+        };
+        for now in [400, 410, 800] {
+            assert_eq!(m.map(&pull, now, DEAD).buttons, 0, "{now}");
+        }
+
         // Out of the car, or the game paused.
         for easy in [WORLD, Easy::default()] {
             let mut m = radio_open();
@@ -1861,6 +1909,39 @@ mod tests {
         };
         assert_eq!(m.map(&menu, 1000, DEAD).buttons, 0);
         assert_eq!(m.map(&menu, 1150, DEAD).buttons, START);
+    }
+
+    #[test]
+    fn a_grip_of_the_radios_menu_is_nothing_else_after_it() {
+        let grip = |t: Touch| Touch {
+            left_grip: 1.0,
+            ..t
+        };
+        let mut m = radio_open();
+        let lb = DPAD_LEFT | LEFT_SHOULDER;
+        assert_eq!(
+            m.map(&grip(seat(0.0, false)), 1000, DEAD).buttons,
+            lb,
+            "a station back"
+        );
+        // Not the weapon wheel, neither for the mod; and held on it does not keep the menu open.
+        assert!(m.grips_taken()[0] && !m.wheel_held());
+        assert_eq!(m.map(&grip(seat(0.0, false)), 5999, DEAD).buttons, lb);
+        for now in [6000, 9000] {
+            let p = m.map(&grip(seat(0.0, false)), now, DEAD);
+            assert_eq!((p.buttons, p.chord), (0, 0));
+            assert!(m.grips_taken()[0] && !m.wheel_held());
+        }
+        m.map(&seat(0.0, false), 9100, DEAD);
+        assert!(!m.grips_taken()[0]);
+
+        // With a hand on the steering wheel the grips are for that.
+        let mut m = radio_open();
+        let mut t = grip(seat(0.0, false));
+        t.easy.steers = true;
+        let p = m.map(&t, 1000, DEAD);
+        assert_eq!((p.chord, m.grips_taken()), (0, [false; 2]));
+        assert!(p.radio);
     }
 
     #[test]
