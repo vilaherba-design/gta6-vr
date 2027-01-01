@@ -15,7 +15,7 @@
 //! together, vivr 0.9.204): the right hand alone, with its trigger held. As in larp-vr 0.9.43 and
 //! Rivas1985's LarpCity VR 0.9.340 (`melee_in_hand`, GPL-3.0-or-later).
 //!
-//! (0.5.130) With the mod's `real_punches` (`GAME_FISTS` and `GAME_AT_WHEEL` together, vivr 0.9.220)
+//! (0.5.130) With the mod's `real_punches` (`GAME_FISTS` and `GAME_AT_WHEEL` together, vivr 0.9.230)
 //! the mod itself hits whoever the fist meets: a swing presses nothing and does not buzz here (the
 //! mod asks for the buzz of a blow that lands). The triggers stay the fists' all the same.
 
@@ -196,7 +196,7 @@ fn real() -> bool {
 }
 
 /// (0.5.130) Whether a hand pushes the middle of the steering wheel (the mod's `wheel_horn`, vivr
-/// 0.9.220, horn.rs): the flags of a vehicle and of fists together.
+/// 0.9.230, horn.rs): the flags of a vehicle and of fists together.
 pub(crate) fn horn() -> bool {
     told(shm::GAME_FISTS | shm::GAME_IN_VEHICLE)
 }

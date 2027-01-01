@@ -849,7 +849,7 @@ const GAME_ROOM_STEP: u32 = 1 << 7;
 /// fingers.rs) and presses RT for a moment when a hand with its trigger held swings fast (a
 /// punch), with a buzz in that controller. LT goes to the game as ever (talk, pick up, aim).
 const GAME_FISTS: u32 = 1 << 9;
-// 0.9.220 (host 0.5.130): `GAME_FISTS` with `GAME_AT_WHEEL` (car.rs), which never go together
+// 0.9.230 (host 0.5.130): `GAME_FISTS` with `GAME_AT_WHEEL` (car.rs), which never go together
 // otherwise: the mod itself hits with the fists (strike.rs), and the host presses nothing for them.
 /// 0.9.204 (host 0.5.111): with `GAME_NO_FIRE` (action.rs) as well, the hand is not empty but holds
 /// a knife or a bat (blade.rs): the right hand alone swings it, and nothing is a fist.
