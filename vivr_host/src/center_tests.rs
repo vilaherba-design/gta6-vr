@@ -420,6 +420,7 @@ void cs(uint3 id : SV_DispatchThreadID) {
 #[cfg(windows)]
 #[test]
 fn the_two_pictures_come_together_as_one() {
+    let _turn = crate::testcard::turn();
     use crate::render::tests::{committed, download, run, tex_desc, upload};
     use windows::core::w;
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;

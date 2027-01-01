@@ -156,6 +156,7 @@ fn clip_space_of_one_camera_to_another() {
 #[cfg(windows)]
 #[test]
 fn the_joined_motion_leads_to_this_eyes_last_picture() {
+    let _turn = crate::testcard::turn();
     use crate::render::tests::{download, run, upload};
     use windows::core::w;
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
