@@ -635,17 +635,7 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                 if was_frozen.is_some() {
                     freeze(t, false);
                     if FREED.fetch_add(1, Ordering::Relaxed) < 20 {
-                        // SAFETY: a live entity; the function gives the script that owns it, or 0.
-                        let script = unsafe {
-                            let of: extern "C" fn(usize) -> usize =
-                                core::mem::transmute(viper_rt::link::game_addr(
-                                    viper_rt::layout::game::ENTITY_SCRIPT_OWNER.rva,
-                                ));
-                            of(t.ptr) != 0
-                        };
-                        viper::log!(
-                            "vr grab: {model:#018x} was frozen: freed (a script's own: {script})"
-                        );
+                        viper::log!("vr grab: {model:#018x} was frozen: freed");
                     }
                 }
                 if push(t, PUSH) {
@@ -714,6 +704,14 @@ fn push(t: Thing, up: f32) -> bool {
     }
 }
 
+/// Whether one of the game's scripts has it: a mission's thing, not a shop's (the goods in the
+/// Mini-Mart are no script's own: seen in the game, 1 Jan 2027).
+fn is_scripts(t: Thing) -> bool {
+    let of = viper_rt::link::game_addr(viper_rt::layout::game::ENTITY_SCRIPT_OWNER.rva);
+    // SAFETY: a live entity; the function gives the script that owns it, or 0.
+    unsafe { core::mem::transmute::<usize, extern "C" fn(usize) -> usize>(of)(t.ptr) != 0 }
+}
+
 /// Whether the game keeps it where it is.
 fn is_frozen(t: Thing) -> bool {
     // SAFETY: a live object; the command gives a bool.
@@ -746,7 +744,7 @@ fn topple(g: &Game<'_>, s: &mut Store, t: Thing, from: Room) -> Result<()> {
         let o = near[i].0;
         // SAFETY: a live object; the command gives a bool.
         let hangs = unsafe { run(ATTACHED, Args::new().handle(handle(o.ptr)), 1) }.bool();
-        if !hangs && is_frozen(o) {
+        if !hangs && is_frozen(o) && !is_scripts(o) {
             freeze(o, false);
             push(o, 0.0);
             gone += 1;
@@ -802,7 +800,7 @@ fn reach(
         // (Hats, phones, what a passer-by carries.)
         // SAFETY: takes the entity and gives a bool.
         if unsafe { run(ATTACHED, Args::new().handle(handle(t.ptr)), 1) }.bool()
-            || is_frozen(t) && !(can_free() && is_goods(lo, hi))
+            || is_frozen(t) && !(can_free() && is_goods(lo, hi) && !is_scripts(t))
         {
             continue;
         }
