@@ -1026,6 +1026,7 @@ impl GameLink {
             | action::flags(now_us)
             | twohand::flags(now_us)
             | ride::flags(now_us)
+            | if on_foot { throw::flags(now_us) } else { 0 }
             | wheel::flags()
             | car::flags(now_us);
         let strafe = strafe
@@ -2468,6 +2469,10 @@ struct Frame {
     /// Ladders climbed with the hands (climb.rs), and each hand's height and grip for it.
     climb: climb::Climb,
     arm: throw::Arm,
+    /// ... and by each hand's grip (0.9.247).
+    grip_arms: [throw::Arm; 2],
+    /// The seat's eye point stays (car.rs).
+    seat_hold: car::SeatHold,
     /// The hands' swings for what they carry (grab.rs).
     grab_arms: [throw::Arm; 2],
     climb_hands: [Option<(f32, f32)>; 2],
@@ -2788,6 +2793,8 @@ impl Frame {
             room: roomstep::RoomStep::new(),
             climb: climb::Climb::new(),
             arm: throw::Arm::new(),
+            grip_arms: [throw::Arm::new(), throw::Arm::new()],
+            seat_hold: car::SeatHold::NEW,
             grab_arms: [throw::Arm::new(), throw::Arm::new()],
             climb_hands: [None; 2],
             sim_move_neck: [0.0; 3],
@@ -4296,10 +4303,16 @@ impl Frame {
                 let squeeze = h.buttons[k].map(|b| b.grip).filter(|_| free);
                 let opened = self.grab_arms[k].opened(now_us, squeeze.map(|g| (grip, g)));
                 grab::grip(now_us, k, squeeze, opened);
+                // Something to throw in the hand (throw.rs).
+                let thing = throw::on()
+                    && t.on_foot
+                    && !vrmenu::is_open()
+                    && throw::is_thrown(reload::weapon());
+                let held = h.buttons[k].filter(|_| thing && throw::held_by(k));
+                if let Some(v) = self.grip_arms[k].step(now_us, held.map(|b| (grip, b.grip))) {
+                    throw::let_go(now_us, grip, v);
+                }
                 if k == 1 {
-                    // Something to throw in the hand (throw.rs).
-                    let thing =
-                        throw::on() && !vrmenu::is_open() && throw::is_thrown(reload::weapon());
                     let hand = h.buttons[1].filter(|_| thing).map(|b| (grip, b.trigger));
                     if let Some(v) = self.arm.step(now_us, hand) {
                         throw::thrown(now_us, grip, v);
@@ -4464,7 +4477,22 @@ impl Frame {
                 }),
             );
             if t.on_foot {
-                holster::observe(now_us, holster_goals, body_eyes, grips);
+                // (0.9.247) How far the head is turned from the body, and whether the hands are empty.
+                let turned = self.view_yaw.map_or(0.0, |v| {
+                    // SAFETY: `t.ped` is the live local player ped (`set_target`).
+                    wrap_angle(v - unsafe { viper_rt::engine::heading(t.ped) })
+                });
+                holster::observe(
+                    now_us,
+                    holster_goals,
+                    body_eyes,
+                    grips,
+                    holster::Reach {
+                        turned,
+                        down: -self.lean_ped.z,
+                        empty: !t.armed && !grab::holds(1),
+                    },
+                );
             } else {
                 holster::in_car(now_us, self.car_hand(now_us, t, hands));
             }
@@ -4581,6 +4609,7 @@ impl Frame {
         if done {
             // Done: the eye point is taken anew where the head is, and the camera put there now.
             self.eye.forget();
+            self.seat_hold.forget();
             self.applied_off = None;
         }
         self.car_following = following;
@@ -4648,7 +4677,9 @@ impl Frame {
                 let head = head.filter(|_| told);
                 if t.on_foot {
                     self.eye.follow(head, edt, now_us)
-                } else if ducks && self.duck.holds() {
+                } else if ducks
+                    && (self.seat_hold.holds(self.eye.anchor, head, now_us) || self.duck.holds())
+                {
                     self.eye.anchor
                 } else {
                     self.eye.step(head, edt, now_us)
@@ -5155,10 +5186,12 @@ impl Frame {
             .target
             .filter(|t| cfg.camera_lead && viper_rt::engine::local_ped() == t.ped)
         else {
+            pose::set_stoop(0.0);
             self.lead_off();
             return;
         };
         if !t.on_foot {
+            pose::set_stoop(0.0);
             self.room.cut(now_us);
             self.follow_room.cut();
             self.follow_ped = None;
@@ -5412,6 +5445,7 @@ impl Frame {
             let w = self.wall.now();
             self.wall_ped = Vec3::new(w.dot(r), w.dot(f), w.dot(u));
             self.lean_ped = Vec3::new(self.lean.dot(r), self.lean.dot(f), self.lean.dot(u));
+            pose::set_stoop(-self.lean_ped.z);
         } else {
             viewport::set_offset(None);
             self.lean_ped = Vec3::new(0.0, 0.0, 0.0);

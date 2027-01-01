@@ -116,6 +116,45 @@ impl Place {
     }
 }
 
+/// (0.9.247) How the player stands, for the gun at the right hip.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reach {
+    /// The head turned from the character's body (radians, left positive): that one comes round only
+    /// past 45 degrees, and the player's own hip is then between the two.
+    pub turned: f32,
+    /// How far down the headset has the head (m): bent over, the hip stays where it was; down on
+    /// the legs, it goes down too.
+    pub down: f32,
+    /// Nothing in the hands: reaching for the hip can only be a draw.
+    pub empty: bool,
+}
+
+/// With empty hands the right hip is this much taller than wide (a hand comes down onto it from
+/// above, or hangs below it) ...
+const HIP_TALL: f32 = 1.5;
+/// ... a grip closed this long before the hand got there still draws, and one this long after it
+/// left (us): in a fast draw the two never fall together.
+const EARLY_US: u64 = 300_000;
+const LATE_US: u64 = 150_000;
+/// The most the head's turn counts (radians).
+const TURNED_MOST: f32 = 1.4;
+
+/// Whether the right hand, its wrist `rel` from the eyes (body axes), is at the right hip of a
+/// player with empty hands.
+fn at_hip(rel: Vec3, reach: Reach, size: f32) -> bool {
+    let (c, r) = Place::RightHip.shape();
+    let sane = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+    let turned = sane(reach.turned, -TURNED_MOST, TURNED_MOST);
+    let z = rel.z - c.z;
+    let z = z + sane(-z, 0.0, sane(reach.down, 0.0, 0.8));
+    (0..=4).any(|i| {
+        let a = turned * i as f32 / 4.0;
+        let (s, co) = (libm::sinf(a), libm::cosf(a));
+        let d = rel - Vec3::new(c.x * co - c.y * s, c.x * s + c.y * co, 0.0);
+        Vec3::new(d.x, d.y, z / HIP_TALL).length() <= r * size
+    })
+}
+
 /// The holster a hand (`k`: 0 left, 1 right) is in, from where its wrist is from the eyes (body
 /// axes). `was`: the one it was in (kept up to [`LEAVE`] times its size). `size` scales the
 /// holsters.
@@ -148,6 +187,10 @@ struct HandState {
     place: Option<Place>,
     pressed: bool,
     seen_us: u64,
+    /// Since when the grip is closed on nothing (0: it is not), and when the hand was last at the
+    /// right hip ([`Reach`]).
+    closed_us: u64,
+    hip_us: u64,
 }
 
 /// Both hands, call to call.
@@ -155,6 +198,8 @@ struct HandState {
 pub struct Gesture {
     hands: [HandState; 2],
     last_us: u64,
+    /// The right grip just closed on nothing (empty hands), for the log.
+    missed: bool,
 }
 
 /// A grip pressed in a holster.
@@ -171,8 +216,11 @@ impl Gesture {
                 place: None,
                 pressed: false,
                 seen_us: 0,
+                closed_us: 0,
+                hip_us: 0,
             }; 2],
             last_us: 0,
+            missed: false,
         }
     }
 
@@ -185,6 +233,7 @@ impl Gesture {
         rel: [Option<Vec3>; 2],
         grip: [Option<f32>; 2],
         size: f32,
+        reach: Reach,
     ) -> ([bool; 2], Option<Grab>) {
         let mut grab = None;
         let mut inside = [false; 2];
@@ -204,11 +253,36 @@ impl Gesture {
             let again = h.seen_us == 0 || now_us.saturating_sub(h.seen_us) > STALE_US;
             h.seen_us = now_us.max(1);
             h.place = place_of(r, k, h.place, size);
+            let hip = k == 1 && reach.empty && at_hip(r, reach, size);
+            if h.place.is_none() && hip {
+                h.place = Some(Place::RightHip);
+            }
             let pressed = g >= if h.pressed { GRIP_OFF } else { GRIP_ON };
             let pressed_now = pressed && !h.pressed && !again;
             h.pressed = pressed;
             inside[k] = h.place.is_some();
-            if let (true, Some(place)) = (pressed_now, h.place) {
+            let mut took = h.place.filter(|_| pressed_now);
+            if k == 1 && reach.empty && took.is_none() {
+                let early = hip
+                    && pressed
+                    && h.closed_us != 0
+                    && now_us.saturating_sub(h.closed_us) <= EARLY_US;
+                let late = pressed_now
+                    && h.place.is_none()
+                    && h.hip_us != 0
+                    && now_us.saturating_sub(h.hip_us) <= LATE_US;
+                took = (early || late).then_some(Place::RightHip);
+            }
+            if hip {
+                h.hip_us = now_us.max(1);
+            }
+            if !pressed || took.is_some() || !reach.empty {
+                h.closed_us = 0;
+            } else if pressed_now {
+                h.closed_us = now_us.max(1);
+                self.missed |= k == 1;
+            }
+            if let Some(place) = took {
                 if grab.is_none() && now_us.saturating_sub(self.last_us) >= AGAIN_US {
                     grab = Some(Grab { place, hand: k });
                 }
@@ -431,9 +505,30 @@ pub fn left_down() -> f32 {
     f32::from_bits(LEFT_DOWN.load(Ordering::Relaxed))
 }
 
+/// A right grip closed on nothing low by the body, for the log: where (from the eyes, body axes), and
+/// the head's turn from the body (degrees).
+static MISS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static MISSED: AtomicBool = AtomicBool::new(false);
+
+fn miss_line() -> Option<String> {
+    if !MISSED.swap(false, Ordering::Acquire) {
+        return None;
+    }
+    let [x, y, z, a] = [0, 1, 2, 3].map(|k| f32::from_bits(MISS[k].load(Ordering::Relaxed)));
+    (z < -0.35).then(|| {
+        alloc::format!("vr holster: the right grip closed at no holster, ({x:.2}, {y:.2}, {z:.2}) from the eyes, the head {a:.0} deg from the body")
+    })
+}
+
 /// On a hook call with the arms' goals: each hand's wrist goal and the eyes, in the ped's axes
 /// from its origin (as `pose::set_goals` gets them), and each grip.
-pub fn observe(now_us: u64, goals: [Option<Vec3>; 2], eyes: Vec3, grip: [Option<f32>; 2]) {
+pub fn observe(
+    now_us: u64,
+    goals: [Option<Vec3>; 2],
+    eyes: Vec3,
+    grip: [Option<f32>; 2],
+    reach: Reach,
+) {
     CAR_FOOT.store(true, Ordering::Relaxed);
     let size = f32::from_bits(SIZE.load(Ordering::Relaxed));
     let rel = goals.map(|g| g.map(|g| g - eyes));
@@ -449,9 +544,18 @@ pub fn observe(now_us: u64, goals: [Option<Vec3>; 2], eyes: Vec3, grip: [Option<
         .is_some_and(|p| p != Place::LeftHip);
     ELSEWHERE.store(elsewhere, Ordering::Relaxed);
     LEFT_GRIP.store(grip[0].unwrap_or(0.0).to_bits(), Ordering::Relaxed);
-    let Some((mut inside, grab)) = GESTURE.with(|g| g.step(now_us, rel, grip, size)) else {
+    let Some((mut inside, grab, missed)) = GESTURE.with(|g| {
+        let (inside, grab) = g.step(now_us, rel, grip, size, reach);
+        (inside, grab, core::mem::take(&mut g.missed))
+    }) else {
         return;
     };
+    if let (true, Some(r)) = (missed && grab.is_none(), rel[1]) {
+        for (to, v) in MISS.iter().zip([r.x, r.y, r.z, reach.turned.to_degrees()]) {
+            to.store(v.to_bits(), Ordering::Relaxed);
+        }
+        MISSED.store(true, Ordering::Release);
+    }
     // (0.9.195) An empty holster is nothing to the left hand: its grip there is the weapon wheel's
     // (at the chest, mostly empty, it did nothing or put the other hand's gun away).
     let filled = FILLED.load(Ordering::Relaxed);
@@ -801,6 +905,8 @@ struct Home {
     classes: Vec<(u32, Class, String)>,
     /// A draw the game's way still to be seen in the hand: the weapon and when it was asked.
     drawing: Option<(u32, u64)>,
+    /// For the log: the weapon asked for by a grip, and when (0: none).
+    asked: (u32, u64),
     /// A draw waiting for the hands to be empty (a swap: the old weapon is put away the game's
     /// way first, as the instant way drops it): the weapon and since when.
     pending: Option<(u32, u64)>,
@@ -836,6 +942,7 @@ static HOME: Cell<Home> = Cell::new(Home {
     quiet_until: 0,
     pending: None,
     drawing: None,
+    asked: (0, 0),
     draws: 0,
     put_aways: 0,
     instant_ok: 0,
@@ -1329,6 +1436,15 @@ mod game {
                 }
             }
             let held = me.weapon_in_hand().ok().flatten().map_or(0, |w| w.hash());
+            if h.asked.0 != 0 && (held == h.asked.0 || now_us.saturating_sub(h.asked.1) > 3_000_000) {
+                let (w, at) = core::mem::take(&mut h.asked);
+                return Some(alloc::format!(
+                    "vr holster: {} {} {} ms after the grip",
+                    name_of(h, w),
+                    if held == w { "in the hand" } else { "NOT in the hand" },
+                    now_us.saturating_sub(at) / 1000
+                ));
+            }
             let was = core::mem::replace(&mut h.seen, held);
             // SAFETY: the local player's ped, on the home thread.
             let word = h.gone.held(held, now_us, || unsafe {
@@ -1406,6 +1522,9 @@ mod game {
                 }
             }
             let Some(grab) = grab else {
+                if let Some(line) = miss_line() {
+                    return Some(line);
+                }
                 if now_us >= h.filled_at && flags_fresh(now_us) {
                     h.filled_at = now_us + FILLED_US;
                     // SAFETY: the local player's ped, on the home thread.
@@ -1444,6 +1563,8 @@ mod game {
                 }
                 Act::Draw(w) => {
                     h.draws += 1;
+                    crate::throw::drawn_by(grab.hand);
+                    h.asked = (w, now_us);
                     // SAFETY: as above; the hands are empty here when `instant`.
                     let r = if instant && unsafe { equip_now(ped, w, 1) } {
                         how = ", instant (way 1)";
@@ -1535,6 +1656,89 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_draw_from_the_hip_is_not_missed() {
+        let empty = Reach {
+            empty: true,
+            ..Reach::default()
+        };
+        let hip = Some(v(0.21, -0.02, -0.74));
+        let out = Some(v(0.25, 0.35, -0.45));
+        let took = Some(Grab {
+            place: Place::RightHip,
+            hand: 1,
+        });
+        // The grip closed on the way there.
+        let mut g = Gesture::new();
+        g.step(1_000_000, [None, out], [None, Some(0.0)], 1.0, empty);
+        assert!(g
+            .step(1_030_000, [None, out], [None, Some(0.9)], 1.0, empty)
+            .1
+            .is_none());
+        assert_eq!(
+            g.step(1_200_000, [None, hip], [None, Some(0.9)], 1.0, empty)
+                .1,
+            took
+        );
+        // Once only.
+        assert!(g
+            .step(1_600_000, [None, hip], [None, Some(0.9)], 1.0, empty)
+            .1
+            .is_none());
+        // Closed long before: no draw.
+        let mut g = Gesture::new();
+        g.step(1_000_000, [None, out], [None, Some(0.0)], 1.0, empty);
+        g.step(1_030_000, [None, out], [None, Some(0.9)], 1.0, empty);
+        assert!(g
+            .step(1_500_000, [None, hip], [None, Some(0.9)], 1.0, empty)
+            .1
+            .is_none());
+        // Closed just after it left.
+        let mut g = Gesture::new();
+        g.step(1_000_000, [None, hip], [None, Some(0.0)], 1.0, empty);
+        g.step(1_030_000, [None, out], [None, Some(0.0)], 1.0, empty);
+        assert_eq!(
+            g.step(1_100_000, [None, out], [None, Some(0.9)], 1.0, empty)
+                .1,
+            took
+        );
+        // With something in the hands neither counts.
+        let full = Reach::default();
+        let mut g = Gesture::new();
+        g.step(1_000_000, [None, out], [None, Some(0.0)], 1.0, full);
+        g.step(1_030_000, [None, out], [None, Some(0.9)], 1.0, full);
+        assert!(g
+            .step(1_200_000, [None, hip], [None, Some(0.9)], 1.0, full)
+            .1
+            .is_none());
+    }
+
+    #[test]
+    fn the_hip_is_found_turned_bent_over_and_down_on_the_legs() {
+        let at = |x, y, z, turned: f32, down| {
+            let turned = turned.to_radians();
+            at_hip(
+                v(x, y, z),
+                Reach {
+                    turned,
+                    down,
+                    empty: true,
+                },
+                1.0,
+            )
+        };
+        assert!(at(0.21, -0.02, -0.74, 0.0, 0.0) && at(0.21, -0.02, -0.53, 0.0, 0.0));
+        // The player's own hip with the head 60 degrees to the left and to the right.
+        assert!(at(0.12, 0.17, -0.74, 60.0, 0.0) && !at(0.12, 0.17, -0.45, 0.0, 0.0));
+        assert!(at(0.09, -0.19, -0.74, -60.0, 0.0));
+        // Down on the legs the hip is lower; bent over it is not.
+        assert!(!at(0.21, -0.02, -1.20, 0.0, 0.0) && at(0.21, -0.02, -1.20, 0.0, 0.5));
+        assert!(at(0.21, -0.02, -0.74, 0.0, 0.5));
+        // Ahead, at the chest, behind: no.
+        assert!(!at(0.2, 0.4, -0.5, 0.0, 0.0) && !at(0.0, 0.10, -0.42, 30.0, 0.0));
+        assert!(!at(f32::NAN, 0.0, -0.7, 0.0, 0.0));
+    }
+
+    #[test]
     fn each_place_is_found_at_its_centre_by_the_hands_it_takes() {
         for p in PLACES {
             let (c, _) = p.shape();
@@ -1583,38 +1787,96 @@ mod tests {
         let out = Some(v(0.3, 0.4, -0.3));
         // Grip pressed outside, then the hand goes in: no grab.
         assert_eq!(
-            g.step(1_000_000, [None, out], [None, Some(0.9)], 1.0),
+            g.step(
+                1_000_000,
+                [None, out],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            ),
             ([false, false], None)
         );
         assert_eq!(
-            g.step(1_030_000, [None, hip], [None, Some(0.9)], 1.0),
+            g.step(
+                1_030_000,
+                [None, hip],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            ),
             ([false, true], None)
         );
         // Let go and press again inside: one grab, not repeated while held.
         assert_eq!(
-            g.step(1_060_000, [None, hip], [None, Some(0.1)], 1.0).1,
+            g.step(
+                1_060_000,
+                [None, hip],
+                [None, Some(0.1)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             None
         );
         assert_eq!(
-            g.step(1_090_000, [None, hip], [None, Some(0.7)], 1.0).1,
+            g.step(
+                1_090_000,
+                [None, hip],
+                [None, Some(0.7)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             Some(Grab {
                 place: Place::RightHip,
                 hand: 1
             })
         );
         assert_eq!(
-            g.step(1_120_000, [None, hip], [None, Some(0.5)], 1.0).1,
+            g.step(
+                1_120_000,
+                [None, hip],
+                [None, Some(0.5)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             None
         );
         // Again too soon after: none; later: one.
-        g.step(1_150_000, [None, hip], [None, Some(0.0)], 1.0);
+        g.step(
+            1_150_000,
+            [None, hip],
+            [None, Some(0.0)],
+            1.0,
+            Reach::default(),
+        );
         assert_eq!(
-            g.step(1_180_000, [None, hip], [None, Some(0.9)], 1.0).1,
+            g.step(
+                1_180_000,
+                [None, hip],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             None
         );
-        g.step(1_500_000, [None, hip], [None, Some(0.0)], 1.0);
+        g.step(
+            1_500_000,
+            [None, hip],
+            [None, Some(0.0)],
+            1.0,
+            Reach::default(),
+        );
         assert!(g
-            .step(1_530_000, [None, hip], [None, Some(0.9)], 1.0)
+            .step(
+                1_530_000,
+                [None, hip],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            )
             .1
             .is_some());
     }
@@ -1628,19 +1890,46 @@ mod tests {
             [None, Some(v(0.3, 0.4, -0.3))],
             [None, Some(0.9)],
             1.0,
+            Reach::default(),
         );
         // Not seen for a second, then in a holster with the grip still closed.
         assert_eq!(
-            g.step(2_000_000, [None, sh], [None, Some(0.9)], 1.0).1,
+            g.step(
+                2_000_000,
+                [None, sh],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             None
         );
         assert_eq!(
-            g.step(2_030_000, [None, sh], [None, Some(0.9)], 1.0).1,
+            g.step(
+                2_030_000,
+                [None, sh],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            )
+            .1,
             None
         );
-        g.step(2_060_000, [None, sh], [None, Some(0.0)], 1.0);
+        g.step(
+            2_060_000,
+            [None, sh],
+            [None, Some(0.0)],
+            1.0,
+            Reach::default(),
+        );
         assert!(g
-            .step(2_090_000, [None, sh], [None, Some(0.9)], 1.0)
+            .step(
+                2_090_000,
+                [None, sh],
+                [None, Some(0.9)],
+                1.0,
+                Reach::default()
+            )
             .1
             .is_some());
     }
@@ -1649,9 +1938,15 @@ mod tests {
     fn the_left_hand_takes_the_left_shoulder() {
         let mut g = Gesture::new();
         let sh = Some(Place::LeftShoulder.shape().0);
-        g.step(0, [sh, None], [Some(0.0), None], 1.0);
+        g.step(0, [sh, None], [Some(0.0), None], 1.0, Reach::default());
         assert_eq!(
-            g.step(30_000 + AGAIN_US, [sh, None], [Some(1.0), None], 1.0),
+            g.step(
+                30_000 + AGAIN_US,
+                [sh, None],
+                [Some(1.0), None],
+                1.0,
+                Reach::default()
+            ),
             (
                 [true, false],
                 Some(Grab {
@@ -1846,6 +2141,7 @@ mod tests {
             [None, hip.map(|h| h + v(0.0, 0.0, 1.0))],
             v(0.0, 0.0, 1.0),
             [None, Some(0.0)],
+            Reach::default(),
         );
         assert_eq!(flags(10_100_000), GAME_HOLSTER_R);
         assert_eq!(flags(11_000_000), 0);
