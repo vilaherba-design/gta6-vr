@@ -169,6 +169,7 @@ pub fn start(g: &Game<'_>) {
                 }
             );
         }
+        crate::settled::tick(g);
         let _ = crate::throw::tick(g);
         let _ = crate::grab::tick(g);
         let _ = crate::strike::tick(g);

@@ -43,6 +43,7 @@
 | Goods taken off a shop's shelves: the command that frees them, how small they are and what comes down with them (in `vivr/src/grab.rs`, rewritten) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 269f0a6, `crates/larp-hle/src/grab.rs` | GPL-3.0-or-later |
 | Swimming with arm strokes (`vivr/src/swim.rs`, rewritten; changes listed at its top) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 269f0a6, `crates/larp-hle/src/swim.rs` | GPL-3.0-or-later |
 | The horn by pushing the middle of the steering wheel, and where the wheel is (`vivr/src/horn.rs`, rewritten; changes listed at its top) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 269f0a6, `crates/larp-hle/src/atwheel.rs` and `helm.rs` | GPL-3.0-or-later |
+| When the hands may touch people and things (not in a menu, not while a game is loaded; `vivr/src/settled.rs`, rewritten; changes listed at its top), and how the game says that a thing is part of the building (`held_by` in `vivr/src/grab.rs`) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 93f728d, `crates/larp-hle/src/grab.rs` and `vehicle.rs` | GPL-3.0-or-later |
 | Weapon fire rate at any frame rate, `vivr/src/cadence.rs` (changes listed at its top) | [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) 0.1.5 by lagman; it names Kerosene (MIT), VISE (MIT) and VIper as its sources | GPL-3.0-or-later |
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its

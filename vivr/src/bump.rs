@@ -150,6 +150,11 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
     if !on() {
         return Ok(());
     }
+    if !crate::settled::yes() {
+        // (Who was near may be gone without a word.)
+        STORE.with(|s| s.near.clear());
+        return Ok(());
+    }
     STORE.with(|s| step(game, s)).unwrap_or(Ok(()))
 }
 
