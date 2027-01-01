@@ -364,7 +364,8 @@ edit them by hand only for things they don't have (each line is explained in the
 
 - Flash grenades are untested.
 - Most of what is new since 0.9.175 has only been tried with a simulated headset.
-- With a sniper rifle moved very fast next to your face, a small black spot can show for a moment.
+- With the experimental second eye (`own_other_eye`) on, a small black spot can show for a moment when you move a
+  sniper rifle very fast next to your face.
 - In a lorry, your hands lie on the wheel's rim instead of closing round it.
 - Looking straight down while crouched, a corner of the sleeve can still be cut.
 - The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it

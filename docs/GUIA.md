@@ -246,5 +246,6 @@ Si el juego se cierra, manda `vivr_host.log` y `vivr.log` en un [aviso de fallo]
 - Las granadas cegadoras están sin probar.
 - Al mirar recto hacia abajo agachado, aún se puede cortar una esquina de la manga.
 - Casi todo lo nuevo desde la 0.9.175 solo se ha probado con unas gafas simuladas.
-- Con un rifle de francotirador movido muy deprisa junto a la cara, puede asomar un instante una mancha negra pequeña.
+- Con el segundo ojo experimental (`own_other_eye`) encendido, al mover muy deprisa un rifle de francotirador junto a
+  la cara puede asomar un instante una mancha negra pequeña.
 - En un camión, las manos se apoyan en el volante en vez de cerrarse sobre él.
