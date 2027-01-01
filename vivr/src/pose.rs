@@ -2977,7 +2977,7 @@ pub fn set_gun_hand(k: usize) {
 }
 
 /// (0.9.223) The game's own hand, for carhands.rs: where it is and how it points.
-fn tell_car(k: usize, arm: &Arm, x: Xform) {
+fn tell_car(k: usize, arm: &Arm, x: Xform, now: u64) {
     if arm.rest_axes_ok != 0 {
         let a = arm.rest_axes;
         crate::carhands::game_hand(
@@ -2987,6 +2987,7 @@ fn tell_car(k: usize, arm: &Arm, x: Xform) {
                 along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
                 thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
             },
+            now,
         );
     }
 }
@@ -4915,7 +4916,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             if u32::from(arm.hand) < n {
                 let x = rd_x(object(arm.hand));
                 store3(&OWN_HAND[k], x.t);
-                tell_car(k, arm, x);
+                tell_car(k, arm, x, now);
             }
             continue;
         }
@@ -4966,7 +4967,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         let hand_game = rd_x(object(arm.hand));
         // (Not what this mod made of it, left from the last pose.)
         if ul.q.map(f32::to_bits) != [0, 1, 2, 3].map(|i| LAST_Q[k][i].load(Ordering::Relaxed)) {
-            tell_car(k, arm, hand_game);
+            tell_car(k, arm, hand_game, now);
         }
         if k == 1 {
             let gun = grip.as_ref().filter(|_| gun_hand() == 1);

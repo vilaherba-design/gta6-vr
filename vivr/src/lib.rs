@@ -8669,6 +8669,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             );
             carhands::look(&h, at, now_us)
         });
+        let said = said.or_else(carhands::learnt);
         if let Some(line) = said {
             viper::log!("{line}");
         }
