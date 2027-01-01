@@ -191,11 +191,36 @@ static MAIN: &[Item] = &[
         "Two hands, aim dot, kick, reloading and throwing by hand.",
     ),
     page("Game", 4, "Sharp picture, sidestep, body turn."),
+    page(
+        "Being tested",
+        10,
+        "New things to try, not sure yet. All of them come turned off.",
+    ),
     act(
         "Close",
         Act::Close,
         "Closes the menu (also B or Ctrl+Alt+M). Everything is saved at once.",
     ),
+];
+
+/// What waits for its test in the game, all of it off by default.
+static TESTING: &[Item] = &[
+    flag("Steady lamps", "steady_lamps", M, false,
+        "Lamps at the edge of the view no longer go off and on by themselves. May cost some smoothness."),
+    flag("Hands at real size", "drawn_size", M, false,
+        "The game draws the characters a little larger or smaller than their skeletons. This puts the hands right on your controllers (2 to 4 cm)."),
+    flag("Real punches", "real_punches", M, false,
+        "A fist hurts whoever it touches, where it touches them; an open hand pushes them; both fists before your face stop blows."),
+    flag("Drag people by hand", "hand_people", M, false,
+        "Close an empty hand's grip on somebody who lies there to take hold of them and drag them; let go in a swing to throw them."),
+    flag("People stagger", "people_stagger", M, false,
+        "A passer-by you run into is pushed away, harder the faster you were."),
+    flag("Goods off shelves", "shelf_goods", M, false,
+        "Hands also take the small things a shop keeps on its shelves; what stands on them comes down too. It needs picking things up to be on."),
+    flag("Swim with your arms", "swim_arms", M, false,
+        "In the water, push back with your hands to swim the way you look. The stick works as ever."),
+    flag("Horn on the wheel", "wheel_horn", M, false,
+        "Push the middle of the steering wheel with an open hand to sound the horn (as the left stick's click: nitrous in a car that has it)."),
 ];
 
 static PICTURE: &[Item] = &[
@@ -465,6 +490,7 @@ fn page_items(n: u8) -> &'static [Item] {
         7 => RELOADING,
         8 => ADJUST,
         9 => HOLDING,
+        10 => TESTING,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -484,6 +510,7 @@ fn page_title(n: u8) -> &'static str {
         7 => "Reloading",
         8 => "Weapon in hand",
         9 => "Holding them",
+        10 => "Being tested",
         _ => "VR",
     }
 }
@@ -1239,6 +1266,12 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "break_open" => b(crate::barrels::on()),
         "gun_fingers" => b(crate::fingers::gun_poses()),
         "climb_hands" => b(crate::climb::on()),
+        "real_punches" => b(crate::strike::on()),
+        "hand_people" => b(crate::limp::on()),
+        "people_stagger" => b(crate::bump::on()),
+        "shelf_goods" => b(crate::grab::goods_on()),
+        "swim_arms" => b(crate::swim::on()),
+        "wheel_horn" => b(crate::horn::on()),
         "gun_rumble" => b(crate::kick::rumble()),
         "hand_throw" => b(crate::throw::on()),
         "hand_grab" => b(crate::grab::on()),
@@ -1248,6 +1281,8 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "scope_zoom" => crate::scope::zoom(),
         "wheel_3d" => b(crate::wheel::on()),
         "scenes_3d" => b(crate::scene::on()),
+        "steady_lamps" => b(crate::lamps::on()),
+        "drawn_size" => b(crate::bodysize::on()),
         "look_back" => b(crate::lookback::on()),
         "virtual_stock" => crate::stock::level() as f32,
         "body_food" => b(crate::food::on()),
@@ -1352,6 +1387,18 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::barrels::set_on(on);
     } else if item.key == "seated" {
         crate::lead::set_seated(v != 0.0);
+    } else if item.key == "real_punches" {
+        crate::strike::set_on(on);
+    } else if item.key == "hand_people" {
+        crate::limp::set_on(on);
+    } else if item.key == "people_stagger" {
+        crate::bump::set_on(on);
+    } else if item.key == "shelf_goods" {
+        crate::grab::set_goods(on);
+    } else if item.key == "swim_arms" {
+        crate::swim::set_on(on);
+    } else if item.key == "wheel_horn" {
+        crate::horn::set_on(on);
     } else if item.key == "climb_hands" {
         crate::climb::set_on(on);
     } else if item.key == "gun_rumble" {
@@ -1362,6 +1409,15 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::wheel::set_on(on);
     } else if item.key == "scenes_3d" {
         crate::scene::set_on(on);
+    } else if item.key == "steady_lamps" {
+        crate::lamps::set_on(on);
+        if !on {
+            crate::lamps::tell();
+        }
+    } else if item.key == "drawn_size" {
+        // (What was seen until now goes to the log with the setting it was seen with.)
+        crate::bodysize::tell();
+        crate::bodysize::set_on(on);
     } else if item.key == "look_back" {
         crate::lookback::set_on(on);
     } else if item.key == "virtual_stock" {
@@ -2125,7 +2181,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..10 {
+        for p in 0..11 {
             let items = page_items(p);
             assert!(items.len() <= 10, "page {p}");
             for it in items {

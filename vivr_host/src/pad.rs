@@ -624,6 +624,11 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                     }
                 }
             }
+            // (0.5.130) A hand on the middle of the wheel: the game's horn is the left stick's click
+            // (also without `stick_drive`).
+            if !on_foot && !menu_now && !paused && !flying && crate::fist::horn() {
+                merged.buttons |= crate::padmap::LEFT_THUMB;
+            }
             // (0.5.23) Fists (the mod's `GAME_FISTS`, fist.rs): the controllers' triggers are the
             // fists; a real pad's stay its own. (0.5.24) A punch is X for the game.
             if !driving && !menu_now && !paused && !chute && crate::fist::wanted() {

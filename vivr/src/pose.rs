@@ -5447,6 +5447,8 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
     crate::magazine::posed(now, left, gun);
     // Both hands as placed now, for what they pick up (grab.rs).
     if wrote && crate::grab::live() {
+        // (Where they are drawn: what they take is in the world.)
+        let drawn = crate::bodysize::factor();
         crate::grab::hands(
             now,
             [0, 1].map(|k: usize| {
@@ -5456,7 +5458,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                     crate::grab::Drawn {
                         bone,
                         q: x.q,
-                        at: x.t,
+                        at: x.t * drawn,
                         along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
                         thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
                     }
@@ -7155,7 +7157,8 @@ pub fn set_goals(now_us: u64, at: [Option<Vec3>; 2], turn: [Option<(Vec3, Vec3)>
         mode: LIVE,
         time_us: now_us,
         on: at.map(|v| u32::from(v.is_some_and(|v| v.is_finite()))),
-        at: at.map(p),
+        // The skeleton's own place for the drawn wrist to be there (bodysize.rs).
+        at: at.map(|v| p(v.map(crate::bodysize::goal))),
         turn: turn.map(|t| u32::from(t.is_some())),
         along: turn.map(|t| p(t.map(|t| t.0))),
         thumb: turn.map(|t| p(t.map(|t| t.1))),
@@ -9186,6 +9189,9 @@ unsafe fn gh_entity(now: u64, weapon: usize, rows: &[Vec3; 3], place: Vec3, db: 
     let since_draw = now.saturating_sub(GH_WEAPON_US.load(Ordering::Relaxed));
     let shot_us = GH.with(|s| s.shot_us);
     let on_shot = shot_us != 0 && now.saturating_sub(shot_us) < GH_AFTER_SHOT_US;
+    if since_draw >= GH_AFTER_DRAW_US && !on_shot && p.length() < GK_NEAR_M {
+        crate::bodysize::weapon(hash, k.q, bt, pos);
+    }
     let bone_x = rotate(k.q, Vec3::new(1.0, 0.0, 0.0));
     // Away from where it sat on the kept bone (agarre10: 3 cm or 5 deg), any time.
     let sat = GE.with(|all| {
@@ -9390,6 +9396,7 @@ pub fn unload() {
     RECORD.release();
     crate::magazine::unload();
     crate::grab::unload();
+    crate::strike::unload();
     let page = STUB.load(Ordering::Acquire);
     let orig = ORIGINAL.load(Ordering::Acquire);
     if page != 0 && orig != 0 {

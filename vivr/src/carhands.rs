@@ -348,7 +348,11 @@ pub unsafe fn look(
         return None;
     }
     let first = LOOKED_US.swap(now_us.max(1), Ordering::Relaxed) == 0;
-    if !crate::grab::there(&KNOWN, &[BONE_INDEX, BONE_AT, BONE_TURN]) {
+    if !crate::grab::there(
+        &[BONE_INDEX, BONE_AT, BONE_TURN],
+        &KNOWN,
+        "the hands in a car stay the game's",
+    ) {
         return None;
     }
     let bone = NAMES.iter().find_map(|name| {

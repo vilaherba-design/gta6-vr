@@ -75,6 +75,8 @@ mod arsenal;
 mod barrels;
 mod blade;
 mod body;
+mod bodysize;
+mod bump;
 mod cadence;
 mod camfind;
 mod car;
@@ -94,14 +96,18 @@ mod handback;
 mod hands;
 mod head;
 mod holster;
+mod horn;
 mod kick;
+mod lamps;
 mod lead;
 mod lens;
+mod limp;
 mod lookback;
 mod magazine;
 mod memok;
 mod offhand;
 mod pedask;
+mod people;
 mod phone;
 mod pose;
 mod postfx;
@@ -122,6 +128,8 @@ mod snap;
 mod spread;
 mod stock;
 mod strafe;
+mod strike;
+mod swim;
 mod synced;
 mod throw;
 mod twohand;
@@ -313,6 +321,8 @@ static LEAD_HOOK: AtomicBool = AtomicBool::new(false);
 /// The hook of the view's shape was asked for (viewport.rs, 0.9.190).
 static SHAPE_HOOK: AtomicBool = AtomicBool::new(false);
 static LENS_HOOKS: AtomicBool = AtomicBool::new(false);
+/// Whether the lamps' detour was tried (lamps.rs).
+static LAMPS_HOOK: AtomicBool = AtomicBool::new(false);
 static SCREEN_HOOK: AtomicBool = AtomicBool::new(false);
 /// 0.9.158: when the script last said the body may turn to the view (us; 0: it may not).
 static TURN_OK_US: AtomicU64 = AtomicU64::new(0);
@@ -842,6 +852,8 @@ const GAME_ROOM_STEP: u32 = 1 << 7;
 /// fingers.rs) and presses RT for a moment when a hand with its trigger held swings fast (a
 /// punch), with a buzz in that controller. LT goes to the game as ever (talk, pick up, aim).
 const GAME_FISTS: u32 = 1 << 9;
+// 0.9.230 (host 0.5.130): `GAME_FISTS` with `GAME_AT_WHEEL` (car.rs), which never go together
+// otherwise: the mod itself hits with the fists (strike.rs), and the host presses nothing for them.
 /// 0.9.204 (host 0.5.111): with `GAME_NO_FIRE` (action.rs) as well, the hand is not empty but holds
 /// a knife or a bat (blade.rs): the right hand alone swings it, and nothing is a fist.
 /// (An older host takes both for fists that swing: the right one hits just the same.)
@@ -1000,6 +1012,11 @@ impl GameLink {
             | if seated { GAME_IN_VEHICLE } else { 0 }
             | if on_foot { GAME_ON_FOOT } else { 0 }
             | if on_foot && fists { GAME_FISTS } else { 0 }
+            | if on_foot && fists && strike::hits(now_us) {
+                car::GAME_AT_WHEEL
+            } else {
+                0
+            }
             | if on_foot && blade { GAME_BLADE } else { 0 }
             | if phone { GAME_PHONE } else { 0 }
             | if phone && on_foot && pedask::HELD_UP.just_no() {
@@ -1023,12 +1040,15 @@ impl GameLink {
             | holster::flags(viper_rt::sys::now_us())
             | grab::flags()
             | food::flags(viper_rt::sys::now_us())
+            | strike::flags(now_us)
+            | horn::flags(now_us, seated && !on_foot)
             | kick::flags()
             | action::flags(now_us)
             | twohand::flags(now_us)
             | ride::flags(now_us)
             | wheel::flags()
-            | car::flags(now_us);
+            // (Just out of a car the wheel's word may linger: with the fists it means another thing.)
+            | if on_foot { 0 } else { car::flags(now_us) };
         let strafe = strafe
             | if car::fading(viper_rt::sys::now_us()) {
                 GAME_FADE
@@ -2516,6 +2536,11 @@ struct Frame {
     /// The hands' swings for what they carry (grab.rs).
     grab_arms: [throw::Arm; 2],
     climb_hands: [Option<(f32, f32)>; 2],
+    /// Swimming with the arms (swim.rs), and the hands in the room and how the head is turned for it.
+    swim: swim::Swim,
+    swim_hands: Option<([Option<[f32; 3]>; 2], [f32; 4])>,
+    /// A hand on the middle of the steering wheel (horn.rs).
+    horn: horn::Horn,
     sim_move_neck: [f32; 3],
     sim_move_yaw: f32,
     /// When the head was last updated (microseconds), for the simulated head's step.
@@ -2840,6 +2865,9 @@ impl Frame {
             arm: throw::Arm::new(),
             grab_arms: [throw::Arm::new(), throw::Arm::new()],
             climb_hands: [None; 2],
+            swim: swim::Swim::new(),
+            swim_hands: None,
+            horn: horn::Horn::new(),
             sim_move_neck: [0.0; 3],
             sim_move_yaw: 0.0,
             last_us: 0,
@@ -4123,6 +4151,25 @@ impl Frame {
             } else {
                 self.climb.leave();
             }
+            // In the water the arms swim (swim.rs), with the same push.
+            let hands = core::mem::take(&mut self.swim_hands);
+            let swims = swim::on() && !ladder && pedask::SWIMMING.yes(now_us);
+            if swims && cfg.arms && !vrmenu::is_open() {
+                let push = hands.and_then(|(h, head)| self.swim.step(now_us, h, head));
+                swim::told(hands.is_some(), push.is_some());
+                if let Some(y) = push {
+                    self.game.step = Some(roomstep::to_xinput([0.0, y]));
+                }
+            } else {
+                self.swim.leave();
+            }
+            // Who is run into staggers (bump.rs), while the player just moves about on foot.
+            if bump::on() {
+                let fallen = self.follower.fallen(ARMS_FALL_STREAK);
+                let free = t.on_foot && !fallen && !ladder && !swims && !scene::live();
+                let free = free && pedask::ROAMING.yes(now_us) && !vrmenu::is_open();
+                bump::may(now_us, free, !t.armed);
+            }
         }
         let seated = self
             .target
@@ -4222,6 +4269,48 @@ impl Frame {
         )
     }
 
+    /// An open hand on the middle of the steering wheel (horn.rs). Both hands as [`Self::left_at_wheel`]
+    /// has the left one.
+    fn horn_hands(&mut self, now_us: u64, t: Target, hands: Option<Hands>, pose: Option<Pose>) {
+        if !horn::on() || !t.drives || vrmenu::is_open() {
+            return;
+        }
+        let (Some(h), Some(p), Some(b)) = (
+            hands,
+            pose.filter(|p| p.flags & FLAG_POSITION != 0),
+            self.veh_frame,
+        ) else {
+            return;
+        };
+        let scale = self.scales().1;
+        let lean = if self.config.head_position && self.verify.ok() {
+            self.car_lean
+        } else {
+            Vec3::new(0.0, 0.0, 0.0)
+        };
+        // SAFETY: inside the hook; `t.ped` is the local player's ped right now.
+        let axes = unsafe { viper_rt::engine::basis(t.ped) };
+        let seat = |v: Vec3| car::on_seat(b, axes, v);
+        let eyes = self.applied_off.unwrap_or(t.base);
+        let off = eyes + self.duck_off();
+        let steers = self.hands.steers();
+        let tune = self.config.hand_tune;
+        let both = [0, 1].map(|k| {
+            let at = h.pos[k]?;
+            let from_head = [at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]];
+            let v = turn(-self.center_yaw, xr_to_game(from_head)) * scale;
+            let (along, _) = grip_directions(h.rot[k]?, k == 1, tune)?;
+            Some(horn::Hand {
+                palm: off + seat(lean + v),
+                along: seat(turn(-self.center_yaw, xr_to_game(along))),
+                grip: h.buttons[k]?.grip,
+                // (In a vehicle the game's gun is in the left hand.)
+                free: k == 1 || !steers && !t.armed,
+            })
+        });
+        self.horn.hands(now_us, eyes, both);
+    }
+
     /// For the log: where the left grip closes in a vehicle, and what it takes there.
     fn left_grips(&mut self, at: Option<Vec3>) {
         let steers = self.hands.steers();
@@ -4280,6 +4369,11 @@ impl Frame {
         let own = self.car_hands(now_us, t);
         let eased = self.car_ease.step(own, now_us);
         let mine = own != [carhands::Whose::Game; 2];
+        // Before the pause below: who swims flat counts as fallen there.
+        if swim::on() && pedask::SWIMMING.yes(now_us) {
+            let hands = self.hands.read(now_us / 1000);
+            self.swim_hands = hands.zip(pose).map(|(h, p)| (h.pos, p.orient));
+        }
         match arm_pause(
             t.on_foot,
             t.armed,
@@ -4290,6 +4384,7 @@ impl Frame {
             ArmPause::Vehicle => {
                 let hands = self.hands.read(now_us / 1000);
                 self.left_at_wheel(now_us, t, hands, pose);
+                self.horn_hands(now_us, t, hands, pose);
                 holster::in_car(now_us, self.car_hand(now_us, t, hands));
                 self.arm_paused[0] += 1;
                 pose::set_goals(now_us, [None; 2], [None; 2]);
@@ -4315,12 +4410,15 @@ impl Frame {
         if let Some(line) = unsafe { pose::prepare(t.ped) } {
             self.arm_note = Some(line);
         }
+        // SAFETY: as above.
+        unsafe { bodysize::see(t.ped, now_us) };
         let hands = self.hands.read(now_us / 1000);
         self.climb_hands = [0, 1].map(|k| {
             let h = hands.as_ref()?;
             Some((h.pos[k]?[1], h.buttons[k]?.grip))
         });
         self.left_at_wheel(now_us, t, hands, pose);
+        self.horn_hands(now_us, t, hands, pose);
         if core::mem::take(&mut self.hands.just_opened) {
             self.arm_note.get_or_insert_with(|| {
                 String::from("vr arms: shared hands block opened (host 0.3 or later)")
@@ -4359,9 +4457,26 @@ impl Frame {
                 Some(b) => car::in_frame(b, turn(-self.center_yaw, xr_to_game(v))),
                 None => headset_to_world(v, body_yaw, body_pitch, self.center_yaw),
             };
+            // Fists (strike.rs): empty hands on foot, with nothing else to do.
+            let fists = strike::on()
+                && cfg.fists
+                && cfg.arms
+                && t.on_foot
+                && !t.armed
+                && self.wheel == wheel::Phase::Off
+                && !vrmenu::is_open()
+                && !phone::out(now_us)
+                && !pedask::LADDER.yes(now_us)
+                && !pedask::SWIMMING.yes(now_us)
+                && !ride::chute(now_us)
+                && (!pedask::ROAMING.no(now_us) || strike::fights(now_us));
+            let mut from_eyes: [Option<Vec3>; 2] = [None; 2];
+            let mut may_hit = [false; 2];
             for (k, goal) in goals.iter_mut().enumerate() {
                 let Some(at) = h.pos[k] else { continue };
                 let grip = world([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+                from_eyes[k] = Some(grip);
+                may_hit[k] = fists && !grab::holds(k) && (k == 1 || !food::busy(now_us));
                 // Loose things (grab.rs): an empty hand with nothing else to do.
                 let free = grab::live()
                     && (self.wheel == wheel::Phase::Off || grab::holds(k))
@@ -4427,6 +4542,10 @@ impl Frame {
                     )
                 });
             }
+            if strike::on() {
+                let trigger = h.buttons.map(|b| b.map_or(0.0, |b| b.trigger));
+                strike::hands(now_us, may_hit, trigger, from_eyes, self.look);
+            }
             // The eye at a rifle's scope (scope.rs): only with a host that can show it.
             let sighted = scope::on()
                 && self.wheel == wheel::Phase::Off
@@ -4470,10 +4589,12 @@ impl Frame {
                 };
                 let [r, f, u] = axes;
                 let in_world = |v: Vec3| r * v.x + f * v.y + u * v.z;
+                // Told among the skeleton's bones: where they are drawn (bodysize.rs).
+                let drawn = bodysize::factor();
                 if t.on_foot && reload::is_on() && t.armed && magazine::wanted(now_us) {
                     marks[2] = twohand::reload_goal(now_us).map(|(at, gun, there)| {
                         place(
-                            in_world(at - eyes),
+                            in_world(at * drawn - eyes),
                             if gun { 0.032 } else { 0.045 },
                             u32::from(there),
                         )
@@ -4483,7 +4604,7 @@ impl Frame {
                 if let Some((at, there)) = twohand::act_goal(now_us).filter(|_| {
                     t.on_foot && t.armed && !magazine::empty() && !twohand::magazine(now_us).0
                 }) {
-                    marks[2] = Some(place(in_world(at - eyes), 0.032, u32::from(there)));
+                    marks[2] = Some(place(in_world(at * drawn - eyes), 0.032, u32::from(there)));
                 }
                 // SAFETY: as above.
                 let camera = unsafe { viper_rt::engine::position(t.ped) } + in_world(eyes);
@@ -6709,8 +6830,14 @@ fn register(m: &mut Mod) {
         f32_setting(m, "fingers_back_after", 0.0, 0.0, 600.0),
     );
     climb::set_on(bool_setting(m, "climb_hands", true));
+    swim::set_on(bool_setting(m, "swim_arms", false));
+    horn::set_on(bool_setting(m, "wheel_horn", false));
     gate::set_on(bool_setting(m, "early_wait", true));
     grab::set_on(bool_setting(m, "hand_grab", true));
+    grab::set_goods(bool_setting(m, "shelf_goods", false));
+    strike::set_on(bool_setting(m, "real_punches", false));
+    limp::set_on(bool_setting(m, "hand_people", false));
+    bump::set_on(bool_setting(m, "people_stagger", false));
     door::set_on(bool_setting(m, "hand_doors", true));
     guide::set_on(bool_setting(m, "guides", true));
     scope::set_on(bool_setting(m, "scope", true));
@@ -6739,6 +6866,8 @@ fn register(m: &mut Mod) {
     scene::set_shots(bool_setting(m, "shots_3d", true));
     carhands::set_on(bool_setting(m, "car_hands", true));
     scene::set_tilt(bool_setting(m, "scenes_tilt", false));
+    lamps::set_on(bool_setting(m, "steady_lamps", false));
+    bodysize::set_on(bool_setting(m, "drawn_size", false));
     scene::set_trace(bool_setting(m, "scene_trace", false));
     lookback::set_on(bool_setting(m, "look_back", true));
     wall::set_on(bool_setting(m, "eye_walls", true));
@@ -7691,6 +7820,7 @@ fn register(m: &mut Mod) {
         screen::unload();
         spread::unload();
         recoil::unload();
+        lamps::unload();
         probe::stop();
         // SAFETY: on the home thread; clears what a watch left on the threads.
         if let Some(note) = unsafe { watch::unload() } {
@@ -8214,6 +8344,8 @@ fn deactivate(g: &Game<'_>, shared: &Shared, unloading: bool) {
                 );
             }
             if was_on {
+                lamps::tell();
+                bodysize::tell();
                 viper::log!("vr strafe: {}", strafe::describe());
             }
             if let Some(lost) = lost {
@@ -8974,6 +9106,18 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         // SAFETY: a script run, the game's code as loaded.
         let how = unsafe { lens::install() };
         viper::log!("vr lens: {}; the game's code: {how}", lens::note());
+    }
+    // Lamps at the edges do not go off and on (lamps.rs): its detour, once it is wanted (larp-vr has
+    // its own).
+    if lamps::on() && !cfg.larpvr_view && !LAMPS_HOOK.swap(true, Ordering::AcqRel) {
+        // SAFETY: a script run, the game's code as loaded.
+        match unsafe { lamps::install() } {
+            Ok(how) => viper::log!("vr lamps: detour: {how}"),
+            Err(e) => {
+                viper::log!("vr lamps: detour NOT in: {e}: the game's lights are left alone");
+                let _ = g.notify("Steady lamps could not start (see the log)");
+            }
+        }
     }
     // A sharp picture while our camera has the screen (sharp.rs).
     sharp::keep(g, cfg.sharp && !lost_screen);

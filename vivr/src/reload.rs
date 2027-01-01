@@ -171,6 +171,9 @@ pub fn start(g: &Game<'_>) {
         }
         let _ = crate::throw::tick(g);
         let _ = crate::grab::tick(g);
+        let _ = crate::strike::tick(g);
+        let _ = crate::bump::tick(g);
+        let _ = crate::horn::tick(g);
         let _ = crate::food::tick(g);
         Ok(Flow::Continue)
     });
@@ -436,8 +439,15 @@ pub fn note() -> alloc::string::String {
         + &crate::handback::note()
         + &crate::spread::note()
         + &crate::recoil::note()
+        + &crate::lamps::note()
+        + &crate::bodysize::note()
         + &crate::throw::note()
         + &crate::grab::note()
+        + &crate::strike::note()
+        + &crate::limp::note()
+        + &crate::bump::note()
+        + &crate::horn::note()
+        + &crate::swim::note()
         + &crate::door::note()
         + &crate::guide::note()
         + &crate::food::note()
