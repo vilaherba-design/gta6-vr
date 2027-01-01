@@ -41,7 +41,7 @@ pub(crate) struct Config {
     pub square_margin: f32,
     /// (0.5.107) With `square_view` and pure alternate eyes made by `own_other_eye`: the game draws for
     /// each eye only what that eye sees (an eye sees further out than towards the nose, and
-    /// further down than up). Needs vivr 0.9.203.
+    /// further down than up). Needs vivr 0.9.212.
     pub lens_view: bool,
     /// (0.5.52) In a turn of the head to a side, wider still: by what the head turns in this long
     /// (ms, about what a picture takes to the eyes). 0: never.
@@ -58,6 +58,9 @@ pub(crate) struct Config {
     pub screen_width: f32,
     /// The head pose given to the game is predicted this many ms past the next displayed frame.
     pub predict_ms: f32,
+    /// (0.5.123) The hands given to the game are where they are expected when the picture is shown, for
+    /// this share of the pictures' measured delay (0: where they are now).
+    pub hands_ahead: f32,
     /// A line of counters in the log every 10 s.
     pub stats: bool,
     /// Ctrl+Alt+PageUp/PageDown (delay), Left/Right (size), Home (screen in front again),
@@ -123,6 +126,8 @@ pub(crate) struct Config {
     pub left_grip: bool,
     /// On foot the controllers' B is the game's L3+R3 (bullet time) instead of B (crouch).
     pub b_bullet_time: bool,
+    /// (0.5.155) The easy layout (padmap.rs `Easy`): what is used most needs no press and tilt at once.
+    pub easy_controls: bool,
     /// With the phone out the controllers' right stick is the direction pad and B is B (back).
     pub phone_stick: bool,
     /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
@@ -135,6 +140,8 @@ pub(crate) struct Config {
     pub wheel_two_hands: bool,
     /// (0.5.48) On foot the left grip held on, with nothing to take, opens the weapon wheel.
     pub grip_wheel: bool,
+    /// (0.5.151) The right controller points at the game's own menus with a laser.
+    pub menu_laser: bool,
     /// Where the controllers' left stick walks to on foot (`move_dir` / `direccion_paso`).
     pub move_dir: MoveDir,
     /// A picture for each eye, made from the game's picture and its depth (needs DLSS as the
@@ -251,6 +258,7 @@ impl Config {
         screen_distance: 2.2,
         screen_width: 3.2,
         predict_ms: 0.0,
+        hands_ahead: 0.0,
         stats: true,
         hotkeys: true,
         controllers: true,
@@ -275,11 +283,13 @@ impl Config {
         right_grip: true,
         left_grip: true,
         b_bullet_time: true,
+        easy_controls: true,
         phone_stick: true,
         stick_drive: true,
         wheel_hand: true,
         wheel_two_hands: true,
         grip_wheel: true,
+        menu_laser: false,
         move_dir: MoveDir::Hand,
         stereo: false,
         stereo_strength: 1.0,
@@ -445,6 +455,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "screen_width" => parse_f32(v, 0.5, 20.0)
                 .map(|x| c.screen_width = x)
                 .is_some(),
+            "hands_ahead" => parse_f32(v, 0.0, 1.0).map(|x| c.hands_ahead = x).is_some(),
             "predict_ms" => parse_f32(v, 0.0, 200.0).map(|x| c.predict_ms = x).is_some(),
             "stats" => parse_bool(v).map(|x| c.stats = x).is_some(),
             "hotkeys" => parse_bool(v).map(|x| c.hotkeys = x).is_some(),
@@ -534,12 +545,16 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "b_bullet_time" | "b_tiempo_bala" => {
                 parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
             }
+            "easy_controls" | "controles_faciles" => {
+                parse_bool(v).map(|x| c.easy_controls = x).is_some()
+            }
             "phone_stick" | "palanca_movil" => parse_bool(v).map(|x| c.phone_stick = x).is_some(),
             "wheel_hand" | "volante_mano" => parse_bool(v).map(|x| c.wheel_hand = x).is_some(),
             "wheel_two_hands" | "volante_dos_manos" => {
                 parse_bool(v).map(|x| c.wheel_two_hands = x).is_some()
             }
             "grip_wheel" | "rueda_agarre" => parse_bool(v).map(|x| c.grip_wheel = x).is_some(),
+            "menu_laser" => parse_bool(v).map(|x| c.menu_laser = x).is_some(),
             "stick_drive" | "conducir_palanca" => {
                 parse_bool(v).map(|x| c.stick_drive = x).is_some()
             }
@@ -690,7 +705,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} phone_stick={} stick_drive={} wheel_hand={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} easy_controls={} phone_stick={} stick_drive={} wheel_hand={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
         if stamp.is_some() { "vivr_host.toml" } else { "defaults, no vivr_host.toml" },
         c.enabled,
         c.mode,
@@ -710,6 +725,7 @@ pub(crate) fn load(first: bool) {
         c.right_grip,
         c.left_grip,
         c.b_bullet_time,
+        c.easy_controls,
         c.phone_stick,
         c.stick_drive,
         c.wheel_hand,
@@ -747,6 +763,7 @@ pub(crate) fn load(first: bool) {
         c.square_turn_ms
     );
     crate::log!("settings (0.5.107): lens_view={}", c.lens_view);
+    crate::log!("settings (0.5.123): hands_ahead={}", c.hands_ahead);
     crate::log!("settings (0.5.60): dlss_per_eye={}", c.dlss_per_eye);
     crate::log!(
         "settings (0.5.112): dlss_center={} dlss_center_edges={} dlss_center_show={} dlss_timing={}",
@@ -800,6 +817,8 @@ mod tests {
         assert!(c.puredark && (c.puredark_baseline - 0.064).abs() < 1e-6 && bad.is_empty());
         assert!(parse("own_other_eye = true\n").0.own_other_eye && !parse("").0.own_other_eye);
         assert!(parse("lens_view = true\n").0.lens_view && !parse("").0.lens_view);
+        assert_eq!(parse("").0.hands_ahead, 0.0);
+        assert_eq!(parse("hands_ahead = 0.8\n").0.hands_ahead, 0.8);
         assert!(parse("dlss_per_eye = true\n").0.dlss_per_eye && !parse("").0.dlss_per_eye);
         let center = |v: &str| parse(&format!("dlss_center = {v}\n")).0.dlss_center;
         assert_eq!(

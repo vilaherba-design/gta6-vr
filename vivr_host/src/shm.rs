@@ -79,6 +79,8 @@ pub(crate) const GAME_ON_FOOT: u32 = 1 << 5;
 pub(crate) const GAME_ROOM_STEP: u32 = 1 << 7;
 /// VRG1 flag (mod 0.9.127, car.rs): VR is on, the player sits in a vehicle and the mod's menu is
 /// closed: the controllers drive with the left stick, the right hand aims and shoots (pad.rs).
+/// (0.5.152, vivr 0.9.247) With `GAME_ON_FOOT`, which never goes with it otherwise: a hand let go of
+/// what it throws, and the trigger is pulled for it (fist.rs `throws`).
 pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
 /// (vivr 0.9.180) The mod says `GAME_IN_VEHICLE` itself: without it the player is in none.
 pub(crate) const GAME_SEAT_TOLD: u32 = 1 << 25;
@@ -86,6 +88,8 @@ pub(crate) const GAME_SEAT_TOLD: u32 = 1 << 25;
 /// menu closed: the triggers make fists, a fast swing of a closed hand is a punch (RT).
 /// (0.5.111, vivr 0.9.204, blade.rs) Together with `GAME_NO_FIRE`: a knife or a bat in the right
 /// hand, which alone swings then.
+/// (0.5.130, vivr 0.9.230) With `GAME_AT_WHEEL` the mod itself hits with them (its `real_punches`);
+/// with `GAME_IN_VEHICLE` it is the horn (its `wheel_horn`).
 pub(crate) const GAME_FISTS: u32 = 1 << 9;
 /// VRG1 flag (mod 0.9.164): the player has the phone out: the controllers' right stick is the
 /// direction pad (what the phone is moved with) and B stays B (back).
@@ -186,9 +190,18 @@ pub(crate) fn create() -> bool {
         if !crate::marks::has_block() {
             let m = map(w!("Local\\VivrMarks1"), crate::marks::SIZE);
             if m != 0 {
-                wr32(m, 4, 2); // 2: kind 2, a scope, is shown (0.5.47)
+                wr32(m, 4, 3); // 2: kind 2, a scope, is shown (0.5.47); 3: kind 3, the aim dot (0.5.127)
                 wr32(m, 0, crate::marks::MAGIC);
                 crate::marks::set_block(m);
+            }
+        }
+        // (0.5.151) The laser on the game's menus (laser.rs): an extra too.
+        if !crate::laser::has_block() {
+            let m = map(w!("Local\\VivrLaser1"), crate::laser::SIZE);
+            if m != 0 {
+                wr32(m, 4, 1);
+                wr32(m, 0, crate::laser::MAGIC);
+                crate::laser::set_block(m);
             }
         }
         // The hands' block is an extra: the head works without it.

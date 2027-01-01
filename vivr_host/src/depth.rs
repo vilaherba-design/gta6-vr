@@ -220,6 +220,10 @@ unsafe extern "system" fn hook_evaluate<const I: usize>(
     if list.is_null() || params.is_null() {
         return orig(list, handle, params, callback);
     }
+    // (0.5.118) Before anything reads its jitter.
+    guarded("the DLSS hook (lens_view)", || {
+        crate::lensjitter::before_evaluate(params);
+    });
     // The frame this upscaling is of: the same for the depth's copy and for the eye's DLSS.
     let mut frame = crate::shm::game_frame();
     guarded("the DLSS hook (the frame's view)", || {

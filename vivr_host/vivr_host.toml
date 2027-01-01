@@ -39,8 +39,13 @@ square_turn_ms = 80
 
 # (Test) The game draws for each eye only what that eye sees: an eye sees further out than towards the
 # nose, and further down than up. About a quarter more detail across with the same pixels, and nothing
-# cut. The outer edge of each eye is then new in every second picture only. It needs square_view,
-# stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.203 or later.
+# cut. The outer edge of each eye is then new in every second picture only. So what is
+# close and moves fast there could look cut or broken; since the host 0.5.126 a rifle does so no more than with
+# this off, and somebody who passes close in a cutscene a little more. No gain in frames a second. It needs square_view,
+# stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.212 or later (with
+# 0.9.203 to 0.9.211 things at the nose side of the view come and go; not seen again with 0.9.212, with a
+# simulated headset). Before the host 0.5.118, vodka-continued turned its raw reflections off some seconds
+# after this came on, until the game was closed.
 lens_view = false
 
 # true if the game's field of view number turns out to be the horizontal one.
@@ -52,6 +57,12 @@ screen_width = 3.84
 
 # Predict the pose given to the game (milliseconds). 0 = no prediction.
 predict_ms = 0
+
+# (Test) The picture shows your hands where the controllers were some hundredths of a second before. With this
+# the game gets them where the headset expects them when the picture is shown: this share of the pictures'
+# own delay (0 = off, 1 = all of it, 0.07 s at most). Near 1 a hand that stops short can go past its place for
+# a moment. A hand that hardly moves is left as it is, so the aim does not tremble more. Not tested in the game.
+hands_ahead = 0
 
 # A line of counters in vivr_host.log every 10 seconds.
 stats = true
@@ -158,15 +169,28 @@ fps_lock = "off"
 #   Grips (side buttons)              = LB / RB (see right_grip / left_grip)
 #   A B (right hand), X Y (left)      = A B X Y
 #   Left stick click                  = L3
-#   Right stick quick click           = R3
+#   Right stick quick click           = R3 (see easy_controls)
 #   Menu button (left hand)           = Start
 #   Right stick pressed in and tilted = d-pad (up, down, left, right)
-#   Right stick pressed + menu button = View (Back)
+#   (The pad's View has no button: the game's map opens from the pause menu.)
 #   Left grip held on foot            = LB (weapon wheel; see grip_wheel)
 #   Right stick pressed + right grip  = RB (take cover)
 #   Left trigger + right grip, unarmed = grab the person in front of you
 #   B = bullet time (L3+R3); no button crouches
 controllers = true
+
+# What is used most, with no press and tilt at once:
+#   Right stick pushed up, not pressed = phone (d-pad up), as you let go; pushed for half a second,
+#                                        d-pad up held on
+#   Right stick click                  = radar (d-pad down); held on, the markers in the world.
+#                                        While aiming on foot it is still R3
+#   B on foot                          = bullet time when you let go (crouched by the game: stand
+#                                        up); held on, take or leave cover (RB)
+#   Both sticks pressed in and let go  = bullet time too, as the game's prompt shows it
+#                                        (held for half a second: the VR menu)
+# The ways above go on working too. false = only those: B acts as you press it, and the right
+# stick's click is R3 everywhere.
+easy_controls = true
 
 # Stick dead zone (0 to 0.5). Raise it if the character walks by itself.
 dead_zone = 0.12
@@ -181,6 +205,9 @@ phone_stick = true
 # On foot, the left grip held with nothing to take opens the weapon wheel. false = only with the
 # right stick pressed in.
 grip_wheel = true
+# The right controller points at the game's own menus (the pause menu) with a laser: what it is on is
+# chosen, and the trigger is A. Being tested; it needs the mod 0.9.247 or later.
+menu_laser = false
 # In a vehicle, the right grip takes hold of the wheel and your hand turns it.
 wheel_hand = true
 # In a car the left grip takes the wheel too when that hand is at the wheel; anywhere else it draws

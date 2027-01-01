@@ -65,6 +65,10 @@ fn the_made_eye_sees_what_it_should() {
             [0.008, 0.0, 0.004]
         }
     };
+    // Somebody who passes by `far` away (where their middle is at time 0 and 1, if anybody is there).
+    let passer = std::cell::Cell::new(None::<[f64; 2]>);
+    let far = std::cell::Cell::new(1.1);
+    let passes = |p: &[f64; 3]| passer.get().is_some() && (p[1] - far.get()).abs() < 1e-6;
     let tan = (99f64.to_radians() * 0.5).tan();
     // What is seen at a place of the picture (0 to 1): the point, and whether it is the board's.
     let hit = |k: usize, c: &Cam, at: [f64; 2]| -> ([f64; 3], bool) {
@@ -97,6 +101,14 @@ fn the_made_eye_sees_what_it_should() {
         if (near[0] - by[0]).abs() < 0.1 && (near[2] - 1.66 - by[2]).abs() < 0.12 {
             (near, true)
         } else {
+            let there = on(far.get());
+            if let Some(middle) = passer.get() {
+                if (there[0] - middle[k]).abs() < 0.2 * far.get()
+                    && (there[2] - 1.6).abs() < 0.5 * far.get()
+                {
+                    return (there, false);
+                }
+            }
             (on(6.0), false)
         }
     };
@@ -113,6 +125,9 @@ fn the_made_eye_sees_what_it_should() {
                 wave((p[0] - b[0]) * lines + p[1] * 40.0),
                 wave((p[2] - b[2]) * lines),
             ]
+        } else if passes(&p) {
+            let x = p[0] - passer.get().unwrap()[k];
+            [0.5, wave(x * 30.0) + 0.2, wave(p[2] * 30.0) - 0.2]
         } else {
             [0.1, wave(p[0] * 7.0), wave(p[2] * 7.0)]
         }
@@ -160,8 +175,12 @@ fn the_made_eye_sees_what_it_should() {
             for x in 0..RW {
                 let (p, near) = hit(1, now, centre(x, y, RW, RH, JITTER[1]));
                 let (a, b) = (board(1), board(0));
-                let old: [f64; 3] =
+                let mut old: [f64; 3] =
                     std::array::from_fn(|i| p[i] + if near { b[i] - a[i] } else { 0.0 });
+                if passes(&p) {
+                    let [was, is] = passer.get().unwrap();
+                    old[0] += was - is;
+                }
                 let (at, was) = (seen(now, p).0, seen(then, old).0);
                 for (i, n) in [RW, RH].into_iter().enumerate() {
                     out.extend(half(((was[i] - at[i]) * n as f64 / 2.0) as f32).to_le_bytes());
@@ -171,6 +190,7 @@ fn the_made_eye_sees_what_it_should() {
         out
     };
 
+    let _turn = crate::render::tests::one_software_device();
     // SAFETY: Direct3D 12 calls on objects made here.
     unsafe {
         LoadLibraryW(w!("d3d12.dll")).unwrap();
@@ -319,6 +339,7 @@ fn the_made_eye_sees_what_it_should() {
             };
             let judge = |fresh: &Frame, old: Option<&Frame>| judge_after(None, fresh, old);
             if lens != 0.0 {
+                let mut unseen = 0;
                 // (With the motion that leads to the last picture, and by the cameras alone.)
                 for (old, most) in [(&old, W * H / 100), (&older, W * H / 50)] {
                     let (wrong, _, _, ghosts) = judge(&fresh, Some(old));
@@ -330,12 +351,46 @@ fn the_made_eye_sees_what_it_should() {
                         .count();
                     assert!(never * 50 < W * H, "{never} never seen");
                     let wrong = wrong.saturating_sub(never);
+                    unseen = never;
                     assert_eq!(ghosts, 0);
                     assert!(
                         wrong < most,
                         "{wrong} pixels wrong with a view for each eye"
                     );
                 }
+                // Somebody who passes by close, cut by the edge of the frame's view: the rest of them is in
+                // this eye's last picture, and has moved since. Out of the frame's view, and into it.
+                let side = if eye == 1 { 1.0 } else { -1.0 };
+                for (off, by) in [(1.1, 0.05), (1.1, -0.05), (0.45, 0.03), (0.45, -0.03)] {
+                    far.set(off);
+                    // (Where the frame's view ends that far off.)
+                    let border = (0..W * 4)
+                        .map(|i| hit(1, &want, [i as f64 / (W * 4) as f64, 0.4]).0)
+                        .map(|p| {
+                            let t = (far.get() - f64::from(want.m[13]))
+                                / (p[1] - f64::from(want.m[13]));
+                            f64::from(want.m[12]) + (p[0] - f64::from(want.m[12])) * t
+                        })
+                        .filter(|x| {
+                            let at = seen(&now, [*x, far.get(), 1.7]).0[0];
+                            (0.0..1.0).contains(&at)
+                        })
+                        .fold(0.0, |a: f64, x| if x * side > a * side { x } else { a });
+                    let at = border - side * 0.05 * off;
+                    passer.set(Some([at - side * by, at]));
+                    *truth.borrow_mut() = picture(1, &want);
+                    let fresh = frame(1, &now, Some(motion_of(&now, &then)), 8);
+                    let old = frame(0, &then, None, 7);
+                    let (wrong, ..) = judge(&fresh, Some(&old));
+                    println!("eye {eye}: somebody passes by {by} at {at:.2}, {off} m away: {wrong} wrong, {unseen} never seen");
+                    // (Placed as if it stood still: 4300 to 7400.)
+                    assert!(
+                        wrong < W * H / 80,
+                        "{wrong} pixels wrong with somebody who passes by"
+                    );
+                    passer.set(None);
+                }
+                *truth.borrow_mut() = picture(1, &want);
                 continue;
             }
             let (wrong, hidden, hidden_wrong, ghosts) = judge(&fresh, Some(&old));
@@ -485,6 +540,7 @@ fn kept_frames() {
             let small = |format, data: &[u8]| upload(&device, &queue, rw, rh, format, data);
             let two = |name: &str| -> [f32; 2] { k.numbers(name)[..2].try_into().unwrap() };
             let eye = size("\neye");
+            let shift = [k.number("\nshift_x"), k.number("\nshift_y")];
             Frame {
                 tex: upload(&device, &queue, w, h, format, &k.color),
                 slot: 0,
@@ -518,10 +574,10 @@ fn kept_frames() {
                     pose_seq: 0,
                     m: k.numbers(" m:").try_into().unwrap(),
                     aspect: k.number("aspect:"),
-                    shift: [0.0; 2],
+                    shift,
                 }),
                 aspect: k.number("\naspect"),
-                shift: [0.0; 2],
+                shift,
             }
         };
         for (now, then) in [("b", "a"), ("a", "b"), ("c", "b")] {

@@ -17,6 +17,9 @@
 //! VIper's settings (`mods\viper_vr\settings.toml`, which wins over viper_vr.toml at the next
 //! start), so the 4096-byte limit of `viper_vr.toml` is not touched.
 //!
+//! The texts are written here in English; `spanish.rs` has each of them in Spanish, shown when
+//! Windows is in Spanish. A new row needs its line there too (a test looks for it).
+//!
 //! Input is read on every hook call (any thread, lock-free but for a try-lock) and queued; the
 //! menu itself (its state, the movie, the files) lives on VIper's home thread, in a timer.
 
@@ -27,6 +30,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use viper::{Chord, Flow, Game, Key, Mod, Movie, MovieArg};
 
+use crate::spanish::{self, t};
 use crate::{adjust, Locked, Shared, FRAME};
 
 /// VIper's menu movie (GPL-3.0, from VIper's `crates/viper/menu`): `root.viper_set` /
@@ -73,6 +77,8 @@ enum Act {
     /// The weapon in the hand back as the game holds it (adjust.rs).
     Unadjust,
     Close,
+    /// Closes the game, through the host (`vivr_host_exit`), at the second press.
+    Exit,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -191,11 +197,41 @@ static MAIN: &[Item] = &[
         "Two hands, aim dot, kick, reloading and throwing by hand.",
     ),
     page("Game", 4, "Sharp picture, sidestep, body turn."),
+    page(
+        "Being tested",
+        10,
+        "New things to try, not sure yet. All of them come turned off.",
+    ),
+    act(
+        "Exit game",
+        Act::Exit,
+        "Closes the game as it is: save first. Press A, then A again.",
+    ),
     act(
         "Close",
         Act::Close,
         "Closes the menu (also B or Ctrl+Alt+M). Everything is saved at once.",
     ),
+];
+
+/// What waits for its test in the game, all of it off by default.
+static TESTING: &[Item] = &[
+    flag("Steady lamps", "steady_lamps", M, false,
+        "Lamps at the edge of the view no longer go off and on by themselves. May cost some smoothness."),
+    flag("Hands at real size", "drawn_size", M, false,
+        "The game draws the characters a little larger or smaller than their skeletons. This puts the hands right on your controllers (2 to 4 cm)."),
+    flag("Real punches", "real_punches", M, false,
+        "A fist hurts whoever it touches, where it touches them; an open hand pushes them; both fists before your face stop blows."),
+    flag("Drag people by hand", "hand_people", M, false,
+        "Close an empty hand's grip on somebody who lies there to take hold of them and drag them; let go in a swing to throw them."),
+    flag("People stagger", "people_stagger", M, false,
+        "A passer-by you run into is pushed away, harder the faster you were."),
+    flag("Goods off shelves", "shelf_goods", M, false,
+        "Hands also take the small things a shop keeps on its shelves; what stands on them comes down too. It needs picking things up to be on."),
+    flag("Swim with your arms", "swim_arms", M, false,
+        "In the water, push back with your hands to swim the way you look. The stick works as ever."),
+    flag("Horn on the wheel", "wheel_horn", M, false,
+        "Push the middle of the steering wheel with an open hand to sound the horn (as the left stick's click: nitrous in a car that has it)."),
 ];
 
 static PICTURE: &[Item] = &[
@@ -465,6 +501,7 @@ fn page_items(n: u8) -> &'static [Item] {
         7 => RELOADING,
         8 => ADJUST,
         9 => HOLDING,
+        10 => TESTING,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -484,6 +521,7 @@ fn page_title(n: u8) -> &'static str {
         7 => "Reloading",
         8 => "Weapon in hand",
         9 => "Holding them",
+        10 => "Being tested",
         _ => "VR",
     }
 }
@@ -545,7 +583,7 @@ fn fmt_num(v: f32, dec: u8, comma: bool) -> String {
 /// What the row shows on its right.
 fn shown(item: &Item, v: f32) -> String {
     match item.kind {
-        Kind::Num { min, .. } if v < min - 1e-4 => String::from("not calibrated ›"),
+        Kind::Num { min, .. } if v < min - 1e-4 => String::from(t("not calibrated ›")),
         Kind::Num {
             dec,
             unit,
@@ -560,13 +598,13 @@ fn shown(item: &Item, v: f32) -> String {
             } else {
                 " "
             };
-            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, false))
+            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, spanish::on()))
         }
         Kind::Choice(list) => {
             let i = choice_index(list, v);
             let left = if i > 0 { "‹ " } else { "  " };
             let right = if i + 1 < list.len() { " ›" } else { "  " };
-            alloc::format!("{left}{}{right}", list[i].0)
+            alloc::format!("{left}{}{right}", t(list[i].0))
         }
         _ => String::new(),
     }
@@ -1178,7 +1216,7 @@ fn visible_rows(size: f32) -> usize {
     } else if size >= 1.3 {
         6
     } else {
-        10
+        11
     }
 }
 
@@ -1239,6 +1277,12 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "break_open" => b(crate::barrels::on()),
         "gun_fingers" => b(crate::fingers::gun_poses()),
         "climb_hands" => b(crate::climb::on()),
+        "real_punches" => b(crate::strike::on()),
+        "hand_people" => b(crate::limp::on()),
+        "people_stagger" => b(crate::bump::on()),
+        "shelf_goods" => b(crate::grab::goods_on()),
+        "swim_arms" => b(crate::swim::on()),
+        "wheel_horn" => b(crate::horn::on()),
         "gun_rumble" => b(crate::kick::rumble()),
         "hand_throw" => b(crate::throw::on()),
         "hand_grab" => b(crate::grab::on()),
@@ -1248,6 +1292,8 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "scope_zoom" => crate::scope::zoom(),
         "wheel_3d" => b(crate::wheel::on()),
         "scenes_3d" => b(crate::scene::on()),
+        "steady_lamps" => b(crate::lamps::on()),
+        "drawn_size" => b(crate::bodysize::on()),
         "look_back" => b(crate::lookback::on()),
         "virtual_stock" => crate::stock::level() as f32,
         "body_food" => b(crate::food::on()),
@@ -1283,7 +1329,7 @@ fn adjust_weapon(g: &Game<'_>, change: Option<(usize, f32)>) {
         v[i] = x;
     }
     if !adjust::set(hash, v) {
-        let _ = g.notify("VR: no room to keep another weapon");
+        let _ = g.notify(t("VR: no room to keep another weapon"));
         return;
     }
     let key = alloc::format!("adj.{hash:08x}");
@@ -1352,6 +1398,18 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::barrels::set_on(on);
     } else if item.key == "seated" {
         crate::lead::set_seated(v != 0.0);
+    } else if item.key == "real_punches" {
+        crate::strike::set_on(on);
+    } else if item.key == "hand_people" {
+        crate::limp::set_on(on);
+    } else if item.key == "people_stagger" {
+        crate::bump::set_on(on);
+    } else if item.key == "shelf_goods" {
+        crate::grab::set_goods(on);
+    } else if item.key == "swim_arms" {
+        crate::swim::set_on(on);
+    } else if item.key == "wheel_horn" {
+        crate::horn::set_on(on);
     } else if item.key == "climb_hands" {
         crate::climb::set_on(on);
     } else if item.key == "gun_rumble" {
@@ -1362,6 +1420,15 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::wheel::set_on(on);
     } else if item.key == "scenes_3d" {
         crate::scene::set_on(on);
+    } else if item.key == "steady_lamps" {
+        crate::lamps::set_on(on);
+        if !on {
+            crate::lamps::tell();
+        }
+    } else if item.key == "drawn_size" {
+        // (What was seen until now goes to the log with the setting it was seen with.)
+        crate::bodysize::tell();
+        crate::bodysize::set_on(on);
     } else if item.key == "look_back" {
         crate::lookback::set_on(on);
     } else if item.key == "virtual_stock" {
@@ -1432,6 +1499,36 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
     }
 }
 
+/// Whether a press on "Exit game" at `now` confirms the first one (at `first`, 0: none), us: not so
+/// soon that the menu has not asked for it yet, nor so late that the first one is forgotten.
+fn confirms(first: u64, now: u64) -> bool {
+    first != 0 && (250_000..=8_000_000).contains(&now.saturating_sub(first))
+}
+
+/// Whether the first press (at `first`, 0: none) is too long ago to be confirmed, us.
+fn forgotten(first: u64, now: u64) -> bool {
+    first != 0 && now.saturating_sub(first) > 8_000_000
+}
+
+/// Asks the host to close the game (its export `vivr_host_exit`, exit.rs): it closes the game's
+/// window as its X would, and ends the program if that is not taken. `false`: no such host.
+/// From Synergistic's fork (see THIRD_PARTY.md).
+fn ask_host_exit() -> bool {
+    // SAFETY: looks an export up in a loaded DLL; the host's takes nothing and returns at once.
+    unsafe {
+        // `vivr_host.dll`, or the old name, as in `host_toml`.
+        let export = viper::host::resolve_proc("vivr_host.dll", "vivr_host_exit")
+            .or_else(|| viper::host::resolve_proc("viper_vr_host.dll", "vivr_host_exit"));
+        match export {
+            Some(p) => {
+                let f: unsafe extern "system" fn() -> u32 = core::mem::transmute(p);
+                f() != 0
+            }
+            None => false,
+        }
+    }
+}
+
 // --- The menu (home thread) ------------------------------------------------------------------------
 
 struct Menu {
@@ -1451,6 +1548,8 @@ struct Menu {
     calib_asked: bool,
     /// The weapon in the hand and its name, for its page.
     weapon: (u32, String),
+    /// When "Exit game" was pressed for the first time, us (0: it was not): see [`confirms`].
+    exit_armed: u64,
 }
 
 impl Menu {
@@ -1466,6 +1565,7 @@ impl Menu {
             placed: f32::NAN,
             calib_asked: false,
             weapon: (0, String::new()),
+            exit_armed: 0,
         }
     }
 
@@ -1475,7 +1575,7 @@ impl Menu {
 
     fn open(&mut self, g: &Game<'_>) {
         if self.failed {
-            let _ = g.notify("VR: the menu can't be shown (see vivr.log)");
+            let _ = g.notify(t("VR: the menu can't be shown (see vivr.log)"));
             return;
         }
         self.host_path = host_toml();
@@ -1489,6 +1589,7 @@ impl Menu {
             self.host_path.as_deref().unwrap_or("no host loaded")
         );
         self.stack = alloc::vec![(0, 0)];
+        self.exit_armed = 0;
         OPEN.store(true, Ordering::Relaxed);
     }
 
@@ -1529,7 +1630,7 @@ impl Menu {
                     viper::log!("vr menu: host {} = {word}", item.key);
                 } else {
                     viper::log!("vr menu: host {} = {word} NOT written to {path}", item.key);
-                    let _ = g.notify("VR: the headset setting could not be saved");
+                    let _ = g.notify(t("VR: the headset setting could not be saved"));
                 }
             }
         }
@@ -1542,6 +1643,11 @@ impl Menu {
         let items = page_items(page);
         let item = items[sel.min(items.len() - 1)];
         let count = items.len();
+        // "Exit game" asks twice: anything else in between takes the first press back.
+        let now = viper_rt::sys::now_us().max(1);
+        let exit_again = confirms(core::mem::take(&mut self.exit_armed), now)
+            && n == Nav::Select
+            && matches!(item.kind, Kind::Act(Act::Exit));
         match n {
             Nav::Up => self.stack.last_mut().unwrap().1 = (sel + count - 1) % count,
             Nav::Down => self.stack.last_mut().unwrap().1 = (sel + 1) % count,
@@ -1564,15 +1670,32 @@ impl Menu {
                 }
                 Kind::Page(p) => self.stack.push((p, 0)),
                 Kind::Act(Act::Close) => self.close(),
+                Kind::Act(Act::Exit) if exit_again => {
+                    let asked = ask_host_exit();
+                    viper::log!(
+                        "vr menu: exit game: {}",
+                        if asked {
+                            "the host was asked to close the game"
+                        } else {
+                            "the host cannot (not loaded, or older than this mod)"
+                        }
+                    );
+                    let _ = g.notify(if asked {
+                        t("VR: closing the game")
+                    } else {
+                        t("VR: the headset host cannot close the game")
+                    });
+                }
+                Kind::Act(Act::Exit) => self.exit_armed = now,
                 Kind::Act(Act::Calibrate) => self.calibrate(g),
                 Kind::Act(Act::Unadjust) => adjust_weapon(g, None),
                 Kind::Act(Act::Recenter) => {
                     let done = FRAME.with(|f| f.want_recenter = true).is_some();
                     crate::scene::restart();
                     let _ = g.notify(if done {
-                        "VR: recentered"
+                        t("VR: recentered")
                     } else {
-                        "VR: busy, press again"
+                        t("VR: busy, press again")
                     });
                 }
                 Kind::Act(Act::Vr) => {
@@ -1611,12 +1734,14 @@ impl Menu {
             f.calib_n = 0;
         });
         if asked.is_none() {
-            let _ = g.notify("VR: busy, press again");
+            let _ = g.notify(t("VR: busy, press again"));
             return;
         }
         self.calib_asked = true;
         viper::log!("vr menu: calibration asked: measuring in 4 s");
-        let _ = g.notify("VR: calibrating. Stand straight with your arms out to the sides (4 s)");
+        let _ = g.notify(t(
+            "VR: calibrating. Stand straight with your arms out to the sides (4 s)",
+        ));
     }
 
     /// Once a calibration asked from the menu is done, keeps its height and arm.
@@ -1668,39 +1793,53 @@ impl Menu {
         let mut rows = String::new();
         for it in items.iter().skip(top).take(visible) {
             match it.kind {
-                Kind::Page(_) => encode_row(&mut rows, "s", it.label, ""),
+                Kind::Page(_) => encode_row(&mut rows, "s", t(it.label), ""),
                 Kind::Act(Act::Vr) => {
                     let on = self.shared.borrow().enabled;
-                    encode_row(&mut rows, if on { "1" } else { "0" }, it.label, "")
+                    encode_row(&mut rows, if on { "1" } else { "0" }, t(it.label), "")
                 }
                 Kind::Act(Act::Calibrate) => {
-                    let detail = if self.calib_asked { "midiendo…" } else { "" };
-                    encode_row(&mut rows, "a", it.label, detail)
+                    let detail = if self.calib_asked {
+                        t("measuring…")
+                    } else {
+                        ""
+                    };
+                    encode_row(&mut rows, "a", t(it.label), detail)
                 }
-                Kind::Act(_) => encode_row(&mut rows, "a", it.label, ""),
+                Kind::Act(Act::Exit) => {
+                    let detail = if self.exit_armed != 0 {
+                        t("press again")
+                    } else {
+                        ""
+                    };
+                    encode_row(&mut rows, "a", t(it.label), detail)
+                }
+                Kind::Act(_) => encode_row(&mut rows, "a", t(it.label), ""),
                 Kind::Bool => match self.value(it) {
-                    Some(v) => encode_row(&mut rows, if v > 0.5 { "1" } else { "0" }, it.label, ""),
-                    None => encode_row(&mut rows, "a", it.label, "no host"),
+                    Some(v) => {
+                        encode_row(&mut rows, if v > 0.5 { "1" } else { "0" }, t(it.label), "")
+                    }
+                    None => encode_row(&mut rows, "a", t(it.label), t("no host")),
                 },
                 _ => match self.value(it) {
-                    Some(v) => encode_row(&mut rows, "a", it.label, &shown(it, v)),
-                    None if it.src == Src::Mod => encode_row(&mut rows, "a", it.label, "-"),
-                    None => encode_row(&mut rows, "a", it.label, "no host"),
+                    Some(v) => encode_row(&mut rows, "a", t(it.label), &shown(it, v)),
+                    None if it.src == Src::Mod => encode_row(&mut rows, "a", t(it.label), "-"),
+                    None => encode_row(&mut rows, "a", t(it.label), t("no host")),
                 },
             }
         }
-        let mut desc = String::from(items[sel].desc);
+        let mut desc = String::from(t(items[sel].desc));
         if items[sel].src == Src::Host
             && self.host_path.is_none()
             && !matches!(items[sel].kind, Kind::Page(_) | Kind::Act(_))
         {
-            desc = String::from("The headset host (vivr_host.dll) is not loaded.");
+            desc = String::from(t("The headset host (vivr_host.dll) is not loaded."));
         }
         let counter = alloc::format!("{}/{}", sel + 1, items.len());
-        let mut title = String::from(page_title(page));
+        let mut title = String::from(t(page_title(page)));
         if page == PAGE_ADJUST {
             if self.weapon.0 == 0 {
-                desc = String::from("Take a weapon in your hand first.");
+                desc = String::from(t("Take a weapon in your hand first."));
             } else {
                 title = self.weapon.1.clone();
             }
@@ -1820,6 +1959,10 @@ impl Menu {
             }
         }
         self.calibration_done(g);
+        // (Too late for the second press: the row no longer asks for it.)
+        if forgotten(self.exit_armed, viper_rt::sys::now_us()) {
+            self.exit_armed = 0;
+        }
         self.render(g);
         if !OWN_MENU.load(Ordering::Relaxed) {
             self.follow_larpvr_arms(g);
@@ -1942,6 +2085,7 @@ pub(crate) fn register(m: &mut Mod, shared: Shared) {
         };
         MENU_SIZE.store(v.to_bits(), Ordering::Relaxed);
     }
+    spanish::choose(m.setting("menu_language"));
     if let Some(v) = m.setting("own_menu") {
         let off = matches!(
             v.trim().trim_matches('"').to_ascii_lowercase().as_str(),
@@ -2125,17 +2269,49 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..10 {
+        for p in 0..11 {
             let items = page_items(p);
-            assert!(items.len() <= 10, "page {p}");
+            // (All of them at once at the smallest size; larger, the page scrolls.)
+            assert!(items.len() <= visible_rows(1.0), "page {p}");
             for it in items {
                 assert!(it.label.chars().count() <= 20, "{}", it.label);
+                let es = spanish::of(it.label).unwrap_or("");
+                assert!(es.chars().count() <= 20, "{es}");
                 if let Kind::Num { min, max, step, .. } = it.kind {
                     let def_ok = (it.def >= min && it.def <= max) || it.def == 0.0;
                     assert!(min < max && step > 0.0 && def_ok, "{}", it.key);
                 }
             }
         }
+    }
+
+    #[test]
+    fn exit_game_wants_a_second_press_in_time() {
+        let s = 1_000_000;
+        assert!(!confirms(0, 5 * s)); // no first press
+        assert!(!confirms(5 * s, 5 * s)); // both in one frame
+        assert!(confirms(5 * s, 6 * s));
+        assert!(!confirms(5 * s, 60 * s)); // the controller was put down in between
+        assert!(!forgotten(0, 60 * s) && !forgotten(5 * s, 13 * s)); // the row asks as long as it is confirmed
+        assert!(forgotten(5 * s, 14 * s));
+    }
+
+    #[test]
+    fn every_text_has_its_spanish() {
+        let mut texts: Vec<&str> = Vec::new();
+        for p in 0..=u8::MAX {
+            texts.push(page_title(p));
+            for it in page_items(p) {
+                texts.extend([it.label, it.desc]);
+                if let Kind::Choice(list) = it.kind {
+                    texts.extend(list.iter().map(|c| c.0));
+                }
+            }
+        }
+        texts.retain(|e| spanish::of(e).is_none());
+        texts.sort_unstable();
+        texts.dedup();
+        assert!(texts.is_empty(), "no Spanish in spanish.rs for {texts:#?}");
     }
 
     #[test]

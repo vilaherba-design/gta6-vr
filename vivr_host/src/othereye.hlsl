@@ -526,6 +526,32 @@ float3 frame_at(int2 p) {
 
 float4 show(float3 c, float3 mark) { return float4((flags & 4) ? lerp(c, mark, 0.7) : c, 1); }
 
+// A part of what is held near, that moved as another part of it at `cz` did by itself (`its`): each part goes
+// by its own distance, and how far this one was, only the last picture knows. The place there (below 0: none).
+float2 held_part(float2 pf, float2 its, float cz) {
+    float d = cz;
+    [loop] for (int i = 0; i < 6; i++) {
+        float2 q = pf + with_head(pf, d) + its * (d / cz);
+        if (!in_old(q)) break;
+        float there = old_z(q);
+        // (Nor the floor behind somebody's legs.)
+        if (there < max(near_plane / 1.5, cz * 0.7)) break;
+        if (abs(there - d) <= 0.02 * d) return q;
+        d = there;
+    }
+    return -1;
+}
+
+// How what the frame shows at a point (`c`) moved by itself since the made eye's last picture, and how far
+// it is (z; 0: it stood still, or is too far to matter).
+float3 by_itself(int2 c) {
+    float cz = guide.Load(int3(c, 0));
+    if (cz < near_plane / 12) return 0;
+    float2 still = with_head(float2(float(c.x) + over(cz), c.y), cz);
+    float2 its = way.Load(int3(c, 0)) - still;
+    return all(abs(its) < 1.5 + 0.05 * length(still)) ? 0 : float3(its, cz);
+}
+
 // A thing this far at this column of the made picture is past the frame's border: that the frame does
 // not show it says nothing.
 bool past_border(int x, float z) {
@@ -564,6 +590,63 @@ float2 carried(int2 p, float floor_z) {
         if (abs(there - cz) < 0.15 * cz && could_be(p, there) && goes_on(float2(c) + m, o, cz, max(floor_z, cz * 0.7), 0.9)) found = o;
     }
     return found;
+}
+
+// The hand and what it holds, that moved and that the frame's border cuts: how all of it that the frame shows
+// near there went, by how far each bit is (of one thing that does not bend: nearer, farther). One row's
+// bit alone, as far off as the arm, says too little of a gun's stock much nearer than that.
+// xy: what all of it went, zw: and that much more for each depth; false: it hardly moved, or there is none.
+bool held_ways(int2 p, int rim, out float4 went) {
+    static const int IN[6] = {3, 60, 140, 260, 420, 640};
+    static const int UP[9] = {0, -60, 60, -140, 140, -260, 260, -420, 420};
+    went = 0;
+    float3 sum = 0;  // (weights; times the depth; times its square)
+    float4 ways = 0; // (the ways; times the depth)
+    int count = 0;
+    [loop] for (int i = 0; i < 54; i++) {
+        int2 c = int2(rim + (rim == 0 ? 1 : -1) * IN[i % 6], p.y + UP[i / 6]);
+        if (c.y < 0 || c.y >= int(size.y)) continue;
+        float z = guide.Load(int3(c, 0));
+        if (z < near_plane / 1.5) continue;
+        float2 m = way.Load(int3(c, 0)) - with_head(float2(float(c.x) + over(z), c.y), 0);
+        float off = float(UP[i / 6]) / 150;
+        float w = z * z / (near_plane * near_plane) / (1 + off * off);
+        sum += float3(1, z, z * z) * w;
+        ways += float4(m, m * z) * w;
+        count++;
+    }
+    if (count < 5) return false;
+    float most = sum.x * 1.02; // (rather none of the first, when they are all as far)
+    float by = most * sum.z - sum.y * sum.y;
+    went = float4(ways.xy * sum.z - ways.zw * sum.y, ways.zw * most - ways.xy * sum.y) / max(by, 1e-12);
+    return any(abs(ways.xy / sum.x) > 12);
+}
+
+// The place in the last picture of what goes past the frame's border at a point, the nearest that fits
+// (below 0: nothing of it is there now).
+float2 held_past(float2 pf, float4 went) {
+    float2 turn = with_head(pf, 0);
+    float high = min(1, near_plane / 0.05), low = near_plane / 1.5;
+    float before = high;
+    [loop] for (int i = 1; i <= 40; i++) {
+        // (As many looks for each part of the distance.)
+        float d = high * pow(low / high, float(i) / 40);
+        float2 q = pf + turn + went.xy + went.zw * d;
+        float there = in_old(q) ? old_z(q) : 0;
+        if (there >= d && there <= before * 1.1) {
+            [loop] for (int k = 0; k < 3; k++) {
+                float2 finer = pf + turn + went.xy + went.zw * there;
+                if (!in_old(finer)) break;
+                float again = old_z(finer);
+                if (abs(again - there) > 0.1 * there) break;
+                q = finer;
+                there = again;
+            }
+            if (past_border(int(pf.x), there)) return q;
+        }
+        before = d;
+    }
+    return -1;
 }
 
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
@@ -685,11 +768,29 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
+    // The hand and what it holds, moving, cut by the frame's border: all of what the frame shows of it says
+    // how it went, and so whether a part of it is here now, or near. If none is, no piece of it is to be
+    // drawn. (Only that: where there is one, its own row's way is the better one, and leaves no step.)
+    bool none_held = false;
+    int cut = shift > 0 ? 0 : width - 1;
+    [branch] if (hole && !crack && (flags & 1) && aside == 0 && past_border(p.x, 1)) {
+        // (Only for what is at the face, as a gun's stock: an arm in a car leaves the door there, as near as
+        // itself, and nothing says which of the two was seen.)
+        float2 as_row = pf + way.Load(int3(cut, p.y, 0)), stood = pf + with_head(pf, 0);
+        float close = max(in_old(as_row) ? old_z(as_row) : 0, in_old(stood) ? old_z(stood) : 0);
+        float4 went;
+        if (close > near_plane / 0.17 && held_ways(p, cut, went)) {
+            static const float2 NEARBY[5] = {{0, 0}, {-8, 0}, {8, 0}, {0, -8}, {0, 8}};
+            none_held = true;
+            [loop] for (int k = 0; k < 5 && none_held; k++) none_held = held_past(pf + NEARBY[k], went).x < 0;
+        }
+    }
+
     // A near thing that the frame's border cuts goes on past it, and this eye sees more of it: moved
     // as what the border cut of it, in this row or in one above or below. (Asked first of the last
     // picture, that has none of it for most points.)
     int rim = shift > 0 ? 0 : width - 1;
-    [branch] if ((flags & 1) && past_border(p.x, 1)) {
+    [branch] if ((flags & 1) && !none_held && past_border(p.x, 1)) {
         float2 at = pf + with_head(pf, 0);
         float any_near = max(old_z(at), max(max(old_z(at + float2(64, 0)), old_z(at - float2(64, 0))),
                                             max(old_z(at + float2(0, 64)), old_z(at - float2(0, 64)))));
@@ -733,8 +834,20 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 // (Not what hangs on it.)
                 if (d > rim_z * 4) continue;
                 if (d > least && past_border(p.x, d)) {
-                    result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
-                    return;
+                    // (0.5.121) Nearer than what the border cuts: it went farther than that.
+                    bool another = false;
+                    if (aside != 0 && rim_z > near_plane / 1.5) {
+                        float2 its = m - with_head(float2(float(rim) + over(rim_z), y), rim_z);
+                        float2 part = held_part(pf, its, rim_z);
+                        if (part.x >= 0 && past_border(p.x, old_z(part))) q = part;
+                        // (0.5.122) Another thing at another distance, a knee that stands still under an arm
+                        // that moves: the arm's way says nothing of it. Asked below.
+                        else another = hole && (d < rim_z * 0.7 || d > rim_z * 1.5);
+                    }
+                    if (!another) {
+                        result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
+                        return;
+                    }
                 }
                 break;
             }
@@ -763,8 +876,86 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             z = there;
             o = pf + with_head(pf, z);
         }
+        // (0.5.120) Somebody or something that moves by itself, cut by the frame's border: the rest of it is
+        // here, and went as what the frame shows of it, in this row or in one above or below.
+        static const int BY[13] = {0, -12, 12, -32, 32, -72, 72, -140, 140, -260, 260, -420, 420};
+        float gone_z = -1;
+        float2 gone_by = 0;
+        [loop] for (int i = 0; i < 26; i++) {
+            // (At the border itself first, then a little inside: a thin arm.)
+            int2 c = int2(rim + (rim == 0 ? 1 : -1) * (i < 13 ? 3 : 40), p.y + BY[i % 13]);
+            if (c.y < 0 || c.y >= int(size.y)) continue;
+            float3 went = by_itself(c);
+            if (went.z <= 0) continue;
+            // (0.5.124) From far above or below, only what is as tall there as the rows that are not looked at:
+            // a foot would be found from some rows and not from the ones beside them, in bands. (No `continue`
+            // here: Windows' software card then makes another picture.)
+            bool tall_there = true;
+            [branch] if (i % 13 >= 5) {
+                int tall = abs(BY[i % 13]) / 4;
+                float2 ends = float2(by_itself(int2(c.x, max(c.y - tall, 0))).z,
+                                     by_itself(int2(c.x, min(c.y + tall, int(size.y) - 1))).z);
+                if (any(ends <= 0) || any(abs(ends - went.z) > 0.4 * went.z)) tall_there = false;
+            }
+            float2 its = went.xy;
+            float cz = went.z;
+            // (0.5.121) Between two parts of somebody, a thigh and a shin, that went each its own way: between both.
+            [branch] if (i % 13 > 0) {
+                [loop] for (int k = i % 13 + 1; k < 13; k++) {
+                    int y = p.y + BY[k];
+                    if ((BY[k] > 0) == (BY[i % 13] > 0) || y < 0 || y >= int(size.y)) continue;
+                    float3 beyond = by_itself(int2(c.x, y));
+                    if (abs(beyond.z - cz) > 0.2 * cz) continue;
+                    float part = abs(float(BY[i % 13])) / float(abs(BY[i % 13]) + abs(BY[k]));
+                    its = lerp(its, beyond.xy, part);
+                    cz = lerp(cz, beyond.z, part);
+                    break;
+                }
+            }
+            float2 q = pf + with_head(pf, cz) + its;
+            // (What is within reach has parts at other distances: they went by their own.)
+            [branch] if (cz > near_plane / 1.5) {
+                float2 part = held_part(pf, its, cz);
+                if (part.x >= 0 && tall_there) {
+                    result[p] = show(old_sharp(part), float3(0.6, 1, 0.2));
+                    return;
+                }
+                // (Before a car behind it, that moved too.)
+                if (gone_z <= near_plane / 1.5) { gone_z = cz; gone_by = its; }
+                continue;
+            }
+            if (!in_old(q)) continue;
+            float there = old_z(q);
+            if (abs(there - cz) > 0.15 * cz) {
+                if (gone_z < 0) { gone_z = cz; gone_by = its; }
+                continue;
+            }
+            float2 finer = pf + with_head(pf, there) + its * (there / cz);
+            if (in_old(finer) && abs(old_z(finer) - there) < 0.05 * there) q = finer;
+            result[p] = show(old_sharp(q), float3(0.6, 1, 0.2));
+            return;
+        }
+        // It was at this place then, and has gone on: what is behind it, from just beside where it was.
+        bool held_gone = gone_z > near_plane / 1.5;
+        [branch] if (found && gone_z > 0 && (held_gone ? old_z(o) > max(near_plane / 1.5, gone_z * 0.7) : abs(old_z(o) - gone_z) < 0.15 * gone_z)) {
+            [loop] for (int i = 2; i <= 8; i++) {
+                float2 q = o + gone_by * (i * 0.5);
+                if (!in_old(q)) break;
+                if (old_wide(q).y < 0.85 * (held_gone ? old_z(o) : gone_z)) {
+                    result[p] = show(old_at(q), float3(0.9, 0.9, 0.2));
+                    return;
+                }
+            }
+        }
         if (found) {
             result[p] = show(old_sharp(o), float3(0.2, 0.4, 1));
+            return;
+        }
+        // (The head's turn brings in what neither picture has: the edge of this eye's own, drawn out. What
+        // follows would put a piece of something near the border there.)
+        o = pf + with_head(pf, 0);
+        if (any(o < 0) || any(o > float2(size) - 1)) {
+            result[p] = show(old_at(clamp(o, 0, float2(size) - 1)), float3(0.4, 0.4, 0.4));
             return;
         }
     }
@@ -772,7 +963,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     // A near thing just beside: is this a part of it that the frame does not show?
     float near_z = -1;
     float2 near_way = 0;
-    [branch] if (toward >= 0 && (flags & 1)) {
+    [branch] if (toward >= 0 && !none_held && (flags & 1)) {
         static const int NEAR[16] = {1, 3, 6, 9, 16, 24, 36, 48, 68, 96, 160, 240, 360, 520, 760, 1100};
         // (A gun's stock at the face lies hundreds of pixels to the side of its place in the frame, and
         // hides that much of the arm behind it: that far only where this eye had something within reach.)
@@ -873,7 +1064,9 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                     bool held = near_z > near_plane / 1.5;
                     float step = apart < (held && d > near_plane / 1.5 ? 12 : 1.5) ? 0.5 : 0.8;
                     // (Past the frame's border: any part of the hand or of what it holds.)
-                    if (d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
+                    // (0.5.124: not when it was found above to be no part of it, nor another thing much nearer, as a
+                    // gun's stock that the forearm's way leads to in some rows: black stripes.)
+                    if ((aside == 0 || (near_z > 0 && d < near_z * 2)) && d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
                         result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                         return;
                     }
@@ -1091,6 +1284,15 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     // (Past the frame's border, where nothing says what is there: any part of the hand or the gun.)
     bool deeper = seen && old_z(q) < (other_x < 0 ? min(far_z * 0.8, near_plane / 1.5) : far_z * 0.8);
     if (other_x < 0) far_limit = near_plane / 1.5;
+    // (0.5.121) What is held, that the border cuts in this very row: the part past it is nearer, and went farther.
+    [branch] if (hole && aside != 0 && other_x < 0 && far_z > near_plane / 1.5 && far_x >= 0) {
+        float2 part = held_part(pf, behind_way - with_head(float2(far_x, p.y), far_z), far_z);
+        if (part.x >= 0 && past_border(p.x, old_z(part))) {
+            result[p] = show(old_sharp(part), float3(0.1, 0.8, 0.5));
+            return;
+        }
+    }
+    if (none_held && seen && old_z(q) > near_plane / 1.5) deeper = true;
     if (behind && !deeper) {
         result[p] = show(old_sharp(q), float3(0, 1, 0));
         return;
@@ -1222,6 +1424,17 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 result[p] = show(old_at(q + by), float3(0.5, 1, 0.5));
                 return;
             }
+        }
+    }
+    // Where the gun was and is no more, and neither kept nor seen since: what is beside that.
+    [branch] if (none_held && deeper) {
+        static const int OUT[10] = {12, 24, 40, 64, 96, 140, 200, 280, 400, 600};
+        [loop] for (int k = 0; k < 40; k++) {
+            float2 by = float2(k & 2 ? 0 : (k & 1 ? -1 : 1), k & 2 ? (k & 1 ? -1 : 1) : 0) * OUT[k >> 2];
+            float2 o = pf + with_head(pf, 0) + by;
+            if (!in_old(o) || old_wide(o).y > near_plane / 0.8) continue;
+            result[p] = show(old_at(o), float3(0.6, 0.3, 1));
+            return;
         }
     }
     if (alike.x >= 0) {

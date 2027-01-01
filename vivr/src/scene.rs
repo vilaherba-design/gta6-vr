@@ -48,6 +48,17 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+static SHOTS_3D: AtomicBool = AtomicBool::new(true);
+
+/// The setting `shots_3d` (0.9.220): the game's shots that are no cutscene are drawn so too.
+pub fn set_shots(on: bool) {
+    SHOTS_3D.store(on, Ordering::Relaxed);
+}
+
+pub fn shots() -> bool {
+    SHOTS_3D.load(Ordering::Relaxed)
+}
+
 static TILT: AtomicBool = AtomicBool::new(true);
 
 /// The setting `scenes_tilt`: shots filmed from above or below start turned that way.

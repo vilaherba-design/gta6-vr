@@ -602,6 +602,8 @@ struct Stats {
     /// Headset frames between the head pose a picture was built with and the picture reaching the
     /// headset loop: how many pictures, the sum and the most.
     age: [u32; 3],
+    /// The farthest a hand was given ahead of its place (`hands_ahead`, metres).
+    lead: f32,
     not_ready: u32,
     no_label: u32,
     vr_frames: u32,
@@ -702,6 +704,8 @@ struct Session<'a> {
     turn_wide: crate::turnwide::TurnWide,
     pose_published: bool,
     last_head_seq: u32,
+    /// How long after that a picture is shown (`hands_ahead`).
+    delay: crate::handlead::Delay,
     /// (0.5.18) The head pose given to the game, smoothed (`head_filter`).
     head_filter: crate::headfilter::HeadFilter,
     /// (0.5.18) `aim_eye`: how far the parallax has moved to the other eye now (-1 to 1, slewed),
@@ -730,6 +734,9 @@ struct Session<'a> {
     /// The spaces that follow the two controllers (left, right), and whether the hands were
     /// published (to say once when they go).
     hand_spaces: Option<[xr::Space; 2]>,
+    /// Where the controllers point, for the laser on the game's menus (0.5.151, laser.rs).
+    aim_spaces: Option<[xr::Space; 2]>,
+    laser: crate::laser::Laser,
     hands_published: bool,
     hands_seen: bool,
     stats: Stats,
@@ -925,6 +932,7 @@ impl<'a> Session<'a> {
             turn_wide: crate::turnwide::TurnWide::default(),
             pose_published: false,
             last_head_seq: 0,
+            delay: crate::handlead::Delay::default(),
             head_filter: crate::headfilter::HeadFilter::default(),
             aim_shift: 0.0,
             aim_at: None,
@@ -943,6 +951,8 @@ impl<'a> Session<'a> {
             guns: Default::default(),
             rumble_cuts: 0,
             hand_spaces: None,
+            aim_spaces: None,
+            laser: crate::laser::Laser::default(),
             hands_published: false,
             hands_seen: false,
             stats: Stats::default(),
@@ -985,6 +995,10 @@ impl<'a> Session<'a> {
                     match input.spaces(api, handle) {
                         Ok(spaces) => session.hand_spaces = Some(spaces),
                         Err(e) => log!("headset: where the controllers are cannot be read in this session (the arms will not follow them): {e}"),
+                    }
+                    match input.aim_spaces(api, handle) {
+                        Ok(spaces) => session.aim_spaces = Some(spaces),
+                        Err(e) => log!("headset: where the controllers point cannot be read (no laser on the menus): {e}"),
                     }
                 }
                 Err(e) => {
@@ -1126,6 +1140,7 @@ impl<'a> Session<'a> {
             self.hands_published = false;
             shm::unpublish_hands();
         }
+        self.laser.stop();
     }
 
     /// Things looked at about once a second: the settings file, and reasons to end the session.
@@ -1553,14 +1568,19 @@ impl<'a> Session<'a> {
         // the session ends: a pad that comes and goes would pause the game.
         let now_ms = self.started.elapsed().as_millis() as u64;
         let (left_free, at_belt) = (crate::pad::left_free(), crate::pad::at_belt());
+        let easy = crate::pad::easy();
         let mapped = touch
             .map(|t| crate::padmap::Touch {
                 left_free: left_free && t.left_trigger < 0.3,
                 at_belt,
+                easy,
                 ..t
             })
             .map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
-        pad::set(Some(mapped.unwrap_or_default()));
+        pad::set(Some(mapped.unwrap_or(crate::padmap::Pad {
+            b_over: true,
+            ..Default::default()
+        })));
         let (mut low, mut high) = pad::rumble();
         if cfg.vibration_limit {
             let on_foot =
@@ -1664,6 +1684,30 @@ impl<'a> Session<'a> {
                 self.head.map_or([0.0; 3], |h| h.p)
             );
         }
+        // (0.5.123) Only for the mod: what is shown or asked here goes by where they are now.
+        let share = crate::config::get().hands_ahead;
+        // (`time` is `predict_ms` ahead already.)
+        let ahead = self.delay.ahead(share) - crate::config::get().predict_ms * 1e-3;
+        let mut given = hands;
+        if touch.is_some() && ahead > 0.0 {
+            let later = xr::Time::from_nanos(time.as_nanos() + (f64::from(ahead) * 1e9) as i64);
+            let expected = input.locate(&self.rt.api, spaces, self.local, later);
+            for (hand, then) in given.iter_mut().zip(expected) {
+                if hand.flags & whole == whole && then.flags & whole == whole {
+                    let (q, p) = (hand.orient, hand.pos);
+                    let (then_q, then_p) = (then.orient, then.pos);
+                    let pose = crate::handlead::lead(
+                        Pose { q, p },
+                        Pose {
+                            q: then_q,
+                            p: then_p,
+                        },
+                    );
+                    self.stats.lead = self.stats.lead.max(cuts::distance(p, pose.p));
+                    (hand.orient, hand.pos) = (pose.q, pose.p);
+                }
+            }
+        }
         if any || self.hands_published {
             let stick = touch
                 .map(|t| {
@@ -1678,7 +1722,7 @@ impl<'a> Session<'a> {
                 .map(|t| t.left_stick)
                 .filter(|s| s.iter().all(|v| v.is_finite()));
             shm::publish_hands(
-                &hands,
+                &given,
                 stick,
                 left_stick,
                 touch.is_some(),
@@ -1779,6 +1823,80 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// (0.5.151) The laser this frame: where the right controller points on the flat screen.
+    unsafe fn point(
+        &mut self,
+        cfg: &config::Config,
+        screen: Option<crate::laser::Screen>,
+        touch: Option<Touch>,
+        time: xr::Time,
+    ) -> Option<crate::laser::Seen> {
+        let screen = screen.filter(|_| cfg.menu_laser);
+        let hand = match (&screen, touch, self.rt.input.as_ref(), &self.aim_spaces) {
+            (Some(_), Some(_), Some(input), Some(spaces)) => {
+                let right = input.locate(&self.rt.api, spaces, self.local, time)[1];
+                let whole = shm::HAND_POSITION | shm::HAND_ORIENTATION;
+                (right.flags & whole == whole).then_some(Pose {
+                    q: right.orient,
+                    p: right.pos,
+                })
+            }
+            _ => None,
+        };
+        let trigger = touch.map_or(0.0, |t| t.right_trigger);
+        self.laser.frame(cfg.menu_laser, screen, hand, trigger)
+    }
+
+    /// Its point on the screen and its beam, with the rings' picture.
+    fn laser_quads(
+        &self,
+        chain: xr::Swapchain,
+        seen: &crate::laser::Seen,
+    ) -> [xr::CompositionLayerQuad; 2] {
+        let side = crate::marks::SIDE as i32;
+        let head = self.head.unwrap_or(Pose::IDENTITY).p;
+        let left = if seen.found { side } else { 0 };
+        let quad =
+            |offset: [i32; 2], extent: i32, pose: Pose, size: [f32; 2]| xr::CompositionLayerQuad {
+                ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+                next: std::ptr::null(),
+                layer_flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                space: self.local,
+                eye_visibility: xr::EyeVisibility::BOTH,
+                sub_image: xr::SwapchainSubImage {
+                    swapchain: chain,
+                    image_rect: xr::Rect2Di {
+                        offset: xr::Offset2Di {
+                            x: offset[0],
+                            y: offset[1],
+                        },
+                        extent: xr::Extent2Di {
+                            width: extent,
+                            height: extent,
+                        },
+                    },
+                    image_array_index: 0,
+                },
+                pose: to_xr(pose),
+                size: xr::Extent2Df {
+                    width: size[0],
+                    height: size[1],
+                },
+            };
+        let at = Pose {
+            q: crate::marks::facing(seen.at, head),
+            p: seen.at,
+        };
+        // The even middle of that ring: 8 pixels of it.
+        let middle = [left + side / 2 - 4, side / 2 - 4];
+        let (beam, long) =
+            crate::laser::beam(seen.from, seen.at, head).unwrap_or((Pose::IDENTITY, 0.0));
+        [
+            quad([left, 0], side, at, [0.05, 0.05]),
+            quad(middle, 8, beam, [long, 0.004]),
+        ]
+    }
+
     /// (0.5.42) The rings' picture, made the first time one is shown.
     unsafe fn ensure_marks(&mut self) {
         if self.marks_chain.is_some() || self.marks_failed {
@@ -1787,7 +1905,12 @@ impl<'a> Session<'a> {
         let made = (|| {
             let format = math::choose_format(&self.formats).ok_or("no 8-bit colour format")?;
             let data = crate::marks::pixels(math::is_bgra(format));
-            self.make_still(format, 2 * crate::marks::SIDE, crate::marks::SIDE, &data)
+            self.make_still(
+                format,
+                crate::marks::TILES * crate::marks::SIDE,
+                crate::marks::SIDE,
+                &data,
+            )
         })();
         match made {
             Ok(h) => {
@@ -2372,6 +2495,8 @@ impl<'a> Session<'a> {
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,
             no_bars: shm::scene() && !shm::game_paused(),
+            // (Not the dark the game puts behind its menus and its wheel.)
+            fades: stereo && !markers && !shm::game_paused() && !crate::pad::weapon_wheel(),
             // (0.5.31) Not in the game's menu or map: the place chosen on the map is there. Nor with
             // the weapon wheel open (0.5.49): what is chosen is written in its middle.
             // Nor with the markers, whose ring is there (0.5.95: also while they fade).
@@ -2496,6 +2621,8 @@ impl<'a> Session<'a> {
             if old < 1000 {
                 let a = &mut self.stats.age;
                 *a = [a[0] + 1, a[1] + old, a[2].max(old)];
+                self.delay
+                    .saw(old as f32 * crate::pace::interval_ns() as f32 * 1e-9);
                 shm::publish_age((u64::from(old) * crate::pace::interval_ns() / 1000) as u32);
             }
         }
@@ -2676,7 +2803,7 @@ impl<'a> Session<'a> {
             Some(s) if self.vr && !shm::game_paused() => self
                 .marks
                 .of(s.pose_seq)
-                .filter(|m| m.kind & 0xff < crate::marks::SCOPE)
+                .filter(|m| crate::marks::tile(m.kind).is_some())
                 .collect(),
             _ => Vec::new(),
         };
@@ -2685,6 +2812,9 @@ impl<'a> Session<'a> {
         }
         let scope_quads: [xr::CompositionLayerQuad; 2];
         let ring_quads: Vec<xr::CompositionLayerQuad>;
+        let laser_quads: [xr::CompositionLayerQuad; 2];
+        // (0.5.151) The flat screen as it is shown now, for the laser.
+        let mut screen: Option<crate::laser::Screen> = None;
         let mut layers: Vec<*const xr::CompositionLayerBaseHeader> = Vec::new();
         let views;
         let projection;
@@ -2710,11 +2840,12 @@ impl<'a> Session<'a> {
             image_array_index: 0,
         };
         // The field of view a picture drawn by the game with `shown` covers.
+        let game_fov = self.game_fov_deg.max(GAME_FOV_MIN);
         let tangents = |shown: &Lens| {
             let fov_deg = if shown.fov_deg >= GAME_FOV_MIN * 0.5 {
                 shown.fov_deg
             } else {
-                self.game_fov_deg.max(GAME_FOV_MIN)
+                game_fov
             };
             math::fov_tangents(fov_deg, shown.aspect, cfg.fov_horizontal, cfg.image_scale)
         };
@@ -2890,9 +3021,31 @@ impl<'a> Session<'a> {
                         },
                     };
                     layers.push((&quad as *const xr::CompositionLayerQuad).cast());
+                    screen = Some(crate::laser::Screen {
+                        pose,
+                        size: [quad.size.width, quad.size.height],
+                    });
                 }
             }
             _ => {}
+        }
+        // (0.5.151) The laser on the game's menus.
+        if let Some(seen) = self.point(&cfg, screen, touch, time) {
+            self.ensure_marks();
+            if let Some(chain) = self.marks_chain {
+                laser_quads = self.laser_quads(chain, &seen);
+                // (The first is the point, the second the beam, which may have no length.)
+                let n = if laser_quads[1].size.width > 0.0 {
+                    2
+                } else {
+                    1
+                };
+                layers.extend(
+                    laser_quads[..n]
+                        .iter()
+                        .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
+                );
+            }
         }
         // The game's interface on its panel, over the picture around the head.
         let around_shown = in_scope
@@ -2919,7 +3072,7 @@ impl<'a> Session<'a> {
                             swapchain: chain,
                             image_rect: xr::Rect2Di {
                                 offset: xr::Offset2Di {
-                                    x: if m.kind == 0 { 0 } else { side },
+                                    x: crate::marks::tile(m.kind).unwrap_or(0) as i32 * side,
                                     y: 0,
                                 },
                                 extent: xr::Extent2Di {
@@ -3201,6 +3354,13 @@ impl<'a> Session<'a> {
                     s.age[2],
                     s.age[0]
                 );
+                if cfg.hands_ahead > 0.0 {
+                    log!(
+                        "stats: hands_ahead: asked {:.0} ms ahead, {:.1} cm at most",
+                        self.delay.ahead(cfg.hands_ahead) * 1000.0,
+                        s.lead * 100.0
+                    );
+                }
                 if cfg.stereo_alternate || s.alternate_pictures > 0 {
                     log!(
                         "stats: alternate eyes {}: {:.1} pictures/s drawn for one eye, {:.1}/s with the other eye's own last picture for its gaps, {:.1}/s pure (each eye its own picture); last frame's eye {}",
@@ -3289,6 +3449,15 @@ impl<'a> Session<'a> {
                 "stats: upscalings known by their view with the game 0/1/2/3+ frames ahead: {}/{}/{}/{}; not known {}",
                 ahead[0], ahead[1], ahead[2], ahead[3], ahead[4]
             );
+            if cfg.lens_view {
+                let [given, taken, strange] = [
+                    &crate::lensjitter::GIVEN,
+                    &crate::lensjitter::TAKEN,
+                    &crate::lensjitter::STRANGE,
+                ]
+                .map(|n| n.load(Ordering::Relaxed));
+                log!("stats: lens_view: upscalings given the shift {given}, taken out of {taken}, not known {strange} (since the start)");
+            }
             log!(
                 "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
                 self.cuts.total,
@@ -3350,6 +3519,7 @@ impl Drop for Session<'_> {
                 .take()
                 .into_iter()
                 .flatten()
+                .chain(self.aim_spaces.take().into_iter().flatten())
                 .chain([self.view, self.local])
             {
                 if space.into_raw() != 0 {

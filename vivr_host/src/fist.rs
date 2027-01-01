@@ -14,6 +14,10 @@
 //! (0.5.111) A knife or a bat hits the same way (the mod's `GAME_FISTS` and `GAME_NO_FIRE`
 //! together, vivr 0.9.204): the right hand alone, with its trigger held. As in larp-vr 0.9.43 and
 //! Rivas1985's LarpCity VR 0.9.340 (`melee_in_hand`, GPL-3.0-or-later).
+//!
+//! (0.5.130) With the mod's `real_punches` (`GAME_FISTS` and `GAME_AT_WHEEL` together, vivr 0.9.230)
+//! the mod itself hits whoever the fist meets: a swing presses nothing and does not buzz here (the
+//! mod asks for the buzz of a blow that lands). The triggers stay the fists' all the same.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -157,6 +161,7 @@ struct State {
     /// For the log.
     on: bool,
     blade: bool,
+    real: bool,
     punches: u32,
 }
 
@@ -171,14 +176,34 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 ///
 /// (0.5.42) Not while the player uses something (the triggers are the game's own there), but a
 /// fight going on is not that.
+///
+/// (0.5.130) In a vehicle the same flag is the horn ([`horn`]).
 pub(crate) fn wanted() -> bool {
-    told(shm::GAME_FISTS) && (!using() || with(|s| s.punched.is_some_and(|t| t.elapsed() < FIGHT)))
+    told(shm::GAME_FISTS)
+        && !told(shm::GAME_IN_VEHICLE)
+        && (!using() || with(|s| s.punched.is_some_and(|t| t.elapsed() < FIGHT)))
 }
 
 /// (0.5.111) Whether what swings is a knife or a bat in the right hand, not the fists. A gun with
 /// no round in its chamber has `GAME_NO_FIRE` alone.
 pub(crate) fn blade() -> bool {
     told(shm::GAME_FISTS | shm::GAME_NO_FIRE)
+}
+
+/// (0.5.130) Whether the mod itself hits with the fists: no X for a swing.
+fn real() -> bool {
+    told(shm::GAME_FISTS | shm::GAME_AT_WHEEL)
+}
+
+/// (0.5.130) Whether a hand pushes the middle of the steering wheel (the mod's `wheel_horn`, vivr
+/// 0.9.230, horn.rs): the flags of a vehicle and of fists together.
+pub(crate) fn horn() -> bool {
+    told(shm::GAME_FISTS | shm::GAME_IN_VEHICLE)
+}
+
+/// (0.5.152) Whether the mod throws what the hand let go of: the trigger is pulled for it.
+pub(crate) fn throws() -> bool {
+    told(shm::GAME_ON_FOOT | shm::GAME_IN_VEHICLE)
 }
 
 /// Whether the mod says the phone is out now.
@@ -219,15 +244,19 @@ fn told(flag: u32) -> bool {
 pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], triggers: [f32; 2]) {
     let on = wanted();
     let blade = on && blade();
+    let real = on && !blade && real();
     let now = Instant::now();
     with(|s| {
-        if on != s.on || blade != s.blade {
+        if on != s.on || blade != s.blade || real != s.real {
             s.on = on;
             s.blade = blade;
+            s.real = real;
             log!(
                 "puños: {} (punches so far: {})",
                 if blade {
                     "on (a knife or a bat in the hand: right trigger held, a fast swing is X for the game)"
+                } else if real {
+                    "on (empty hands on foot: the mod itself hits whoever a fist meets)"
                 } else if on {
                     "on (empty hands on foot: the triggers make fists, a fast swing is X for the game)"
                 } else {
@@ -244,7 +273,12 @@ pub(crate) fn frame(head: Option<[f32; 3]>, hands: [Option<[f32; 3]>; 2], trigge
         };
         HAND_FAST.store(s.fast.step(now, head, hands), Ordering::Relaxed);
         let armed = [0, 1].map(|k| on && may_swing(k, triggers[k], blade));
-        if let Some(k) = s.swing.step(now, head, hands, armed) {
+        let swung = s.swing.step(now, head, hands, armed);
+        if real {
+            // (A fight goes on, for `wanted`; the rest is the mod's.)
+            s.punched = swung.map(|_| now).or(s.punched);
+            s.pulse_until = None;
+        } else if let Some(k) = swung {
             s.pulse_until = Some(now + PULSE);
             s.punched = Some(now);
             s.buzz_until[k] = Some(now + BUZZ_FOR);

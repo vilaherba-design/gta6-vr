@@ -258,6 +258,7 @@ fn check(base: usize) {
     if is_game {
         crate::titleui::game_mapped(base);
         crate::eyedlss::game_mapped(base);
+        crate::lensjitter::game_mapped(base);
     }
     if !looks_like_game || DONE.swap(true, Ordering::SeqCst) {
         return;

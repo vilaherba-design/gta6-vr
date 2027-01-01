@@ -74,7 +74,7 @@ pub const MAX_DROP_M: f32 = 0.6;
 /// The most the spine bends in all (radians, about 40 degrees).
 pub const MAX_BEND: f32 = 0.70;
 /// The legs never fold closer than this share of their full length (hip to foot).
-const MIN_LEG_SHARE: f32 = 0.38;
+const MIN_LEG_SHARE: f32 = 0.32;
 /// 0.9.111: the crouch is a squat. Going down, the upper body tips forward about the head (the
 /// hips go back, the knees forward): from this much down (m), the whole tip (radians, about 24
 /// degrees) at this much. (Well under [`TILT_MAX`]: what this module writes may come back in a

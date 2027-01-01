@@ -6,7 +6,7 @@ OpenXR headsets may work but are untested. No other mod loader is needed: you co
 larp's `bin\mods` folder (or the `mods` folder of [VODKA](https://github.com/skuza-oss/vodka), a larp
 fork) and play.
 
-> **Status: alpha (mod 0.9.210, host 0.5.117, HUD 0.2.4, launcher 0.3.2).**
+> **Status: alpha (mod 0.9.255, host 0.5.162, HUD 0.2.4, launcher 0.3.9).**
 > In the mod now (some parts still being tuned): head-tracked camera that leads the body (VRIK-style),
 > stereo 3D from the game's depth (larp + DLSS), Quest Touch controllers as the game's Xbox pad,
 > both arms and the fingers following the controllers, the body following your real crouch, lean
@@ -132,7 +132,8 @@ The other Ctrl/Shift+numpad keys are developer tests (see the table at the top o
 `vivr/src/lib.rs`).
 
 Controllers (with `controllers = true` in `vivr_host.toml`): sticks, triggers (LT/RT), grips
-(LB/RB), A B X Y, menu = Start; press the right stick in and tilt it = d-pad. The full map is in
+(LB/RB), A B X Y, menu = Start; right stick up = phone, pressed = radar, pressed and
+tilted = d-pad; B held = take cover (`easy_controls`). The full map is in
 the example `vivr_host.toml`.
 
 The optional HUD mod (`vivr_hud.dll` + `vivr_hud.toml`): Ctrl+Alt+Num1 on/off, Num2/Num3

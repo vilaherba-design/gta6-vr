@@ -451,14 +451,14 @@ fn in_hand(up_on_gun: Vec3, along: f32, round: Option<Vec3>) -> (Q, Vec3) {
 
 // --- Learning a gun's magazine (home thread) -------------------------------------------------------
 
-unsafe fn get<T: Copy>(at: usize) -> Option<T> {
+pub(crate) unsafe fn get<T: Copy>(at: usize) -> Option<T> {
     // (Not `plausible`: that one also wants a pointer's alignment.)
     let ok = at >= 0x1_0000 && at >> 47 == 0 && readable(at, core::mem::size_of::<T>());
     ok.then(|| rd::<T>(at))
 }
 
 /// The skeleton an entity has now.
-unsafe fn skeleton_of(entity: usize) -> Option<usize> {
+pub(crate) unsafe fn skeleton_of(entity: usize) -> Option<usize> {
     if !plausible(entity) || !readable(entity, 0x200) {
         return None;
     }

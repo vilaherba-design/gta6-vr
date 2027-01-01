@@ -23,12 +23,22 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::padmap::Pad;
+use crate::padmap::{Easy, Pad, Press, TapHold};
 use crate::wheel::Steer;
 use crate::{guarded, log};
 
 /// How long the left trigger is let go before a hold's RT (the game draws a gun otherwise).
 const HOLD_AFTER: Duration = Duration::from_millis(250);
+
+/// (0.5.155) B held this long on foot takes cover; and how long the game gets what B stands for.
+const COVER_MS: u64 = 350;
+const B_PULSE_MS: u64 = 150;
+
+/// Milliseconds since the first call.
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
 
 const ERROR_SUCCESS: u32 = 0;
 
@@ -101,6 +111,14 @@ struct Shared {
     /// (0.5.40) Bare hands: since when the left trigger and the right grip ask for a hold.
     hold_since: Option<Instant>,
     b_stands: Option<bool>,
+    /// (0.5.155, `easy_controls`) B on foot: tapped, bullet time until then; held, cover until then.
+    b_press: TapHold,
+    b_tap_until: u64,
+    /// (0.5.156) That B was pressed with the player crouched by the game: a touch stands up.
+    b_tap_stands: bool,
+    cover_until: u64,
+    /// For the log: cover was asked for.
+    covered: bool,
     /// The controllers are in use (the headset session runs and they have been seen).
     active: bool,
     pad: Pad,
@@ -262,6 +280,35 @@ pub(crate) fn left_free() -> bool {
     s.told(GAME_ON_FOOT) && !s.told(busy)
 }
 
+/// (0.5.155) What the easy layout (`easy_controls`) may take of the controllers now.
+pub(crate) fn easy() -> Easy {
+    if !crate::config::get().easy_controls {
+        return Easy::default();
+    }
+    if crate::shm::game_paused() {
+        return Easy {
+            paused: true,
+            ..Easy::default()
+        };
+    }
+    use crate::shm::{
+        GAME_CHUTE, GAME_FLYING, GAME_IN_VEHICLE, GAME_NO_B, GAME_ON_FOOT, GAME_PHONE, GAME_USING,
+    };
+    let mut s = shared();
+    let foot = s.told(GAME_ON_FOOT);
+    let press = !s.menu_open()
+        && (foot || s.told(GAME_IN_VEHICLE | GAME_FLYING))
+        && !s.told(GAME_PHONE | GAME_USING | GAME_CHUTE | GAME_NO_B);
+    // The left grip closed on the gun in a vehicle: the right stick drives (padmap.rs `drive`).
+    let drives = s.driving && !s.left_steers && s.pad.buttons & crate::padmap::LEFT_SHOULDER != 0;
+    Easy {
+        press,
+        up: press && !drives,
+        foot,
+        paused: false,
+    }
+}
+
 /// The left hand is at the belt with a gun in the other: its grip may close on a magazine.
 pub(crate) fn at_belt() -> bool {
     shared().told(crate::shm::GAME_AT_BELT)
@@ -307,6 +354,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
         rx: 0,
         ry: 0,
         focus: false,
+        b_over: false,
         chord: 0,
     },
     last: None,
@@ -336,6 +384,11 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     menu_held: None,
     hold_since: None,
     b_stands: None,
+    b_press: TapHold::Up,
+    b_tap_until: 0,
+    b_tap_stands: false,
+    cover_until: 0,
+    covered: false,
 });
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
@@ -393,6 +446,7 @@ fn to_pad(g: &Gamepad) -> Pad {
         rx: g.rx,
         ry: g.ry,
         focus: false,
+        b_over: false,
         chord: 0,
     }
 }
@@ -465,6 +519,11 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         } else {
             Pad::default()
         };
+        // (0.5.151) A pull of the laser's is nobody else's, in a vehicle neither (laser.rs).
+        let laser = crate::laser::pad();
+        if laser.1 {
+            s.pad.rt = 0;
+        }
         // On foot with `move_dir = hand`: the controllers' left stick (only theirs; a real pad
         // is left alone) walks where the left hand points, not where the head looks.
         let mut quest = s.pad;
@@ -479,6 +538,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         // parachute) the trigger stays the game's; where they do, fist.rs keeps it below.
         if on_foot && !paused && s.told(crate::shm::GAME_NO_FIRE) && !crate::fist::blade() {
             quest.rt = 0;
+        }
+        // (0.5.152) Thrown by letting go of the grip.
+        if s.active && on_foot && !paused && !menu_now && crate::fist::throws() {
+            quest.rt = 255;
         }
         // (0.5.32) With the phone out the right stick is the direction pad, all the phone listens to.
         let phone = s.active
@@ -585,12 +648,52 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                 && !using
                 && !paused
                 && s.b_stands != Some(true);
-            let focus = no_b && crate::config::get().b_bullet_time;
+            let (mut focus, mut cover) = (no_b, false);
+            // (0.5.155) `easy_controls`: bullet time as B is let go, and B held on takes cover (RB).
+            // A short RB, as held on it throws; and not where RB is something else.
+            if crate::config::get().easy_controls {
+                let now = now_ms();
+                // (0.5.156) Behind a low cover the game has the player crouched: held, B leaves it
+                // there too, and a touch is the game's B, which stands up.
+                if let Some(ducked) = s.b_stands {
+                    s.b_tap_stands = ducked;
+                }
+                let usable = on_foot && !menu_now && !phone && !using && !paused;
+                match s.b_press.step(
+                    quest.focus || quest.b_over,
+                    usable && !quest.b_over,
+                    now,
+                    COVER_MS,
+                ) {
+                    Press::Tapped => s.b_tap_until = now + B_PULSE_MS,
+                    Press::HeldNow if !chute && !crate::fist::wants_rb() => {
+                        s.cover_until = now + B_PULSE_MS;
+                        if !s.covered {
+                            s.covered = true;
+                            log!("pad: B held on foot = RB for the game (take or leave cover)");
+                        }
+                    }
+                    _ => {}
+                }
+                let tapped = usable && now < s.b_tap_until;
+                focus = tapped && !s.b_tap_stands;
+                cover = usable && now < s.cover_until;
+                if usable && real.buttons & crate::padmap::B == 0 {
+                    merged.buttons &= !crate::padmap::B;
+                    if tapped && s.b_tap_stands {
+                        merged.buttons |= crate::padmap::B;
+                    }
+                }
+            }
+            focus &= crate::config::get().b_bullet_time;
             if no_b && real.buttons & crate::padmap::B == 0 {
                 merged.buttons &= !crate::padmap::B;
-                if focus {
-                    merged.buttons |= crate::padmap::LEFT_THUMB | crate::padmap::RIGHT_THUMB;
-                }
+            }
+            if focus && real.buttons & crate::padmap::B == 0 {
+                merged.buttons |= crate::padmap::LEFT_THUMB | crate::padmap::RIGHT_THUMB;
+            }
+            if cover {
+                merged.buttons |= crate::padmap::RIGHT_SHOULDER;
             }
             if focus != s.focused {
                 s.focused = focus;
@@ -623,6 +726,11 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                         merged.ly = lean;
                     }
                 }
+            }
+            // (0.5.130) A hand on the middle of the wheel: the game's horn is the left stick's click
+            // (also without `stick_drive`).
+            if !on_foot && !menu_now && !paused && !flying && crate::fist::horn() {
+                merged.buttons |= crate::padmap::LEFT_THUMB;
             }
             // (0.5.23) Fists (the mod's `GAME_FISTS`, fist.rs): the controllers' triggers are the
             // fists; a real pad's stay its own. (0.5.24) A punch is X for the game.
@@ -662,6 +770,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                     }
                 );
             }
+        }
+        // (0.5.151) The laser on the game's menu: the right trigger is A there (laser.rs).
+        if s.active && laser.0 {
+            merged.buttons |= crate::padmap::A;
         }
         // The mod's settings menu is open: the controllers move in the menu, not the player.
         let menu = menu_now;

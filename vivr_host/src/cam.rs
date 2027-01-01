@@ -196,15 +196,23 @@ const BACK: u32 = 5;
 
 /// (0.5.113) How far the engine's `view` is from the camera `m`. `view`: world to view as DLSS gets it
 /// ("WorldToViewMatrix": a point is a row, the view's x is right, y up, z forward).
+/// (0.5.118) Or z back: vodka-continued turns it only with its raw reflections on. The two are told apart
+/// by the turn being one in a mirror or not.
 fn apart(view: &[f32; 16], m: &[f32; 16]) -> f64 {
     let v = |i: usize| f64::from(view[i]);
     // The rows of `m` for the view's x, y and z: right, up, forward.
     let row = |axis: usize| [0, 8, 4][axis];
+    let of = |axis: usize| [v(axis), v(4 + axis), v(8 + axis)];
+    let (r, u, z) = (of(0), of(1), of(2));
+    let handed = (r[1] * u[2] - r[2] * u[1]) * z[0]
+        + (r[2] * u[0] - r[0] * u[2]) * z[1]
+        + (r[0] * u[1] - r[1] * u[0]) * z[2];
+    let sign = [1.0, 1.0, if handed > 0.0 { -1.0 } else { 1.0 }];
     let mut turned = 0.0;
     let mut place = [0.0; 3];
     for axis in 0..3 {
         for (k, p) in place.iter_mut().enumerate() {
-            turned += (v(k * 4 + axis) - f64::from(m[row(axis) + k])).powi(2);
+            turned += (sign[axis] * v(k * 4 + axis) - f64::from(m[row(axis) + k])).powi(2);
             *p -= v(12 + axis) * v(k * 4 + axis);
         }
     }
@@ -303,6 +311,13 @@ mod tests {
         let left = cam(1, -22.155407, 9.849426);
         assert!(apart(&view, &right.m) < 0.004, "{}", apart(&view, &right.m));
         assert!(apart(&view, &left.m) > 0.05);
+        // (0.5.118) The same view with z back, as it is without the raw reflections.
+        let mut back = view;
+        for row in 0..4 {
+            back[row * 4 + 2] = -back[row * 4 + 2];
+        }
+        assert!((apart(&back, &right.m) - apart(&view, &right.m)).abs() < 1e-9);
+        assert!(apart(&back, &left.m) > 0.05);
         let found = |frames: &[(u32, Cam)]| {
             pick(&view, frames.iter().copied()).map(|(count, c)| (count, c.eye))
         };

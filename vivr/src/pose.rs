@@ -1790,6 +1790,8 @@ fn reach_seen(k: usize, s: Vec3, e: Vec3, w: Vec3, goal: Vec3) {
 pub const CROUCHED_HEAD_M: f32 = 0.30;
 /// The shoulder moves at most this far, so fast, and leaves the arm this share of its length.
 const SLIDE_MAX_M: f32 = 0.30;
+/// Down by the player's own legs (the body above the picture, and its back not bent as theirs).
+const STOOP_SLIDE_M: f32 = 0.50;
 const SLIDE_MPS: f32 = 0.9;
 const SLIDE_SOFT: f32 = 0.96;
 /// The bones beside the shoulder take at least this share of its move (the collarbone none).
@@ -1812,6 +1814,22 @@ static SLIDE_MOST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 /// lib.rs, each step: whether the game has the ped crouched on foot.
 pub fn set_crouched(on: bool) {
     CROUCHED.store(on, Ordering::Relaxed);
+}
+
+/// (0.9.247) The player is down by their own legs: the picture goes as low as the headset, the body
+/// only as far as its legs fold (0.6 m), and a hand on the floor stopped some 15 cm above it.
+static STOOPS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The headset this far down (m) and no longer this far.
+const STOOP_M: f32 = 0.30;
+const STOOP_UP_M: f32 = 0.22;
+
+/// lib.rs, each step on foot: how far down the headset has the head (m; 0 otherwise).
+pub fn set_stoop(down: f32) {
+    let was = STOOPS.load(Ordering::Relaxed);
+    STOOPS.store(
+        down > if was { STOOP_UP_M } else { STOOP_M },
+        Ordering::Relaxed,
+    );
 }
 
 fn load3(a: &[AtomicU32; 3]) -> Vec3 {
@@ -1850,13 +1868,17 @@ pub fn slide_crouched(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32) -> Ve
 
 /// How far the shoulder at `s` has to move for an arm of length `len` to put its wrist on `goal`.
 pub fn slide_wanted(s: Vec3, goal: Vec3, len: f32) -> Vec3 {
+    slide_upto(s, goal, len, SLIDE_MAX_M)
+}
+
+fn slide_upto(s: Vec3, goal: Vec3, len: f32, most: f32) -> Vec3 {
     let to = goal - s;
     let far = to.length();
     let short = far - len * SLIDE_SOFT;
     if !far.is_finite() || !short.is_finite() || short <= 0.0 || far < 1e-3 {
         return Vec3::new(0.0, 0.0, 0.0);
     }
-    to * (short.min(SLIDE_MAX_M) / far)
+    to * (short.min(most) / far)
 }
 
 /// `now` a step of at most `step` (m) towards `want`.
@@ -1877,6 +1899,8 @@ fn slide_towards(now: Vec3, want: Vec3, step: f32) -> Vec3 {
 fn slide_step(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32, live: bool, now: u64) -> Vec3 {
     let want = if live && CROUCHED.load(Ordering::Relaxed) {
         slide_crouched(k, head, s, goal, len)
+    } else if live && STOOPS.load(Ordering::Relaxed) {
+        slide_upto(s, goal, len, STOOP_SLIDE_M)
     } else {
         Vec3::new(0.0, 0.0, 0.0)
     };
@@ -1886,11 +1910,55 @@ fn slide_step(k: usize, head: Vec3, s: Vec3, goal: Vec3, len: f32, live: bool, n
     let v = slide_towards(load3(&SLIDE[k]), want, SLIDE_MPS * dt as f32 * 1.0e-6);
     store3(&SLIDE[k], v);
     let mm = (v.length() * 1000.0) as u32;
+    // (The lowest the hand was asked to since the last time.)
+    let low = f32::from_bits(STOOP_LAST[k][2][2].load(Ordering::Relaxed));
+    if live && STOOPS.load(Ordering::Relaxed) && goal.z <= low + 0.06 {
+        for (to, v) in STOOP_LAST[k].iter().zip([head, s, goal, s + v]) {
+            store3(to, v);
+        }
+        for (to, v) in STOOP_MORE[k]
+            .iter()
+            .zip([len.to_bits(), want.length().to_bits(), dt as u32])
+        {
+            to.store(v, Ordering::Relaxed);
+        }
+        STOOP_SHORT[k].store(((goal - s - v).length() - len).to_bits(), Ordering::Relaxed);
+    }
     if mm > 0 {
         SLIDE_N[k].fetch_add(1, Ordering::Relaxed);
         SLIDE_MOST[k].fetch_max(mm, Ordering::Relaxed);
     }
     v
+}
+
+/// The last pose down by the player's own legs, for the log: the head bone, the shoulder, the
+/// wrist's goal and the shoulder moved (ped axes), and how much the arm was short of it (m).
+static STOOP_LAST: [[[AtomicU32; 3]; 4]; 2] =
+    [const { [const { [const { AtomicU32::new(0) }; 3] }; 4] }; 2];
+static STOOP_MORE: [[AtomicU32; 3]; 2] = [const { [const { AtomicU32::new(0) }; 3] }; 2];
+static STOOP_SHORT: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+fn stoop_note() -> String {
+    let mut out = String::new();
+    for (k, side) in ["L", "R"].iter().enumerate() {
+        out += &format!("; stooping {side}:");
+        for (v, name) in STOOP_LAST[k]
+            .iter()
+            .zip(["head", "shoulder", "goal", "moved to"])
+        {
+            let v = load3(v);
+            out += &format!(" {name} ({:.2}, {:.2}, {:.2})", v.x, v.y, v.z);
+        }
+        out += &format!(
+            " short {:.2}, arm {:.2}, wanted {:.2}, last step {} us",
+            f32::from_bits(STOOP_SHORT[k].load(Ordering::Relaxed)),
+            f32::from_bits(STOOP_MORE[k][0].load(Ordering::Relaxed)),
+            f32::from_bits(STOOP_MORE[k][1].load(Ordering::Relaxed)),
+            STOOP_MORE[k][2].load(Ordering::Relaxed)
+        );
+        store3(&STOOP_LAST[k][2], Vec3::new(0.0, 0.0, 0.0));
+    }
+    out
 }
 
 pub fn slide_note() -> String {
@@ -1906,7 +1974,7 @@ pub fn slide_note() -> String {
         at(1, 0),
         at(1, 1)
     );
-    places + &format!(
+    places + &stoop_note() + &format!(
         "; crouched {}: the shoulder moved to a hand past the arm L in {} poses (most {} mm), R in {} (most {} mm)",
         CROUCHED.load(Ordering::Relaxed),
         c(&SLIDE_N[0]),
@@ -2974,6 +3042,22 @@ pub fn gun_hand() -> usize {
 
 pub fn set_gun_hand(k: usize) {
     GUN_HAND.store(k.min(1), Ordering::Relaxed);
+}
+
+/// (0.9.223) The game's own hand, for carhands.rs: where it is and how it points.
+fn tell_car(k: usize, arm: &Arm, x: Xform, now: u64) {
+    if arm.rest_axes_ok != 0 {
+        let a = arm.rest_axes;
+        crate::carhands::game_hand(
+            k,
+            crate::carhands::Hold {
+                at: x.t,
+                along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
+                thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
+            },
+            now,
+        );
+    }
 }
 
 fn arm_posed(k: usize, now: u64) -> bool {
@@ -4898,7 +4982,9 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         if fade <= 0.0 {
             // The hand is the game's: where it has it (in a car, on the wheel; for the log).
             if u32::from(arm.hand) < n {
-                store3(&OWN_HAND[k], rd_x(object(arm.hand)).t);
+                let x = rd_x(object(arm.hand));
+                store3(&OWN_HAND[k], x.t);
+                tell_car(k, arm, x, now);
             }
             continue;
         }
@@ -4947,6 +5033,10 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             FRAME_KEPT.fetch_add(1, Ordering::Relaxed);
         }
         let hand_game = rd_x(object(arm.hand));
+        // (Not what this mod made of it, left from the last pose.)
+        if ul.q.map(f32::to_bits) != [0, 1, 2, 3].map(|i| LAST_Q[k][i].load(Ordering::Relaxed)) {
+            tell_car(k, arm, hand_game, now);
+        }
         if k == 1 {
             let gun = grip.as_ref().filter(|_| gun_hand() == 1);
             gh_seen(n, arm.hand, gun, &object, uo.t, now);
@@ -4992,33 +5082,34 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             own_s - head,
         );
         let push = own_s + slide - s;
-        let (s, e, w) = if push.is_finite() && push.length() > 1e-4 && push.length() < 0.5 {
-            let near = arm.near.iter().take(usize::from(arm.n_near).min(MAX_NEAR));
-            for d in near.filter(|d| u32::from(**d) < n) {
-                let x = rd_x(object(*d));
-                // (0.9.171) They go with it: left behind, the top of the sleeve stayed beside
-                // the eyes, where the picture cuts what is too near.
-                let part = shoulder_weight(x.t, s, e, po.t).max(SLIDE_NEAR);
-                wr_t(object(*d), x.t + push * part);
-            }
-            for d in arm
-                .below_upper
-                .iter()
-                .take(usize::from(arm.n_upper).min(MAX_DESC))
-                .chain(&ex[0][..nx[0]])
-                .filter(|d| u32::from(**d) < n)
-            {
-                let x = rd_x(object(*d));
-                wr_t(object(*d), x.t + push);
-            }
-            let to = rotate(conj(po.q), s + push - po.t);
-            wr_t(local(arm.upper), to);
-            store3(&SLIDE_OWN[k], own_t);
-            store3(&SLIDE_WROTE[k], to);
-            (s + push, e + push, w + push)
-        } else {
-            (s, e, w)
-        };
+        let (s, e, w) =
+            if push.is_finite() && push.length() > 1e-4 && push.length() < STOOP_SLIDE_M + 0.1 {
+                let near = arm.near.iter().take(usize::from(arm.n_near).min(MAX_NEAR));
+                for d in near.filter(|d| u32::from(**d) < n) {
+                    let x = rd_x(object(*d));
+                    // (0.9.171) They go with it: left behind, the top of the sleeve stayed beside
+                    // the eyes, where the picture cuts what is too near.
+                    let part = shoulder_weight(x.t, s, e, po.t).max(SLIDE_NEAR);
+                    wr_t(object(*d), x.t + push * part);
+                }
+                for d in arm
+                    .below_upper
+                    .iter()
+                    .take(usize::from(arm.n_upper).min(MAX_DESC))
+                    .chain(&ex[0][..nx[0]])
+                    .filter(|d| u32::from(**d) < n)
+                {
+                    let x = rd_x(object(*d));
+                    wr_t(object(*d), x.t + push);
+                }
+                let to = rotate(conj(po.q), s + push - po.t);
+                wr_t(local(arm.upper), to);
+                store3(&SLIDE_OWN[k], own_t);
+                store3(&SLIDE_WROTE[k], to);
+                (s + push, e + push, w + push)
+            } else {
+                (s, e, w)
+            };
         let bend = match solve(s, e, w, goal, pole) {
             Some(b) if (goal - s).length() < MAX_GOAL_M => b,
             _ => {
@@ -5425,6 +5516,8 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
     crate::magazine::posed(now, left, gun);
     // Both hands as placed now, for what they pick up (grab.rs).
     if wrote && crate::grab::live() {
+        // (Where they are drawn: what they take is in the world.)
+        let drawn = crate::bodysize::factor();
         crate::grab::hands(
             now,
             [0, 1].map(|k: usize| {
@@ -5434,7 +5527,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                     crate::grab::Drawn {
                         bone,
                         q: x.q,
-                        at: x.t,
+                        at: x.t * drawn,
                         along: rotate(x.q, Vec3::new(a[0], a[1], a[2])),
                         thumb: rotate(x.q, Vec3::new(a[3], a[4], a[5])),
                     }
@@ -7133,7 +7226,8 @@ pub fn set_goals(now_us: u64, at: [Option<Vec3>; 2], turn: [Option<(Vec3, Vec3)>
         mode: LIVE,
         time_us: now_us,
         on: at.map(|v| u32::from(v.is_some_and(|v| v.is_finite()))),
-        at: at.map(p),
+        // The skeleton's own place for the drawn wrist to be there (bodysize.rs).
+        at: at.map(|v| p(v.map(crate::bodysize::goal))),
         turn: turn.map(|t| u32::from(t.is_some())),
         along: turn.map(|t| p(t.map(|t| t.0))),
         thumb: turn.map(|t| p(t.map(|t| t.1))),
@@ -9164,6 +9258,9 @@ unsafe fn gh_entity(now: u64, weapon: usize, rows: &[Vec3; 3], place: Vec3, db: 
     let since_draw = now.saturating_sub(GH_WEAPON_US.load(Ordering::Relaxed));
     let shot_us = GH.with(|s| s.shot_us);
     let on_shot = shot_us != 0 && now.saturating_sub(shot_us) < GH_AFTER_SHOT_US;
+    if since_draw >= GH_AFTER_DRAW_US && !on_shot && p.length() < GK_NEAR_M {
+        crate::bodysize::weapon(hash, k.q, bt, pos);
+    }
     let bone_x = rotate(k.q, Vec3::new(1.0, 0.0, 0.0));
     // Away from where it sat on the kept bone (agarre10: 3 cm or 5 deg), any time.
     let sat = GE.with(|all| {
@@ -9368,6 +9465,7 @@ pub fn unload() {
     RECORD.release();
     crate::magazine::unload();
     crate::grab::unload();
+    crate::strike::unload();
     let page = STUB.load(Ordering::Acquire);
     let orig = ORIGINAL.load(Ordering::Acquire);
     if page != 0 && orig != 0 {
@@ -11111,6 +11209,10 @@ mod agarre10_tests {
         assert!((Vec3::new(0.10, -0.08, -0.05) + v - (head + shoulder_upright(1))).length() < 1e-5);
         // Never past the most, nor in a jump.
         assert!(slide_wanted(s, Vec3::new(0.1, 1.5, 0.0), 0.54).length() < SLIDE_MAX_M + 1e-4);
+        // Stooping, a hand on the floor is reached from 0.9 m above it.
+        let (s, floor) = (Vec3::new(0.2, 0.0, 0.0), Vec3::new(0.2, 0.3, -0.9));
+        let v = slide_upto(s, floor, 0.54, STOOP_SLIDE_M);
+        assert!((floor - s - v).length() < 0.54 && v.length() < STOOP_SLIDE_M);
         assert!((slide_towards(s, s + v, 0.01) - s).length() < 0.011);
         assert_eq!(
             slide_wanted(s, Vec3::new(f32::NAN, 0.0, 0.0), 0.54).length(),

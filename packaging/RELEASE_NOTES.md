@@ -1,5 +1,5 @@
 **Alpha version of a VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.210 · host 0.5.117 · HUD 0.2.4 · launcher 0.3.2 · game build 1.0.2.1 only.
+Mod 0.9.255 · host 0.5.162 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.210 · host 0.5.117 · HUD 0.2.4 · launcher 0.3.2 · game build 1.0.2.1
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.210.zip` below.
+1. Download `gta6-vr-v0.9.255.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off** (on VODKA and vodka-continued the mod now does this by itself, see below).
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,9 +17,55 @@ Mod 0.9.210 · host 0.5.117 · HUD 0.2.4 · launcher 0.3.2 · game build 1.0.2.1
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** in the game on vodka-continued with an RTX 4090, mostly with a **simulated headset**. Play on a real Quest 3 has only just begun, and nothing new in 0.9.209 or 0.9.210 has been confirmed on one yet. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** in the game on vodka-continued with an RTX 4090 and a **simulated headset**. This version has **not been tried on a real Quest 3 yet**, and the Linux fix has not been tried on Linux. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.209
+### New since 0.9.210
+
+**Controls that changed**
+
+- **Easier controls** (on from the start):
+  - **Phone:** push the right stick up, without pressing it in, and let go.
+  - **Radar:** click the right stick. Hold it in for the game's markers; the grips now go from one marker to the next.
+  - **Cover:** hold B to take or leave it. A touch of B is still bullet time, now when you let go of it.
+  - **Bullet time** also by pressing both sticks in for a moment and letting go, as the game's own prompt shows. Held for half a second they still open the VR menu.
+  - The old ways go on working. To have only those, turn off "Easy controls" in the launcher, or set `easy_controls = false` in `vivr_host.toml`.
+- **The map opens only from the pause menu.** The right stick + menu button shortcut is gone.
+
+**New**
+
+- **Exit game** is in the VR menu: press A, then A again. It closes without saving, so save first. Written by [Synergistic](https://github.com/Synergistic).
+- **Shops, phone calls and the game's other cameras in 3D** around you, like the cutscenes. In a shop's list, what you choose hangs in front of you.
+- **Your own hands in cars**: a hand that holds the wheel goes round with it, and a free one is where your controller is.
+- **The VR menu in Spanish** when Windows is in Spanish. The launcher can choose the language.
+- **Throw with the grip** too: swing and open your hand, also with sticky bombs.
+- **Being tested, on** (VR menu > Being tested turns each one off):
+  - **Real punches**: a fist hurts whoever it touches, where it touches them; an open hand pushes, and both fists in front of your face stop most of a blow.
+  - **Drag people by hand**: take hold of somebody knocked out with the grip.
+  - **Goods off shelves**: take the small things in shops.
+  - **Horn on the wheel**: push the middle of the steering wheel with an open hand.
+- **Being tested, off**: swimming with your arms, passers-by who stagger when you run into them, steadier lamps, and hands at their real size (all in the same menu page); a laser for the pause menu (`menu_laser` in `vivr_host.toml`, or the launcher).
+
+**Fixed**
+
+- **Turning round on foot**: your body comes round with the view.
+- **Fades to black** cover the whole view, in both eyes at once.
+- **After a fall** the gun no longer hangs in the air without a hand.
+- **Your hands reach the floor** when you crouch, and the view stays down while you do.
+- **Drawing from the right hip** no longer misses when you are turned, bent over or crouched.
+- **In a car the view stays in its place** after the driver has bent down for a while.
+- **Probable fix for the crash when the HUD starts on Linux**, by [L3xPhantom](https://github.com/L3xPhantom). Not tried on Linux yet: please tell us if it helps.
+- With the experimental second eye turned on (`own_other_eye`, off by default), the white spikes on a rifle's stock are gone on two of the three rifles we tried. On the sniper rifle a small black spot can still show when you move it very fast.
+
+**Upgrading from 0.9.210:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept. If you keep your own `vivr.toml`, real punches, dragging people, goods off shelves and the horn stay off until you turn them on in VR menu > Being tested.
+
+**What was tested:** in the game with the simulated headset: our whole list of tests, with Lucía and with Jason (weapons, holsters, menus, shops, cars, falls, punches, the new controls and "Exit game"), without the game closing by itself. Most of it was with alternate eyes, PureDark's add-on and the experimental second eye turned on. With the settings in the zip we ran a shorter list (weapons, holsters, menus, cars, falls and the new controls), also without it closing. Not tested: a real Quest 3, and the Linux fix.
+
+**Seen in our tests:**
+
+- Landing from a fall with the pistol out, your hand can cross the view for about a quarter of a second. It did this before too.
+- Holding B took cover 15 times out of 16.
+
+### New in 0.9.210
 
 A small update. It only changes the picture if you have the experimental second eye turned on (`own_other_eye`, off by default).
 

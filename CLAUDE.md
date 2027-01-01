@@ -29,7 +29,7 @@ the head bone), `pose.rs` (arms after the animation, shots from the gun, aim dot
 `lead.rs` + `eyes.rs` (camera leads the body), `body.rs` + `roomstep.rs` (crouch, lean, room
 steps), `fingers.rs`, `twohand.rs`, `holster.rs`, `reload.rs`, `barrels.rs` (break-action shotguns), `blade.rs` (melee), `adjust.rs` (each weapon in the hand), `recoil.rs`, `snap.rs`, `car.rs`,
 `postfx.rs` + `sharp.rs` (picture settings), `vrmenu.rs` (in-game VR menu, VIper's menu movie in
-`assets/`); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
+`assets/`), `spanish.rs` (the menu's Spanish: every new menu text needs its line there); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
 experiments behind developer keys.
 Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo), `eyedlss.rs` (a DLSS per eye), `center.rs` (DLSS on a box in the middle), `holster.rs`, `larpui.rs` (UI panel, needs a patched larp).
 
@@ -78,6 +78,10 @@ green; don't skip or delete tests to make it pass.
 
 ## Working style
 
+- Version numbers: run `python scripts/versions.py take mod host` (only the crates you change) on
+  your branch **before** building a new version; it takes the next free number and pushes it, so that
+  two branches never have the same one. A build made by joining branches gets its own number and its
+  branch is pushed too. `versions.py release` and `versions.py zip FILE` check a release.
 - Small, focused PRs, following `.github/pull_request_template.md`. Say what was tested in game
   (game build, larp version, GPU, headset/runtime) or "builds only".
 - You can't run the game. Don't claim something works in game unless a human tested it; say what

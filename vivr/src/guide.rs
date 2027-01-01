@@ -34,7 +34,7 @@ pub struct Mark {
     /// In the headset's space (OpenXR LOCAL, m).
     pub at: [f32; 3],
     pub radius: f32,
-    /// 0: go there; 1: the hand is there; 2: what is seen in a scope (scope.rs).
+    /// 0: go there; 1: the hand is there; 2: what is seen in a scope (scope.rs); 3: the aim dot.
     pub kind: u32,
 }
 
@@ -59,7 +59,7 @@ pub fn publish(pose: u32, marks: impl Iterator<Item = Mark>) {
         {
             // (Kind 2 is the scope's place, not a ring: scope.rs has its own setting.)
             for m in marks
-                .filter(|m| on() || m.kind & 0xff == crate::scope::KIND)
+                .filter(|m| on() || m.kind & 0xff == crate::scope::KIND || m.kind == DOT)
                 .take(MOST)
             {
                 let at = 32 + 20 * n;
@@ -104,15 +104,50 @@ pub fn near(k: usize, now_us: u64) -> Option<Vec3> {
     })
 }
 
+/// The aim dot's kind, and the block's version from which the host draws it (0.5.127).
+pub const DOT: u32 = 3;
+const DOT_VERSION: u32 = 3;
+/// Half of the dot, as seen from the eyes (radians).
+const DOT_HALF: f32 = 0.004;
+/// Farther than this both eyes see it at the same place: there it goes (m).
+const DOT_FAR_M: f32 = 20.0;
+
+/// Where the aim dot goes and its radius, for a place `d` from the eyes (headset's axes, m).
+pub fn dot_at(d: [f32; 3], size: f32) -> Option<([f32; 3], f32)> {
+    let far = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if !(far > 0.3 && far < 10_000.0) {
+        return None;
+    }
+    let near = far.min(DOT_FAR_M);
+    // (The host takes radii from 0.005 to 0.5 m.)
+    let radius = (near * DOT_HALF * size).clamp(0.0051, 0.49);
+    Some((d.map(|v| v / far * near), radius))
+}
+
+/// Whether the host draws the aim dot where it is in space.
+pub fn has_dot() -> bool {
+    version() >= DOT_VERSION
+}
+
 /// Whether the host can show what a scope sees (0.5.47 on: its block's version).
 pub fn has_scope() -> bool {
+    version() >= 2
+}
+
+/// The version of the host's block (0: not there).
+fn version() -> u32 {
     let b = BLOCK.load(Ordering::Acquire);
+    if b == 0 {
+        return 0;
+    }
     // SAFETY: as in `publish`.
-    b != 0
-        && unsafe {
-            core::ptr::read_volatile(b as *const u32) == MAGIC
-                && core::ptr::read_volatile((b + 4) as *const u32) >= 2
+    unsafe {
+        if core::ptr::read_volatile(b as *const u32) == MAGIC {
+            core::ptr::read_volatile((b + 4) as *const u32)
+        } else {
+            0
         }
+    }
 }
 
 /// For the log.
@@ -129,4 +164,21 @@ pub fn note() -> alloc::string::String {
         crate::scope::TIMES.load(Ordering::Relaxed),
         crate::viewport::scoped()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dot_is_as_big_to_the_eyes_near_and_far() {
+        for far in [2.0f32, 15.0, 60.0, 250.0] {
+            let (at, radius) = dot_at([0.6 * far, 0.0, -0.8 * far], 1.0).unwrap();
+            let near = libm::sqrtf(at[0] * at[0] + at[2] * at[2]);
+            assert!((near - far.min(DOT_FAR_M)).abs() < 1e-3);
+            assert!((at[0] / near - 0.6).abs() < 1e-5 && (radius / near - DOT_HALF).abs() < 1e-5);
+        }
+        assert!(dot_at([0.0; 3], 1.0).is_none());
+        assert!(dot_at([f32::NAN, 0.0, 0.0], 1.0).is_none());
+    }
 }

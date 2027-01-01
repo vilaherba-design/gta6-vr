@@ -10,13 +10,14 @@ How to turn VR on, set it up and play. To install the mod, see the
 **In this guide:** [Turning VR on](#turning-vr-on) · [Controls](#controls) · [Weapons](#weapons) ·
 [Throwing and picking up](#throwing-and-picking-up) · [Car](#in-a-car) · [Aircraft and parachute](#in-the-air) · [Ladders](#ladders) ·
 [Phone and food](#phone-food-and-water) · [Your body](#your-body-in-the-room) ·
-[Keyboard](#keyboard-numlock-on) · [VR menu](#the-vr-menu) ·
+[Keyboard](#keyboard-numlock-on) · [VR menu](#the-vr-menu) · [Closing the game](#closing-the-game) ·
 [If something goes wrong](#if-something-goes-wrong)
 
 ## Before you start
 
 - **larp settings (F10):** frame generation **off** and HDR **off**. Generated frames have no head
-  pose and make the picture shake. Don't use larp's own first-person view (F7) in VR.
+  pose and make the picture shake. Don't use larp's own first-person view (F7) in VR. With VODKA and
+  vodka-continued the mod starts the game without HDR by itself, and your own setting is not changed.
 - **Headset:** start Virtual Desktop on the PC and connect the Quest 3 **before** starting the
   game. VDXR must be the active OpenXR runtime (Virtual Desktop sets it).
 - **Keyboard:** NumLock **on** (the mod's keys are on the numpad).
@@ -75,8 +76,11 @@ Weapons, World and vehicles, and Advanced. You can also type a word in **Find a 
 
 In cutscenes you are inside the scene, in 3D: you see it from where it is filmed, look around with
 your head, and every new shot starts in front of you. To see them on the flat screen instead, turn
-off **Picture** > **Scenes in 3D**. During phone calls, in shops and with other scripted cameras the
-headset goes back to the flat screen by itself, and returns to VR afterwards.
+off **Picture** > **Scenes in 3D**. Shops, phone calls and the game's other cameras are seen the same way
+(`shots_3d = false` in `vivr.toml`, or the launcher's "Shops and calls in 3D", puts them back on the flat
+screen). Its zooms and the phone's own camera stay flat, and VR goes on afterwards by itself.
+In a shop's list (guns, for one) what you choose hangs in front of you: the left stick goes through the
+list, the right stick turns the thing round, and B, held, closes the list.
 
 ## Controls
 
@@ -84,31 +88,49 @@ headset goes back to the flat screen by itself, and returns to VR afterwards.
 
 <img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
 
-<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; right stick plus menu button for the map; left grip held for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
+<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad; right stick pushed up for the phone; right stick pressed for the radar and the markers; left grip held for the weapon wheel; B held for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
 
 | Controller | In the game |
 |------------|-------------|
 | Left stick | Walk (towards where you look; side and back step without turning) |
 | Right stick | Turn (smooth, or snap turn if you set it in the menu). Pulled back: turn round (menu > Controllers > "Look back") |
+| Right stick pushed up, not pressed | Phone, as you let go. Held for half a second: the app the game keeps there, or what you can do from the vehicle |
 | Right trigger | Shoot (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
-| B | Bullet time (the game's L3+R3); `b_bullet_time = false` in `vivr_host.toml` turns it off. No button crouches: crouch yourself |
+| B | A touch: bullet time (the game's L3+R3), as you let go; `b_bullet_time = false` in `vivr_host.toml` turns it off. Held: take cover, leave cover (RB). No button crouches: crouch yourself |
 | Left stick click | L3 |
-| Right stick click (press and let go) | R3 |
-| Menu button (left hand) | Start (pause menu) |
-| Right stick pressed in and tilted | D-pad (up: phone). The left stick goes on walking |
-| Right stick pressed in + menu button | View / Back (map) |
-| Right stick pressed in and tilted down | A touch: the radar and the bars. Held: the game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination, the menu button shows it on the map |
+| Right stick click (press and let go) | The radar and the bars. While aiming, R3 (zoom) |
+| Right stick held pressed in | The game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination, and the grips go from one to the next |
+| Menu button (left hand) | Pause menu. The map is in there: press A on it. No other button opens it |
+| Both sticks pressed in for a moment and let go | Bullet time, as the game's own prompt shows it (L3+R3) |
+| **Both sticks held in for half a second** | **VR menu** |
+| Right stick pressed in and tilted | D-pad: left, radio; right, partner menu. The left stick goes on walking |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |
-| Right stick pressed in + right grip | Take cover, leave cover (RB) |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
 | Grips, in the pause menu | Previous / next tab |
-| **Both sticks held in for half a second** | **VR menu** |
 | Grips | Take and put away weapons from the body (holsters), pick things up, climb ladders |
+
+The ways of earlier versions go on working too: the right stick pressed in and tilted up (phone) or down (radar, markers), and pressed in with the right grip (cover). If you
+would rather have only those, turn off **Easy controls** in the launcher's Controllers page
+(`easy_controls` in `vivr_host.toml`).
 
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
+
+**What the game does with each button**, on foot:
+
+| To | Do this |
+|----|---------|
+| Run | Left stick click |
+| Jump, climb | **A** |
+| Get in a vehicle, use something | **Y** |
+| Hit | Swing your arm (see [Weapons](#weapons)), or **X** with empty hands |
+| Block or dodge in a fight | **A**, or both fists in front of your face |
+| Zoom while aiming | Right stick click |
+| Change the radio | Right stick pressed in and tilted left. Held: the radio menu |
+| Set off an explosive you have placed | Right stick pressed in and tilted right |
+| Call up the partner menu | The same, held |
 
 **The weapon wheel:** hold the left grip closed and point with the right stick at what you want; the
 right grip changes between weapons and items. Open the grip to take it. At your belt
@@ -159,6 +181,9 @@ menu > Controllers > "Weapon wheel in 3D".
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
+- **Real punches** (being tested): a fist hurts whoever it touches, where it touches them, and an open hand pushes.
+  Both fists held in front of your face stop most of a blow. Menu > Being tested > "Real punches" turns it off,
+  and then a fast swing is the game's own punch.
 - **Knives and bats:** hold the right trigger and swing your arm fast to hit. Weapons > "Knives and bats"
   turns it off, and then the trigger attacks.
 - **A weapon sits badly in your hand?** Take it, open the menu and go to Weapons > "Weapon in hand": move it
@@ -173,11 +198,16 @@ menu > Controllers > "Weapon wheel in 3D".
 
 - **Grenades and bottles:** hold the trigger, swing your arm and let go: they fly the way you throw
   them. With the hand still, the game throws as usual.
+- **With the grip:** you can also hold them with the grip closed, swing and open your hand. Sticky bombs too.
 
 <img src="guide/pick-up.svg" alt="Picking things up: bring an empty hand, close the grip when it buzzes, swing and let go to throw" width="900">
 
 - **Loose things:** bring an empty hand to something small. If the controller buzzes, close the grip to
   take it; swing and let go to throw it.
+- **Things in shops** (being tested): hands also take the small things on the shelves, and what stands on them
+  comes down too. Menu > Being tested > "Goods off shelves".
+- **Somebody knocked out** (being tested): close an empty hand's grip on them to drag them; let go in a swing to
+  throw them. Menu > Being tested > "Drag people by hand".
 
 ### Doors
 
@@ -204,6 +234,11 @@ menu > Controllers > "Weapon wheel in 3D".
 - **The left grip** takes the wheel when that hand is at the wheel, and the pistol anywhere else, for example
   by the window or raised to aim. While that hand is on the wheel its trigger does not shoot. To have the left grip only for
   the pistol: menu > Controllers > "Both hands on wheel". On motorbikes and boats only the right hand steers.
+- **Your own hands:** inside a car your hands are where your controllers are. One that holds the wheel stays
+  on its rim and goes round with it. Driving with the stick, with nothing held, the character's hands are on the
+  wheel. Launcher > "Your own hands in cars", or `car_hands = false` in `vivr.toml`, to always have those.
+- **Horn on the wheel** (being tested): push the middle of the wheel with an open hand. In a car that has nitrous, it
+  sets that off instead. Menu > Being tested > "Horn on the wheel".
 - With a hand on the wheel the stick is for the pedals; it steers only if you push it well to a side.
 - **Look back:** hold the right stick back to see what is behind you; let go to look ahead again. Not while
   the left grip is closed on the pistol: that stick drives then.
@@ -221,7 +256,8 @@ The other buttons, in any vehicle on land or water:
 | Right stick pressed in and tilted left or right | Indicators |
 | The same, held left | Vehicle menu |
 | The same, held right | Partner menu |
-| Right stick pressed in and tilted down | A touch: the radar. Held: the markers |
+| Right stick click | The radar. Held: the markers |
+| Right stick pushed up | Phone, as you let go. Held for half a second: what you can do from the vehicle. Not while the left hand holds the pistol |
 
 ### In the air
 
@@ -247,7 +283,7 @@ The other buttons, in any vehicle on land or water:
 
 ### Phone, food and water
 
-- **Phone:** press the right stick in and tilt it up to take it out (the d-pad's up). Then the right stick
+- **Phone:** push the right stick up, without pressing it, to take it out. Let it go back, and then the right stick
   moves through it, **A** chooses and **B** goes back.
 - **Eating, drinking and diving** are the game's RB: the right grip, only while they are possible.
 - **Food from the chest** (menu > Game > "Food from chest"): close the left grip at the left of your chest
@@ -287,20 +323,32 @@ The other Ctrl/Shift + numpad keys are developer tests: avoid them while playing
 Open it with **both thumbsticks held in**, or **Ctrl+Alt+M**. Move with the left stick (up/down
 picks a row, left/right changes it), **A** chooses, **B** goes back. With the keyboard: arrows,
 Enter, Backspace. You don't walk while the menu is open. Changes apply at once and are saved.
+The menu is in Spanish when Windows is, and in English otherwise (the launcher's "VR menu language"
+chooses by hand).
 
 | Page | What you set there |
 |------|--------------------|
 | VR on | VR on / off |
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
-| Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D, menu size |
-| HUD | The HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
-| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
+| Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D |
+| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
+| Controllers | Vibration (and each gun its own), stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
-| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated |
+| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated, climb by hand |
 | Weapons | Virtual stock, rifle scope and its zoom, aim dot, kick, straight bullets, knives and bats |
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one, open the barrels |
 | Weapons > Holding them | Two-handed weapons, fingers on each gun, long gun on the back |
 | Weapons > Weapon in hand | The weapon you hold: where it sits in your hand and how it is turned |
+| Being tested | New things, not sure yet. On at first: real punches, drag people by hand, goods off shelves and the horn on the wheel. Off: steady lamps, hands at real size, people stagger and swim with your arms |
+| Exit game | Closes the game without taking the headset off: save first, then press **A** twice |
+
+## Closing the game
+
+1. Save your game. The menu button on the left controller opens the game's pause menu.
+2. Open the VR menu (both sticks held in), go to **Exit game** and press **A**, then **A** again. The game closes as
+   it is, without saving.
+
+Or close the game's window on the PC: Virtual Desktop shows you the desktop without taking the headset off.
 
 ## Settings files
 
@@ -315,7 +363,10 @@ edit them by hand only for things they don't have (each line is explained in the
 ## Known problems
 
 - Flash grenades are untested.
-- Everything new since 0.9.175 has only been tried with a simulated headset.
+- Most of what is new since 0.9.175 has only been tried with a simulated headset.
+- With the experimental second eye (`own_other_eye`) on, a small black spot can show for a moment when you move a
+  sniper rifle very fast next to your face.
+- In a lorry, your hands lie on the wheel's rim instead of closing round it.
 - Looking straight down while crouched, a corner of the sleeve can still be cut.
 - The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it
   again.
@@ -331,4 +382,5 @@ edit them by hand only for things they don't have (each line is explained in the
 | Hands or body don't fit you | Menu > Body > Calibrate, then fine-tune Body > Arm length with a tape measure. |
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Controllers > Turn: snap turn. Keep the game's frame rate as high as you can. |
+| The colours are grey or the HUD flickers | HDR is on. Update to 0.9.209 or later, which keeps it off, or turn it off in VODKA or larp (F10). |
 | The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

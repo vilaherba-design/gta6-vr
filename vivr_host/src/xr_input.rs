@@ -30,6 +30,8 @@ pub(super) struct Input {
     menu: xr::Action,
     haptic: xr::Action,
     pose: xr::Action,
+    /// Where the controller points (0.5.151, laser.rs).
+    aim: xr::Action,
     /// Touches (capacitive), for the fingers and the menu: none when the runtime refused them.
     touches: Option<Touches>,
 }
@@ -158,6 +160,12 @@ impl Input {
                 xr::ActionType::POSE_INPUT,
                 true,
             )?,
+            aim: action(
+                "aim_pose",
+                "Hacia donde apunta la mano",
+                xr::ActionType::POSE_INPUT,
+                true,
+            )?,
             touches: Some(Touches {
                 trigger: action(
                     "touch_trigger",
@@ -206,6 +214,8 @@ impl Input {
             (input.haptic, c"/user/hand/right/output/haptic"),
             (input.pose, c"/user/hand/left/input/grip/pose"),
             (input.pose, c"/user/hand/right/input/grip/pose"),
+            (input.aim, c"/user/hand/left/input/aim/pose"),
+            (input.aim, c"/user/hand/right/input/aim/pose"),
         ] {
             bindings.push(xr::ActionSuggestedBinding {
                 action,
@@ -287,12 +297,30 @@ impl Input {
         api: &Api,
         session: xr::Session,
     ) -> Result<[xr::Space; 2], String> {
+        self.spaces_of(self.pose, api, session)
+    }
+
+    /// The same for where each points.
+    pub(super) unsafe fn aim_spaces(
+        &self,
+        api: &Api,
+        session: xr::Session,
+    ) -> Result<[xr::Space; 2], String> {
+        self.spaces_of(self.aim, api, session)
+    }
+
+    unsafe fn spaces_of(
+        &self,
+        action: xr::Action,
+        api: &Api,
+        session: xr::Session,
+    ) -> Result<[xr::Space; 2], String> {
         let mut out = [xr::Space::NULL; 2];
         for (i, hand) in self.hands.iter().enumerate() {
             let info = xr::ActionSpaceCreateInfo {
                 ty: xr::StructureType::ACTION_SPACE_CREATE_INFO,
                 next: std::ptr::null(),
-                action: self.pose,
+                action,
                 subaction_path: *hand,
                 pose_in_action_space: super::IDENTITY,
             };
@@ -534,6 +562,7 @@ impl Input {
             right_click,
             left_free: false,
             at_belt: false,
+            easy: Default::default(),
             buttons,
         }))
     }

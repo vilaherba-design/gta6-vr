@@ -23,8 +23,45 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// Frag grenade, molotov, flash grenade.
-const THROWN: [u32; 3] = [0xC24E_18BF, 0x517A_B3F0, 0x82AC_E2D4];
+/// Frag grenade, molotov, flash grenade, sticky bomb.
+const THROWN: [u32; 4] = [0xC24E_18BF, 0x517A_B3F0, 0x82AC_E2D4, 0x25EA_E03C];
+
+/// VRG1 (host 0.5.152): "in a vehicle", said on foot: the game's trigger is pulled for the mod. (Every
+/// bit is taken.)
+pub const GAME_FIRE: u32 = 1 << 8;
+/// For this long (us): the game takes the pin; then it is let go, and it throws.
+const PULL_US: u64 = 160_000;
+/// Since when until when it is pulled.
+static PULL_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// The left hand took the thing out of its holster: its grip throws it too.
+static BY_LEFT: AtomicBool = AtomicBool::new(false);
+
+/// holster.rs: which hand drew the weapon that comes to the hands now.
+pub fn drawn_by(hand: usize) {
+    BY_LEFT.store(hand == 0, Ordering::Relaxed);
+}
+
+/// Whether the grip of that hand holds the thing (the game has it in the right hand always).
+pub fn held_by(k: usize) -> bool {
+    k == 1 || BY_LEFT.load(Ordering::Relaxed)
+}
+
+/// (0.9.247) The hook: the hand let go of its grip in a swing: thrown, the trigger pulled for it.
+pub fn let_go(now_us: u64, hand: Vec3, v: Vec3) {
+    if now_us < PULL_UNTIL.load(Ordering::Relaxed) || AT.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    PULL_UNTIL.store(now_us + PULL_US, Ordering::Relaxed);
+    thrown(now_us + PULL_US, hand, v);
+}
+
+pub fn flags(now_us: u64) -> u32 {
+    if now_us < PULL_UNTIL.load(Ordering::Relaxed) {
+        GAME_FIRE
+    } else {
+        0
+    }
+}
 
 pub fn is_thrown(hash: u32) -> bool {
     THROWN.contains(&hash)
@@ -69,7 +106,7 @@ impl Arm {
         self.opened(now_us, hand).and_then(flight)
     }
 
-    /// The same, with the hand's own velocity when it lets go now (grab.rs).
+    /// (0.9.247: `trigger` may be the grip.) The same, with the hand's own velocity when it lets go now (grab.rs).
     pub fn opened(&mut self, now_us: u64, hand: Option<(Vec3, f32)>) -> Option<Vec3> {
         let Some((p, trigger)) = hand.filter(|(p, t)| p.is_finite() && t.is_finite()) else {
             *self = Self::new();
@@ -236,6 +273,24 @@ pub fn note() -> alloc::string::String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grip_let_go_pulls_the_trigger_once() {
+        let v = Vec3::new(0.0, 6.0, 2.0);
+        assert!(is_thrown(0x25EA_E03C));
+        let_go(5_000_000, Vec3::new(0.0, 0.3, 0.0), v);
+        assert_eq!(flags(5_000_001), GAME_FIRE);
+        assert_eq!(flags(5_000_000 + PULL_US), 0);
+        assert_eq!(AT.load(Ordering::Relaxed), 5_000_000 + PULL_US);
+        // Still on its way: not again.
+        let_go(5_400_000, Vec3::new(0.0, 0.3, 0.0), v);
+        assert_eq!(flags(5_400_001), 0);
+        AT.store(0, Ordering::Relaxed);
+        drawn_by(0);
+        assert!(held_by(0) && held_by(1));
+        drawn_by(1);
+        assert!(!held_by(0));
+    }
 
     /// The hand goes from `a` to `b` in `ms`, the trigger let go at the end (every 11 ms).
     fn swing(a: Vec3, b: Vec3, ms: u64) -> Option<Vec3> {

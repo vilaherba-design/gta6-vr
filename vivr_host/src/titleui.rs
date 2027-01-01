@@ -1410,13 +1410,18 @@ pub(crate) fn host_device(device: &ID3D12Device) {
             hook_host_create_rtv as *const () as usize,
             "host CreateRenderTargetView",
         );
-        let list: windows::core::Result<ID3D12GraphicsCommandList> = (|| {
-            let alloc: ID3D12CommandAllocator =
-                device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-            device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)
-        })();
-        match list {
-            Ok(list) => {
+        // The allocator has to outlive the list's recording: vkd3d-proton (Linux) takes the command
+        // buffer away from a list still open when its allocator goes, and `Close` then ends a null one.
+        let made: windows::core::Result<(ID3D12CommandAllocator, ID3D12GraphicsCommandList)> =
+            (|| {
+                let alloc: ID3D12CommandAllocator =
+                    device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                let list =
+                    device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)?;
+                Ok((alloc, list))
+            })();
+        match made {
+            Ok((alloc, list)) => {
                 let ok2 = S_HOST_CLEAR_RTV.patch(
                     table_of(list.as_raw()),
                     HOST_CLEAR_RTV,
@@ -1424,6 +1429,8 @@ pub(crate) fn host_device(device: &ID3D12Device) {
                     "host ClearRenderTargetView",
                 );
                 let _ = list.Close();
+                drop(list);
+                drop(alloc);
                 log!(
                     "ui: the host device is watched for our HUD texture: {}",
                     if ok && ok2 { "yes" } else { "NO" }
