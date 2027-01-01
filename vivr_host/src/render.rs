@@ -2300,6 +2300,7 @@ pub(crate) mod tests {
     fn a_fade_is_over_the_whole_view() {
         const W: u32 = 192;
         const H: u32 = 108;
+        let _turn = one_software_device();
         // SAFETY: Direct3D 12 calls on objects made here.
         unsafe {
             LoadLibraryW(w!("d3d12.dll")).unwrap();
