@@ -592,6 +592,63 @@ float2 carried(int2 p, float floor_z) {
     return found;
 }
 
+// The hand and what it holds, that moved and that the frame's border cuts: how all of it that the frame shows
+// near there went, by how far each bit is (of one thing that does not bend: nearer, farther). One row's
+// bit alone, as far off as the arm, says too little of a gun's stock much nearer than that.
+// xy: what all of it went, zw: and that much more for each depth; false: it hardly moved, or there is none.
+bool held_ways(int2 p, int rim, out float4 went) {
+    static const int IN[6] = {3, 60, 140, 260, 420, 640};
+    static const int UP[9] = {0, -60, 60, -140, 140, -260, 260, -420, 420};
+    went = 0;
+    float3 sum = 0;  // (weights; times the depth; times its square)
+    float4 ways = 0; // (the ways; times the depth)
+    int count = 0;
+    [loop] for (int i = 0; i < 54; i++) {
+        int2 c = int2(rim + (rim == 0 ? 1 : -1) * IN[i % 6], p.y + UP[i / 6]);
+        if (c.y < 0 || c.y >= int(size.y)) continue;
+        float z = guide.Load(int3(c, 0));
+        if (z < near_plane / 1.5) continue;
+        float2 m = way.Load(int3(c, 0)) - with_head(float2(float(c.x) + over(z), c.y), 0);
+        float off = float(UP[i / 6]) / 150;
+        float w = z * z / (near_plane * near_plane) / (1 + off * off);
+        sum += float3(1, z, z * z) * w;
+        ways += float4(m, m * z) * w;
+        count++;
+    }
+    if (count < 5) return false;
+    float most = sum.x * 1.02; // (rather none of the first, when they are all as far)
+    float by = most * sum.z - sum.y * sum.y;
+    went = float4(ways.xy * sum.z - ways.zw * sum.y, ways.zw * most - ways.xy * sum.y) / max(by, 1e-12);
+    return any(abs(ways.xy / sum.x) > 12);
+}
+
+// The place in the last picture of what goes past the frame's border at a point, the nearest that fits
+// (below 0: nothing of it is there now).
+float2 held_past(float2 pf, float4 went) {
+    float2 turn = with_head(pf, 0);
+    float high = min(1, near_plane / 0.05), low = near_plane / 1.5;
+    float before = high;
+    [loop] for (int i = 1; i <= 40; i++) {
+        // (As many looks for each part of the distance.)
+        float d = high * pow(low / high, float(i) / 40);
+        float2 q = pf + turn + went.xy + went.zw * d;
+        float there = in_old(q) ? old_z(q) : 0;
+        if (there >= d && there <= before * 1.1) {
+            [loop] for (int k = 0; k < 3; k++) {
+                float2 finer = pf + turn + went.xy + went.zw * there;
+                if (!in_old(finer)) break;
+                float again = old_z(finer);
+                if (abs(again - there) > 0.1 * there) break;
+                q = finer;
+                there = again;
+            }
+            if (past_border(int(pf.x), there)) return q;
+        }
+        before = d;
+    }
+    return -1;
+}
+
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
 // something did are not slowed down by what only the others need. (The whole of it in the pass itself,
 // not in a function they share: the Windows compiler loses a `return` out of two loops there.)
@@ -711,11 +768,33 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
+    // The hand and what it holds, moving, cut by the frame's border: all of what the frame shows of it says
+    // how it went, and so whether a part of it is here now. If none is, no piece of it is to be drawn.
+    bool none_held = false;
+    int cut = shift > 0 ? 0 : width - 1;
+    [branch] if (hole && !crack && (flags & 1) && aside == 0 && past_border(p.x, 1)) {
+        float4 went;
+        if (held_ways(p, cut, went)) {
+            float2 part = held_past(pf, went);
+            if (part.x >= 0) {
+                result[p] = show(old_sharp(part), float3(0.1, 0.8, 0.5));
+                return;
+            }
+            // (A thread in the middle of it, where one of its edges hid a little of it: as just beside.)
+            float2 before = held_past(pf - float2(5, 0), went);
+            [branch] if (before.x >= 0 && held_past(pf + float2(5, 0), went).x >= 0) {
+                result[p] = show(old_at(before), float3(0.1, 0.8, 0.5));
+                return;
+            }
+            none_held = true;
+        }
+    }
+
     // A near thing that the frame's border cuts goes on past it, and this eye sees more of it: moved
     // as what the border cut of it, in this row or in one above or below. (Asked first of the last
     // picture, that has none of it for most points.)
     int rim = shift > 0 ? 0 : width - 1;
-    [branch] if ((flags & 1) && past_border(p.x, 1)) {
+    [branch] if ((flags & 1) && !none_held && past_border(p.x, 1)) {
         float2 at = pf + with_head(pf, 0);
         float any_near = max(old_z(at), max(max(old_z(at + float2(64, 0)), old_z(at - float2(64, 0))),
                                             max(old_z(at + float2(0, 64)), old_z(at - float2(0, 64)))));
@@ -888,7 +967,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     // A near thing just beside: is this a part of it that the frame does not show?
     float near_z = -1;
     float2 near_way = 0;
-    [branch] if (toward >= 0 && (flags & 1)) {
+    [branch] if (toward >= 0 && !none_held && (flags & 1)) {
         static const int NEAR[16] = {1, 3, 6, 9, 16, 24, 36, 48, 68, 96, 160, 240, 360, 520, 760, 1100};
         // (A gun's stock at the face lies hundreds of pixels to the side of its place in the frame, and
         // hides that much of the arm behind it: that far only where this eye had something within reach.)
@@ -1217,6 +1296,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             return;
         }
     }
+    if (none_held && seen && old_z(q) > near_plane / 1.5) deeper = true;
     if (behind && !deeper) {
         result[p] = show(old_sharp(q), float3(0, 1, 0));
         return;
@@ -1348,6 +1428,17 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 result[p] = show(old_at(q + by), float3(0.5, 1, 0.5));
                 return;
             }
+        }
+    }
+    // Where the gun was and is no more, and neither kept nor seen since: what is beside that.
+    [branch] if (none_held && deeper) {
+        static const int OUT[10] = {12, 24, 40, 64, 96, 140, 200, 280, 400, 600};
+        [loop] for (int k = 0; k < 40; k++) {
+            float2 by = float2(k & 2 ? 0 : (k & 1 ? -1 : 1), k & 2 ? (k & 1 ? -1 : 1) : 0) * OUT[k >> 2];
+            float2 o = pf + with_head(pf, 0) + by;
+            if (!in_old(o) || old_wide(o).y > near_plane / 0.8) continue;
+            result[p] = show(old_at(o), float3(0.6, 0.3, 1));
+            return;
         }
     }
     if (alike.x >= 0) {
