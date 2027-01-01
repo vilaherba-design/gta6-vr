@@ -1568,14 +1568,19 @@ impl<'a> Session<'a> {
         // the session ends: a pad that comes and goes would pause the game.
         let now_ms = self.started.elapsed().as_millis() as u64;
         let (left_free, at_belt) = (crate::pad::left_free(), crate::pad::at_belt());
+        let easy = crate::pad::easy();
         let mapped = touch
             .map(|t| crate::padmap::Touch {
                 left_free: left_free && t.left_trigger < 0.3,
                 at_belt,
+                easy,
                 ..t
             })
             .map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
-        pad::set(Some(mapped.unwrap_or_default()));
+        pad::set(Some(mapped.unwrap_or(crate::padmap::Pad {
+            b_over: true,
+            ..Default::default()
+        })));
         let (mut low, mut high) = pad::rumble();
         if cfg.vibration_limit {
             let on_foot =

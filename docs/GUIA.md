@@ -48,15 +48,16 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 
 <img src="guide/es/controllers.svg" alt="Qué hace a pie cada botón de los dos mandos de Quest" width="900">
 
-<img src="guide/es/combos.svg" alt="Combinaciones de botones: menú VR, cruceta, teléfono, mapa, rueda de armas, cubrirse, agarrar a alguien y pestañas" width="900">
+<img src="guide/es/combos.svg" alt="Combinaciones de botones: menú VR, cruceta, teléfono, radar y marcadores, rueda de armas, cubrirse, agarrar a alguien y pestañas" width="900">
 
 - Caminas hacia donde miras. De lado y hacia atrás andas sin girarte.
 - El giro puede ser suave o a saltos: menú VR > **Mandos** > **Giro**.
 - **Media vuelta:** tira del stick derecho hacia atrás y miras justo a tu espalda. Se apaga en menú VR > **Mandos** > **Mirar atrás**.
-- **B** es el tiempo bala. Ningún botón te agacha: agáchate de verdad.
-- **Cruceta:** se inclina el mismo stick derecho que aprietas. Con el izquierdo sigues andando.
-- **Marcadores:** con el stick derecho apretado, un toque hacia abajo enseña el radar. Mantenido hacia abajo salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, y fija el destino con el gatillo derecho.
+- **B:** un toque es el tiempo bala, al soltarlo. Mantenido, te cubres o dejas de cubrirte. Ningún botón te agacha: agáchate de verdad.
+- **Cruceta:** se inclina el mismo stick derecho que aprietas (izquierda, la radio; derecha, los compañeros). Con el izquierdo sigues andando.
+- **Radar y marcadores:** aprieta el stick derecho y sale el radar. Si lo mantienes apretado salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, y fija el destino con el gatillo derecho.
 - **Mapa:** se abre solo desde el menú de pausa. Aprieta el botón de menú (mano izquierda) y pulsa **A** en el mapa.
+- **Los controles de antes** siguen valiendo: el stick derecho apretado e inclinado arriba (móvil) o abajo (radar), o con el agarre derecho (cubrirse). Si prefieres solo esos, apaga **Controles fáciles** en la página Mandos del lanzador.
 - **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. En el cinturón el agarre coge un cargador, y en el lado izquierdo del pecho saca comida si subes la mano hacia la boca nada más cerrarlo. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Rueda de armas 3D** en menú VR > **Mandos**.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
 
@@ -135,7 +136,8 @@ Los demás botones, en cualquier vehículo de tierra o agua:
 | Stick derecho apretado e inclinado a la izquierda o a la derecha | Intermitentes |
 | Lo mismo, mantenido a la izquierda | Menú del vehículo |
 | Lo mismo, mantenido a la derecha | Menú de compañeros |
-| Stick derecho apretado e inclinado hacia abajo | Un toque, el radar; mantenido, los marcadores |
+| Apretar el stick derecho | El radar; mantenido, los marcadores |
+| Stick derecho hacia arriba | Móvil; mantenido, interactuar desde el vehículo. No mientras la mano izquierda sujeta la pistola |
 
 ## En el aire
 
@@ -155,7 +157,7 @@ Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta
 
 ## Teléfono, comida y agua
 
-- **Teléfono:** aprieta el stick derecho e inclínalo hacia arriba. Después te mueves con el stick derecho, **A** elige y **B** vuelve atrás.
+- **Teléfono:** empuja el stick derecho hacia arriba, sin apretarlo, y suéltalo. Después te mueves con el stick derecho, **A** elige y **B** vuelve atrás.
 - **Comer, beber y bucear:** agarre derecho, solo cuando el juego lo permite.
 - **Comida del pecho:** se enciende y se apaga en menú VR > **Juego** > **Comida del pecho**. Cierra el agarre izquierdo en el lado izquierdo del pecho y sube la mano a la boca sin parar: la comida sale en la mano, el mando vibra y al llegar a la boca recuperas vida. Si dejas la mano quieta con el agarre cerrado, se abre la rueda de armas. Si la sueltas antes, vuelve a la bolsa.
 - **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar en la muñeca**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.

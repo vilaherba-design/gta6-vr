@@ -15,6 +15,18 @@
 //! | direction pad       | press the right stick and tilt it                        |
 //! | LB / RB for sure    | hold the right stick pressed and press that grip         |
 //!
+//! With the easy layout ([`Easy`], 0.5.155, `easy_controls`) what is used most needs no press and
+//! tilt at once, and the rest goes on as above:
+//!
+//! | Xbox pad            | Touch                                                    |
+//! |---------------------|----------------------------------------------------------|
+//! | direction pad up    | push the right stick straight up, not pressed (held on too) |
+//! | direction pad down  | press the right stick; held on, down held on             |
+//! | R3                  | press the right stick while aiming (left trigger)        |
+//! | L3+R3 / RB          | B, when it is let go / held on (pad.rs, on foot)         |
+//!
+//! (The menu button held on is not ours to use: Virtual Desktop opens its own menu with that.)
+//!
 //! The pad's Back (View) has no button here: it opens the game's map, which (0.5.155) opens only
 //! from the pause menu.
 //!
@@ -53,6 +65,74 @@ const TAP_MS: u64 = 400;
 /// How long that R3 press lasts for the game.
 const PULSE_MS: u64 = 150;
 
+/// (0.5.155) A press of the right stick this long, not tilted, is the direction pad's down held.
+const MARKS_MS: u64 = 300;
+/// Once it is, only a tilt past this is another direction (the thumb pressing hard leans).
+const MARKS_OUT: f32 = 0.85;
+/// The right stick pushed this far up (0 to 1) ...
+const PUSH: f32 = 0.75;
+/// ... with no more than this much to a side for each unit up (as lookback.rs in the mod) ...
+const ASKEW: f32 = 0.5;
+/// ... and let go nearer the middle than this.
+const LET_GO: f32 = 0.45;
+/// Both ways nearer the middle than this: the next push counts.
+const REARM: f32 = 0.30;
+
+/// What the easy layout may take now (pad.rs `easy`). All off: the layout of before.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Easy {
+    /// The player is in the world, with nothing that has the buttons for itself: the right stick's
+    /// press is the radar and the markers.
+    pub press: bool,
+    /// And the right stick does not drive: pushed up it is the phone.
+    pub up: bool,
+    /// The player is on foot: with a trigger pulled a gun is being used.
+    pub foot: bool,
+    /// The game's menu or map is open: what was held stops.
+    pub paused: bool,
+}
+
+/// What [`TapHold`] tells of a button.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Press {
+    Nothing,
+    /// It was pressed for a moment and has just been let go.
+    Tapped,
+    /// It has just been held long enough; and it still is.
+    HeldNow,
+    Held,
+}
+
+/// A button that is one thing when pressed for a moment (told as it is let go) and another held on.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum TapHold {
+    #[default]
+    Up,
+    Down(u64),
+    Held,
+    /// Down, but it was something else's: nothing until it is let go.
+    Spent,
+}
+
+impl TapHold {
+    /// One look: `down`, the button; `usable`, it is this one's now.
+    pub fn step(&mut self, down: bool, usable: bool, now_ms: u64, hold_ms: u64) -> Press {
+        let (next, told) = match *self {
+            Self::Down(_) if !down && usable => (Self::Up, Press::Tapped),
+            _ if !down => (Self::Up, Press::Nothing),
+            _ if !usable => (Self::Spent, Press::Nothing),
+            Self::Up => (Self::Down(now_ms), Press::Nothing),
+            Self::Down(since) if now_ms.saturating_sub(since) >= hold_ms => {
+                (Self::Held, Press::HeldNow)
+            }
+            Self::Held => (Self::Held, Press::Held),
+            same => (same, Press::Nothing),
+        };
+        *self = next;
+        told
+    }
+}
+
 /// What the two controllers say at one moment. Sticks: x to the right, y forward, -1 to 1.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Touch {
@@ -73,6 +153,8 @@ pub struct Touch {
     pub left_free: bool,
     /// That hand is, or was a moment ago, at the belt a magazine is taken from.
     pub at_belt: bool,
+    /// What the easy layout may take now (pad.rs).
+    pub easy: Easy,
     /// Per hand (left, right) the VRH1 buttons' bits (see shm.rs `BTN_*`): pressed and touched.
     pub buttons: [u32; 2],
 }
@@ -90,6 +172,9 @@ pub struct Pad {
     /// The controllers' B pressed without the shift (the right stick held): bullet time on
     /// foot (pad.rs). Not an XInput button: never reaches the game as it is.
     pub focus: bool,
+    /// (0.5.155) B is held with the shift, or the controllers say nothing for now: what it was pressed
+    /// for is over, and letting go of it is no tap.
+    pub b_over: bool,
     /// LB / RB pressed as a grip with the right stick held: the game's, never the mod's.
     pub chord: u16,
 }
@@ -204,6 +289,7 @@ impl Pad {
             rx,
             ry,
             focus: self.focus || other.focus,
+            b_over: self.b_over || other.b_over,
             chord: self.chord | other.chord,
         }
     }
@@ -301,6 +387,17 @@ pub struct Mapper {
     pulse_until: u64,
     /// (0.5.99) The game's markers or its wheel were asked for: its picture may be blurred until then.
     blur_until: u64,
+    /// (0.5.155) The press of the right stick is the radar's (the easy layout), not R3.
+    radar: bool,
+    /// It was held on with no tilt: down held.
+    marks: bool,
+    /// The short press of it: down until then.
+    radar_until: u64,
+    radar_now: bool,
+    /// The right stick came from its middle: a push up counts; it is pushed up; up until then.
+    up_armed: bool,
+    up: bool,
+    up_until: u64,
 }
 
 impl Mapper {
@@ -348,24 +445,57 @@ impl Mapper {
         let wheel = self.taken[0];
 
         if t.right_click {
-            self.shift_since.get_or_insert(now_ms);
-            self.dpad = if wheel {
+            if self.shift_since.is_none() {
+                // While aiming, the press is the game's R3 (zoom).
+                let aims = t.easy.foot && unit(t.left_trigger) >= GRIP_ON;
+                self.radar = t.easy.press && !aims;
+            }
+            let since = *self.shift_since.get_or_insert(now_ms);
+            // (Both sticks pressed are the mod's menu.)
+            chorded |= t.menu || t.b || self.radar && t.left_click;
+            let tilt = if wheel {
                 0
             } else {
-                stick_dpad(tilt_x, tilt_y, self.dpad)
+                stick_dpad(tilt_x, tilt_y, if self.marks { 0 } else { self.dpad })
             };
+            let far =
+                i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 >= MARKS_OUT * 32767.0;
+            self.marks = self.taken == [false; 2]
+                && !t.easy.paused
+                && if self.marks {
+                    !far || tilt == DPAD_DOWN
+                } else {
+                    self.radar
+                        && tilt == 0
+                        && !chorded
+                        && !self.chord
+                        && now_ms.saturating_sub(since) >= MARKS_MS
+                };
+            self.dpad = if self.marks { DPAD_DOWN } else { tilt };
             self.away |= self.dpad != 0;
-            chorded |= self.dpad != 0 || t.menu || t.b;
+            chorded |= self.dpad != 0;
             self.chord |= chorded;
             buttons |= self.dpad;
         } else {
             if let Some(since) = self.shift_since.take() {
                 if !self.chord && now_ms.saturating_sub(since) < TAP_MS {
-                    self.pulse_until = now_ms + PULSE_MS;
+                    if self.radar {
+                        self.radar_until = now_ms + PULSE_MS;
+                    } else {
+                        self.pulse_until = now_ms + PULSE_MS;
+                    }
                 }
             }
             self.chord = false;
+            self.marks = false;
             self.dpad = 0;
+        }
+        self.radar_now = now_ms < self.radar_until;
+        if self.radar_now {
+            buttons |= DPAD_DOWN;
+        }
+        if self.push_up(t, wheel || had_wheel, now_ms) {
+            buttons |= DPAD_UP;
         }
         let middle =
             i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 <= DPAD_OFF * 32767.0;
@@ -402,9 +532,39 @@ impl Mapper {
             rx,
             ry,
             focus: t.b && !t.right_click,
+            b_over: t.b && t.right_click,
             chord: if self.taken[0] { LEFT_SHOULDER } else { 0 }
                 | if self.taken[1] { RIGHT_SHOULDER } else { 0 },
         }
+    }
+
+    /// (0.5.155) The right stick pushed straight up from its middle, not pressed: the direction pad's
+    /// up, for as long as it is pushed (and never so short that the game misses it). It turns nothing
+    /// then, until it is back in the middle.
+    fn push_up(&mut self, t: &Touch, wheel: bool, now_ms: u64) -> bool {
+        let [x, y] = t.right_stick;
+        // With a trigger pulled on foot the thumb is busy with a fight.
+        let fights = t.easy.foot && t.left_trigger.max(t.right_trigger) >= GRIP_ON;
+        let free = t.easy.up && !fights && !self.radar_now;
+        if t.right_click || wheel {
+            (self.up_armed, self.up) = (false, false);
+        } else if t.easy.paused {
+            (self.up_armed, self.up, self.up_until) = (false, false, 0);
+        } else if self.up {
+            self.up = y >= LET_GO;
+        } else if !free {
+            self.up_armed = false;
+        } else if self.up_armed && y >= PUSH && x.abs() <= ASKEW * y {
+            (self.up_armed, self.up) = (false, true);
+            self.up_until = now_ms + PULSE_MS;
+        } else if x.abs() < REARM && y.abs() < REARM {
+            self.up_armed = true;
+        } else if x.abs() >= LET_GO && x.abs() > y.abs() {
+            // Gone to a side first: a turn, wherever it goes from there.
+            self.up_armed = false;
+        }
+        self.away |= self.up;
+        self.up || now_ms < self.up_until
     }
 
     /// Per hand (left, right): its grip is LB or RB for the game now, not a hand that closes.
@@ -419,7 +579,7 @@ impl Mapper {
 
     /// (0.5.82) Down is held on the direction pad: the radar, or held on, the markers in the world.
     pub fn map_held(&self) -> bool {
-        self.dpad == DPAD_DOWN
+        self.dpad == DPAD_DOWN || self.radar_now
     }
 
     /// (0.5.99) The markers are in the world (or, 0.5.101, the weapon wheel is open), or were a moment
@@ -781,6 +941,263 @@ mod tests {
         assert_eq!(m.map(&Touch::default(), 100, DEAD).buttons, 0);
     }
 
+    const WORLD: Easy = Easy {
+        press: true,
+        up: true,
+        foot: true,
+        paused: false,
+    };
+
+    fn easy() -> Touch {
+        Touch {
+            easy: WORLD,
+            ..Touch::default()
+        }
+    }
+
+    #[test]
+    fn a_button_is_one_thing_tapped_and_another_held() {
+        let mut b = TapHold::default();
+        assert_eq!(b.step(true, true, 0, 300), Press::Nothing);
+        assert_eq!(b.step(true, true, 200, 300), Press::Nothing);
+        assert_eq!(b.step(false, true, 250, 300), Press::Tapped);
+        assert_eq!(b.step(false, true, 260, 300), Press::Nothing);
+        b.step(true, true, 1000, 300);
+        assert_eq!(b.step(true, true, 1300, 300), Press::HeldNow);
+        assert_eq!(b.step(true, true, 1310, 300), Press::Held);
+        assert_eq!(b.step(false, true, 1400, 300), Press::Nothing);
+        // Something else's at any moment: nothing until it is pressed again.
+        b.step(true, false, 2000, 300);
+        assert_eq!(b.step(true, true, 2100, 300), Press::Nothing);
+        assert_eq!(b.step(true, true, 2500, 300), Press::Nothing);
+        assert_eq!(b.step(false, true, 2600, 300), Press::Nothing);
+        b.step(true, true, 3000, 300);
+        assert_eq!(b.step(false, false, 3100, 300), Press::Nothing);
+    }
+
+    #[test]
+    fn easy_the_right_stick_pushed_up_is_up() {
+        let mut m = Mapper::default();
+        let at = |x: f32, y: f32| Touch {
+            right_stick: [x, y],
+            ..easy()
+        };
+        m.map(&easy(), 0, DEAD);
+        assert_eq!(m.map(&at(0.0, 0.6), 10, DEAD).buttons, 0);
+        let p = m.map(&at(0.2, 0.9), 20, DEAD);
+        assert_eq!((p.buttons, p.rx, p.ry), (DPAD_UP, 0, 0));
+        assert!(m.stick_taken());
+        assert_eq!(m.map(&at(0.0, 0.9), 900, DEAD).buttons, DPAD_UP);
+        // It goes on once the phone it took out is there, and the view waits for the middle.
+        let phone = |y: f32| Touch {
+            right_stick: [0.9, y],
+            ..Touch::default()
+        };
+        assert_eq!(m.map(&phone(0.9), 950, DEAD).buttons, DPAD_UP);
+        let p = m.map(&phone(0.4), 1000, DEAD);
+        assert_eq!((p.buttons, p.rx), (0, 0));
+        m.map(&easy(), 1010, DEAD);
+        assert!(!m.stick_taken());
+        // A flick is long enough for the game to see it.
+        assert_eq!(m.map(&at(0.0, 1.0), 2000, DEAD).buttons, DPAD_UP);
+        assert_eq!(m.map(&easy(), 2030, DEAD).buttons, DPAD_UP);
+        assert_eq!(m.map(&easy(), 2151, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn easy_what_is_no_push_up() {
+        let up = |easy: Easy, x: f32| Touch {
+            right_stick: [x, 1.0],
+            easy,
+            ..Touch::default()
+        };
+        // A turn that slips up; a push from a moment when it was not free; the old layout.
+        let mut m = Mapper::default();
+        m.map(&easy(), 0, DEAD);
+        m.map(
+            &Touch {
+                right_stick: [0.9, 0.1],
+                ..easy()
+            },
+            10,
+            DEAD,
+        );
+        let p = m.map(&up(WORLD, 0.1), 20, DEAD);
+        assert_eq!(p.buttons, 0);
+        assert!(p.ry > 30000);
+        let mut m = Mapper::default();
+        let drives = Easy { up: false, ..WORLD };
+        m.map(&up(drives, 0.0), 0, DEAD);
+        assert_eq!(m.map(&up(WORLD, 0.0), 10, DEAD).buttons, 0);
+        let mut m = Mapper::default();
+        m.map(&Touch::default(), 0, DEAD);
+        assert_eq!(m.map(&up(Easy::default(), 0.0), 10, DEAD).buttons, 0);
+        // Aiming or shooting on foot.
+        let mut m = Mapper::default();
+        m.map(&easy(), 0, DEAD);
+        let t = Touch {
+            left_trigger: 1.0,
+            ..up(WORLD, 0.0)
+        };
+        assert_eq!(m.map(&t, 10, DEAD).buttons, 0);
+        // In the weapon wheel it picks.
+        let mut m = Mapper::default();
+        let wheel = Touch {
+            left_grip: 1.0,
+            left_free: true,
+            ..easy()
+        };
+        m.map(&wheel, 0, DEAD);
+        m.map(&wheel, 300, DEAD);
+        let p = m.map(
+            &Touch {
+                right_stick: [0.0, 1.0],
+                ..wheel
+            },
+            310,
+            DEAD,
+        );
+        assert_eq!((p.buttons, p.ry), (LEFT_SHOULDER, 32767));
+    }
+
+    #[test]
+    fn easy_the_right_stick_pressed_is_the_radar_and_held_the_markers() {
+        let mut m = Mapper::default();
+        let down = Touch {
+            right_click: true,
+            ..easy()
+        };
+        assert_eq!(m.map(&down, 1000, DEAD).buttons, 0);
+        assert_eq!(m.map(&easy(), 1100, DEAD).buttons, DPAD_DOWN);
+        assert!(m.map_held());
+        assert_eq!(m.map(&easy(), 1251, DEAD).buttons, 0);
+        assert!(!m.map_held());
+        // Held on: the markers, and the right trigger sets the destination.
+        m.map(&down, 2000, DEAD);
+        assert_eq!(m.map(&down, 2299, DEAD).buttons, 0);
+        assert_eq!(m.map(&down, 2300, DEAD).buttons, DPAD_DOWN);
+        assert!(m.map_held());
+        let p = m.map(
+            &Touch {
+                right_trigger: 1.0,
+                right_stick: [0.6, 0.0],
+                ..down
+            },
+            2400,
+            DEAD,
+        );
+        assert_eq!((p.buttons, p.rt), (DPAD_DOWN | RIGHT_THUMB, 0));
+        assert_eq!(m.map(&easy(), 2500, DEAD).buttons, 0);
+        assert_eq!(m.map(&easy(), 2600, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn easy_press_and_tilt_go_on_as_they_were() {
+        let mut m = Mapper::default();
+        let tilt = |x: f32, y: f32| Touch {
+            right_click: true,
+            right_stick: [x, y],
+            ..easy()
+        };
+        assert_eq!(m.map(&tilt(-1.0, 0.0), 0, DEAD).buttons, DPAD_LEFT);
+        assert_eq!(m.map(&tilt(-1.0, 0.0), 900, DEAD).buttons, DPAD_LEFT);
+        // Back in the middle still pressed: no markers.
+        assert_eq!(m.map(&tilt(0.0, 0.0), 1500, DEAD).buttons, 0);
+        assert_eq!(m.map(&tilt(0.0, 0.0), 1900, DEAD).buttons, 0);
+        m.map(&easy(), 2000, DEAD);
+        assert_eq!(m.map(&tilt(0.0, 1.0), 2100, DEAD).buttons, DPAD_UP);
+        m.map(&easy(), 2200, DEAD);
+        // A late tilt leaves the markers for what it asks.
+        m.map(&tilt(0.0, 0.0), 3000, DEAD);
+        assert_eq!(m.map(&tilt(0.0, 0.0), 3400, DEAD).buttons, DPAD_DOWN);
+        assert_eq!(m.map(&tilt(1.0, 0.0), 3500, DEAD).buttons, DPAD_RIGHT);
+        m.map(&easy(), 3600, DEAD);
+        // With a grip it is that grip's, without markers; so are both sticks.
+        let grip = Touch {
+            right_grip: 1.0,
+            ..tilt(0.0, 0.0)
+        };
+        m.map(&grip, 4000, DEAD);
+        assert_eq!(m.map(&grip, 4500, DEAD).buttons, RIGHT_SHOULDER);
+        m.map(&easy(), 4600, DEAD);
+        let both = Touch {
+            left_click: true,
+            ..tilt(0.0, 0.0)
+        };
+        m.map(&both, 5000, DEAD);
+        assert_eq!(m.map(&both, 5500, DEAD).buttons, LEFT_THUMB);
+        assert_eq!(m.map(&easy(), 5600, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn easy_r3_stays_while_aiming_and_outside_the_world() {
+        let aim = |click: bool| Touch {
+            left_trigger: 1.0,
+            right_click: click,
+            ..easy()
+        };
+        let mut m = Mapper::default();
+        m.map(&aim(true), 0, DEAD);
+        assert_eq!(m.map(&aim(false), 100, DEAD).buttons, RIGHT_THUMB);
+        m.map(&aim(true), 1000, DEAD);
+        assert_eq!(m.map(&aim(true), 1500, DEAD).buttons, 0);
+        // In a menu.
+        let mut m = Mapper::default();
+        let click = Touch {
+            right_click: true,
+            ..Touch::default()
+        };
+        m.map(&click, 0, DEAD);
+        assert_eq!(m.map(&Touch::default(), 100, DEAD).buttons, RIGHT_THUMB);
+        // In a vehicle the left trigger shoots: the radar.
+        let mut m = Mapper::default();
+        let seat = |click: bool| Touch {
+            easy: Easy {
+                foot: false,
+                ..WORLD
+            },
+            ..aim(click)
+        };
+        m.map(&seat(true), 0, DEAD);
+        assert_eq!(m.map(&seat(false), 100, DEAD).buttons, DPAD_DOWN);
+    }
+
+    #[test]
+    fn easy_what_is_held_does_not_go_on_into_the_pause_menu() {
+        let paused = Easy {
+            paused: true,
+            ..Easy::default()
+        };
+        let mut m = Mapper::default();
+        let down = Touch {
+            right_click: true,
+            ..easy()
+        };
+        m.map(&down, 0, DEAD);
+        assert_eq!(m.map(&down, 400, DEAD).buttons, DPAD_DOWN);
+        assert_eq!(
+            m.map(
+                &Touch {
+                    easy: paused,
+                    ..down
+                },
+                500,
+                DEAD
+            )
+            .buttons,
+            0
+        );
+        let mut m = Mapper::default();
+        m.map(&easy(), 0, DEAD);
+        let up = Touch {
+            right_stick: [0.0, 1.0],
+            ..easy()
+        };
+        assert_eq!(m.map(&up, 10, DEAD).buttons, DPAD_UP);
+        let p = m.map(&Touch { easy: paused, ..up }, 20, DEAD);
+        assert_eq!((p.buttons, p.ry), (0, 0));
+    }
+
     #[test]
     fn b_alone_is_focus_and_b_with_the_shift_is_nothing() {
         let mut m = Mapper::default();
@@ -967,6 +1384,7 @@ mod tests {
             rx: 0,
             ry: -30000,
             focus: false,
+            b_over: false,
             chord: 0,
         };
         let b = Pad {
@@ -978,6 +1396,7 @@ mod tests {
             rx: 10,
             ry: 10,
             focus: true,
+            b_over: false,
             chord: 0,
         };
         let m = a.merged(b);

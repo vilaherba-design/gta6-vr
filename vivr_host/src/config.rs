@@ -126,6 +126,8 @@ pub(crate) struct Config {
     pub left_grip: bool,
     /// On foot the controllers' B is the game's L3+R3 (bullet time) instead of B (crouch).
     pub b_bullet_time: bool,
+    /// (0.5.155) The easy layout (padmap.rs `Easy`): what is used most needs no press and tilt at once.
+    pub easy_controls: bool,
     /// With the phone out the controllers' right stick is the direction pad and B is B (back).
     pub phone_stick: bool,
     /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
@@ -281,6 +283,7 @@ impl Config {
         right_grip: true,
         left_grip: true,
         b_bullet_time: true,
+        easy_controls: true,
         phone_stick: true,
         stick_drive: true,
         wheel_hand: true,
@@ -542,6 +545,9 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "b_bullet_time" | "b_tiempo_bala" => {
                 parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
             }
+            "easy_controls" | "controles_faciles" => {
+                parse_bool(v).map(|x| c.easy_controls = x).is_some()
+            }
             "phone_stick" | "palanca_movil" => parse_bool(v).map(|x| c.phone_stick = x).is_some(),
             "wheel_hand" | "volante_mano" => parse_bool(v).map(|x| c.wheel_hand = x).is_some(),
             "wheel_two_hands" | "volante_dos_manos" => {
@@ -699,7 +705,7 @@ pub(crate) fn load(first: bool) {
     }
     let c = update(|cur| *cur = c);
     crate::log!(
-        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} phone_stick={} stick_drive={} wheel_hand={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
+        "settings ({}): enabled={} mode={:?} delay_frames={} fov_v_deg={} fov_margin={} image_scale={} fov_horizontal={} screen={}m at {}m predict_ms={} stats={} hotkeys={} controllers={} dead_zone={} vibration={} right_grip={} left_grip={} b_bullet_time={} easy_controls={} phone_stick={} stick_drive={} wheel_hand={} move_dir={:?} stereo={} (strength {} near {} max {} steps {} width {} show_depth {} bars {} hooks {} fill {} fill_margin {}px fill_blur {}px alternate {} pure {}) ui_panel={} ({}m wide at {}m, {}m up, follows past {} deg, {} px, alpha {}, brightness {}, reticle hidden {} size {}) runtime_json={}",
         if stamp.is_some() { "vivr_host.toml" } else { "defaults, no vivr_host.toml" },
         c.enabled,
         c.mode,
@@ -719,6 +725,7 @@ pub(crate) fn load(first: bool) {
         c.right_grip,
         c.left_grip,
         c.b_bullet_time,
+        c.easy_controls,
         c.phone_stick,
         c.stick_drive,
         c.wheel_hand,

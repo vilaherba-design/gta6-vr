@@ -169,7 +169,7 @@ fps_lock = "off"
 #   Grips (side buttons)              = LB / RB (see right_grip / left_grip)
 #   A B (right hand), X Y (left)      = A B X Y
 #   Left stick click                  = L3
-#   Right stick quick click           = R3
+#   Right stick quick click           = R3 (see easy_controls)
 #   Menu button (left hand)           = Start
 #   Right stick pressed in and tilted = d-pad (up, down, left, right)
 #   (The pad's View has no button: the game's map opens from the pause menu.)
@@ -178,6 +178,15 @@ fps_lock = "off"
 #   Left trigger + right grip, unarmed = grab the person in front of you
 #   B = bullet time (L3+R3); no button crouches
 controllers = true
+
+# What is used most, with no press and tilt at once:
+#   Right stick pushed up, not pressed = phone (d-pad up; held on, up held on)
+#   Right stick click                  = radar (d-pad down); held on, the markers in the world.
+#                                        While aiming on foot it is still R3
+#   B on foot                          = bullet time when you let go; held on, take cover (RB)
+# The ways above go on working too. false = only those: B acts as you press it, and the right
+# stick's click is R3 everywhere.
+easy_controls = true
 
 # Stick dead zone (0 to 0.5). Raise it if the character walks by itself.
 dead_zone = 0.12
