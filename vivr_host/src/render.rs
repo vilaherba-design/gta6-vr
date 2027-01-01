@@ -304,12 +304,23 @@ float whole_black() {
     return light < 0.025 ? least : 0.0;
 }
 
+// The game's newest picture (t0) is black all over: 1, else 0.
+float scene_black() {
+    [loop] for (int n = 0; n < 48; n++) {
+        float2 uv = float2((float(n % 8) + 0.5) * 0.125, (float(n / 8) + 0.5) / 6.0);
+        if (brightest(src.SampleLevel(smp, uv, 0)) > 0.0008) return 0.0;
+    }
+    return 1.0;
+}
+
 // That black over each eye's picture, which is wider than the panel. No fade: no triangle.
+// `steps` 5: for the game's own picture gone black. An eye with its last one, or with one made of
+// it, would go on seeing it for a moment after the other.
 struct F { float4 pos : SV_Position; nointerpolation float a : TEXCOORD0; };
 
 F vs_fade(uint id : SV_VertexID) {
     F o;
-    o.a = whole_black();
+    o.a = steps == 5 ? scene_black() : whole_black();
     // The game dims what is encoded; an sRGB target is blended as light.
     if (dst_srgb != 0) o.a = 1.0 - pow(saturate(1.0 - o.a), 2.2);
     float2 uv = float2((id << 1) & 2, id & 2);
@@ -1700,21 +1711,34 @@ impl Renderer {
     }
 
     /// (0.5.140) The game's fade to black over both eyes' pictures, after `record_ui` (whose views
-    /// of the interface it uses).
+    /// of the interface it uses), and the black of its newest picture, for both alike.
     unsafe fn record_fade(&self, indices: [usize; 2], frame: &Frame, ui: Option<(usize, UiLook)>) {
-        let (Some((_, look)), Some(_), Some(_)) = (ui, frame.ui.as_ref(), self.ui.as_ref()) else {
+        let (Some(pso), Some(eyes)) = (&self.fade, &self.eyes) else {
             return;
         };
-        let (Some(pso), Some(eyes)) = (self.fade.as_ref().filter(|_| look.fades), &self.eyes)
-        else {
-            return;
-        };
+        let interface = ui
+            .map(|(_, look)| look)
+            .filter(|l| l.fades && frame.ui.is_some() && self.ui.is_some());
         self.list.SetPipelineState(pso);
-        for (t, index) in eyes.iter().zip(indices) {
-            let mut constants = [0u32; CONSTANTS];
-            constants[1] = u32::from(is_srgb_target(t.format));
-            constants[2] = look.alpha.min(2);
-            self.fill(t, index, &constants);
+        let passes = [
+            interface.map(|look| (TABLE, 0, look.alpha.min(2))),
+            Some((0, 5, 0)),
+        ];
+        for (table, steps, alpha) in passes.into_iter().flatten() {
+            self.list.SetGraphicsRootDescriptorTable(
+                0,
+                D3D12_GPU_DESCRIPTOR_HANDLE {
+                    ptr: self.srv_heap.GetGPUDescriptorHandleForHeapStart().ptr
+                        + ((self.next_allocator * VIEWS + table) * self.srv_size) as u64,
+                },
+            );
+            for (t, index) in eyes.iter().zip(indices) {
+                let mut constants = [0u32; CONSTANTS];
+                constants[1] = u32::from(is_srgb_target(t.format));
+                constants[2] = alpha;
+                constants[3] = steps;
+                self.fill(t, index, &constants);
+            }
         }
     }
 
@@ -2305,10 +2329,11 @@ pub(crate) mod tests {
             let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
             let n = (W * H) as usize;
             let picture = upload(&device, &queue, W, H, rgba, &[200, 160, 80, 255].repeat(n));
+            let black = upload(&device, &queue, W, H, rgba, &[0, 0, 0, 255].repeat(n));
             let mut value = 0;
             // The game's interface: `black` over all of it, a word, bars if any, a clear corner.
-            let mut draw = |black: u8, bars: bool, clear: bool, fades: bool| {
-                let mut data = [0, 0, 0, black].repeat(n);
+            let mut draw = |fade: u8, bars: bool, clear: bool, fades: bool, dark: bool| {
+                let mut data = [0, 0, 0, fade].repeat(n);
                 for (i, p) in data.chunks_exact_mut(4).enumerate() {
                     let (x, y) = (i as u32 % W, i as u32 / W);
                     if (90..100).contains(&x) && (80..84).contains(&y) {
@@ -2320,31 +2345,40 @@ pub(crate) mod tests {
                     }
                 }
                 let ui = upload(&device, &queue, W, H, rgba, &data);
-                let frame = Frame {
-                    tex: picture.clone(),
+                let frame_of = |tex: &ID3D12Resource, eye, serial, ui| Frame {
+                    tex: tex.clone(),
                     slot: 0,
                     fence_value: 0,
-                    serial: 1,
+                    serial,
                     width: W,
                     height: H,
                     format: rgba,
                     head_driven: true,
                     pose_seq: 0,
-                    ui: Some(crate::capture::Ui {
-                        tex: ui,
-                        width: W,
-                        height: H,
-                        format: rgba,
-                        shape: crate::math::UI_SHAPE,
-                    }),
+                    ui,
                     fov_deg: 99.0,
                     depth: None,
-                    eye: 0,
+                    eye,
                     stamp: 0,
                     cam: None,
                     aspect: 1.411,
                     shift: [0.0; 2],
                 };
+                let ui = crate::capture::Ui {
+                    tex: ui,
+                    width: W,
+                    height: H,
+                    format: rgba,
+                    shape: crate::math::UI_SHAPE,
+                };
+                // `dark`: the newest picture is black, and the other eye still has its last one.
+                let frame = frame_of(
+                    if dark { &black } else { &picture },
+                    u8::from(dark),
+                    2,
+                    Some(ui),
+                );
+                let last = frame_of(&picture, 2, 1, None);
                 let look = UiLook {
                     alpha: 0,
                     brightness: 1.0,
@@ -2364,8 +2398,8 @@ pub(crate) mod tests {
                     fill: 0.0,
                     fill_margin_px: 0.0,
                     fill_blur_px: 0.0,
-                    alternate: false,
-                    pure: false,
+                    alternate: dark,
+                    pure: dark,
                     aim: 0.0,
                     afw_baseline: 0.0,
                     blurred: false,
@@ -2376,7 +2410,7 @@ pub(crate) mod tests {
                     .draw_stereo(
                         [0, 0],
                         &frame,
-                        None,
+                        Some(&last).filter(|_| dark),
                         &stereo,
                         Some((0, look)),
                         &fence,
@@ -2400,13 +2434,13 @@ pub(crate) mod tests {
             let close = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 5);
             let seen = [200, 160, 80, 255];
             for bars in [false, true] {
-                let none = draw(0, bars, false, true);
+                let none = draw(0, bars, false, true, false);
                 assert!(close(none[0], seen) && close(none[1], seen), "{none:?}");
                 assert!(
                     close(none[2], [0; 4]) && close(none[3], [230; 4]),
                     "{none:?}"
                 );
-                let half = draw(128, bars, false, true);
+                let half = draw(128, bars, false, true, false);
                 for eye in &half[..2] {
                     assert!(close(*eye, [100, 80, 40, 255]), "{half:?}");
                 }
@@ -2414,24 +2448,29 @@ pub(crate) mod tests {
                     close(half[2], [0; 4]) && close(half[3], [230; 4]),
                     "{half:?}"
                 );
-                let all = draw(255, bars, false, true);
+                let all = draw(255, bars, false, true, false);
                 for eye in &all[..2] {
                     assert!(close(*eye, [0, 0, 0, 255]), "{all:?}");
                 }
                 assert!(close(all[2], [0; 4]) && close(all[3], [230; 4]), "{all:?}");
             }
             // Black, but not everywhere: as it is, on the panel.
-            let some = draw(255, false, true, true);
+            let some = draw(255, false, true, true, false);
             assert!(
                 close(some[0], seen) && close(some[2], [0, 0, 0, 255]),
                 "{some:?}"
             );
             // And with a menu or the wheel open.
-            let menu = draw(255, false, false, false);
+            let menu = draw(255, false, false, false, false);
             assert!(
                 close(menu[0], seen) && close(menu[2], [0, 0, 0, 255]),
                 "{menu:?}"
             );
+            // The game's own picture gone black: for both eyes at once.
+            let gone = draw(0, false, false, true, true);
+            for eye in &gone[..2] {
+                assert!(close(*eye, [0, 0, 0, 255]), "{gone:?}");
+            }
         }
     }
 
