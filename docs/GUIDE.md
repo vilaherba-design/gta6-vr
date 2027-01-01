@@ -75,8 +75,9 @@ Weapons, World and vehicles, and Advanced. You can also type a word in **Find a 
 
 In cutscenes you are inside the scene, in 3D: you see it from where it is filmed, look around with
 your head, and every new shot starts in front of you. To see them on the flat screen instead, turn
-off **Picture** > **Scenes in 3D**. During phone calls, in shops and with other scripted cameras the
-headset goes back to the flat screen by itself, and returns to VR afterwards.
+off **Picture** > **Scenes in 3D**. Shops, phone calls and the game's other cameras are seen the same way
+(`shots_3d = false` in `vivr.toml`, or the launcher's "Shops and calls in 3D", puts them back on the flat
+screen). Its zooms and the phone's own camera stay flat, and VR goes on afterwards by itself.
 
 ## Controls
 
