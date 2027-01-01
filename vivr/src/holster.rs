@@ -139,19 +139,21 @@ const LATE_US: u64 = 150_000;
 /// The most the head's turn counts (radians).
 const TURNED_MOST: f32 = 1.4;
 
-/// Whether the right hand, its wrist `rel` from the eyes (body axes), is at the right hip of a
-/// player with empty hands.
+/// Whether the right hand, its wrist `rel` from the eyes (body axes), is at the right hip,
+/// wherever the player's legs, head and back have it. With a gun in the hand (to put it away) no
+/// taller than it is.
 fn at_hip(rel: Vec3, reach: Reach, size: f32) -> bool {
     let (c, r) = Place::RightHip.shape();
     let sane = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
     let turned = sane(reach.turned, -TURNED_MOST, TURNED_MOST);
     let z = rel.z - c.z;
     let z = z + sane(-z, 0.0, sane(reach.down, 0.0, 0.8));
+    let tall = if reach.empty { HIP_TALL } else { 1.0 };
     (0..=4).any(|i| {
         let a = turned * i as f32 / 4.0;
         let (s, co) = (libm::sinf(a), libm::cosf(a));
         let d = rel - Vec3::new(c.x * co - c.y * s, c.x * s + c.y * co, 0.0);
-        Vec3::new(d.x, d.y, z / HIP_TALL).length() <= r * size
+        Vec3::new(d.x, d.y, z / tall).length() <= r * size
     })
 }
 
@@ -190,6 +192,7 @@ struct HandState {
     /// Since when the grip is closed on nothing (0: it is not), and when the hand was last at the
     /// right hip ([`Reach`]).
     closed_us: u64,
+    closed_at: Vec3,
     hip_us: u64,
 }
 
@@ -199,7 +202,7 @@ pub struct Gesture {
     hands: [HandState; 2],
     last_us: u64,
     /// The right grip just closed on nothing (empty hands), for the log.
-    missed: bool,
+    missed: Option<Vec3>,
 }
 
 /// A grip pressed in a holster.
@@ -217,10 +220,11 @@ impl Gesture {
                 pressed: false,
                 seen_us: 0,
                 closed_us: 0,
+                closed_at: Vec3::new(0.0, 0.0, 0.0),
                 hip_us: 0,
             }; 2],
             last_us: 0,
-            missed: false,
+            missed: None,
         }
     }
 
@@ -253,7 +257,7 @@ impl Gesture {
             let again = h.seen_us == 0 || now_us.saturating_sub(h.seen_us) > STALE_US;
             h.seen_us = now_us.max(1);
             h.place = place_of(r, k, h.place, size);
-            let hip = k == 1 && reach.empty && at_hip(r, reach, size);
+            let hip = k == 1 && at_hip(r, reach, size);
             if h.place.is_none() && hip {
                 h.place = Some(Place::RightHip);
             }
@@ -280,7 +284,11 @@ impl Gesture {
                 h.closed_us = 0;
             } else if pressed_now {
                 h.closed_us = now_us.max(1);
-                self.missed |= k == 1;
+                h.closed_at = r;
+            } else if h.closed_us != 0 && now_us.saturating_sub(h.closed_us) > EARLY_US {
+                // It was no draw after all.
+                h.closed_us = 0;
+                self.missed = (k == 1).then_some(h.closed_at).or(self.missed);
             }
             if let Some(place) = took {
                 if grab.is_none() && now_us.saturating_sub(self.last_us) >= AGAIN_US {
@@ -550,7 +558,7 @@ pub fn observe(
     }) else {
         return;
     };
-    if let (true, Some(r)) = (missed && grab.is_none(), rel[1]) {
+    if let Some(r) = missed {
         for (to, v) in MISS.iter().zip([r.x, r.y, r.z, reach.turned.to_degrees()]) {
             to.store(v.to_bits(), Ordering::Relaxed);
         }
@@ -1730,6 +1738,15 @@ mod tests {
         // The player's own hip with the head 60 degrees to the left and to the right.
         assert!(at(0.12, 0.17, -0.74, 60.0, 0.0) && !at(0.12, 0.17, -0.45, 0.0, 0.0));
         assert!(at(0.09, -0.19, -0.74, -60.0, 0.0));
+        // To put a gun away: the same hip, but no taller.
+        let armed = |z, down| {
+            let reach = Reach {
+                down,
+                ..Reach::default()
+            };
+            at_hip(v(0.21, -0.02, z), reach, 1.0)
+        };
+        assert!(armed(-0.74, 0.5) && armed(-1.2, 0.5) && !armed(-0.53, 0.5));
         // Down on the legs the hip is lower; bent over it is not.
         assert!(!at(0.21, -0.02, -1.20, 0.0, 0.0) && at(0.21, -0.02, -1.20, 0.0, 0.5));
         assert!(at(0.21, -0.02, -0.74, 0.0, 0.5));

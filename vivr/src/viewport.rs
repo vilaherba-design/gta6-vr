@@ -1137,6 +1137,12 @@ pub fn set_offset(v: Option<[f32; 3]>) {
     }
 }
 
+/// What is being put on the frame now.
+pub fn offset_now() -> Option<[f32; 3]> {
+    (OFF_ON.load(Ordering::Acquire) != 0)
+        .then(|| core::array::from_fn(|k| f32::from_bits(OFF_V[k].load(Ordering::Relaxed))))
+}
+
 /// The frame's place as the game last made it (before the offset), and the calls seen so far.
 pub fn seen() -> (Option<[f32; 3]>, u64) {
     let n = SEEN_N.load(Ordering::Relaxed);

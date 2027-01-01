@@ -5351,7 +5351,8 @@ impl Frame {
             // SAFETY: GET_FINAL_RENDERED_CAM_COORD takes no arguments and returns a Vec3.
             let drawn =
                 unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
-            self.verify.sample(viewport::seen().0, drawn);
+            self.verify
+                .sample(viewport::seen().0, drawn, viewport::offset_now());
             let following = self.car_following;
             self.car.note_eye(eye_on_ped(t.ped, drawn), following);
         }
@@ -5733,7 +5734,8 @@ impl Frame {
                 unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
             // The frame's place as the game made it (before this mod's offset) against where the
             // game says its camera is: the same, if the frame is the camera's.
-            self.verify.sample(viewport::seen().0, drawn);
+            self.verify
+                .sample(viewport::seen().0, drawn, viewport::offset_now());
             let following = self.car_following;
             self.car.note_eye(eye_on_ped(t.ped, drawn), following);
         }
