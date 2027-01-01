@@ -2080,7 +2080,7 @@ impl OtherView {
     }
 }
 
-/// (0.9.211, `shots_3d`) A shot of the game's that is no cutscene (a shop's counter, a phone call, an
+/// (0.9.220, `shots_3d`) A shot of the game's that is no cutscene (a shop's counter, a phone call, an
 /// arrest), drawn around the head as the cutscenes are (scene.rs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shot {
@@ -2162,7 +2162,7 @@ struct State {
     other_view: OtherView,
     /// Where the player was when it began.
     other_from: Option<(Vec3, u64)>,
-    /// 0.9.211: a shot of the game's that is no cutscene (see [`Shot`]).
+    /// 0.9.220: a shot of the game's that is no cutscene (see [`Shot`]).
     shot: Shot,
     cam: Option<Camera>,
     tick: Option<TaskId>,
@@ -8815,7 +8815,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             if stayed { ", looking where it did" } else { "" }
         );
     }
-    // 0.9.211: another script's camera has the screen: a shot to be in, once it lasts.
+    // 0.9.220: another script's camera has the screen: a shot to be in, once it lasts.
     let now_us = viper_rt::sys::now_us();
     let start = shared.borrow_mut().shot.script(now_us, lost_screen);
     if start && shot_start(shared, Shot::Script) {
