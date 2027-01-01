@@ -181,6 +181,9 @@ phone_stick = true
 # On foot, the left grip held with nothing to take opens the weapon wheel. false = only with the
 # right stick pressed in.
 grip_wheel = true
+# The right controller points at the game's own menus (the pause menu) with a laser: what it is on is
+# chosen, and the trigger is A. Being tested; it needs the mod 0.9.247 or later.
+menu_laser = false
 # In a vehicle, the right grip takes hold of the wheel and your hand turns it.
 wheel_hand = true
 # In a car the left grip takes the wheel too when that hand is at the wheel; anywhere else it draws

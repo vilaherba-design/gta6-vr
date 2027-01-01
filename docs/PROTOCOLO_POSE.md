@@ -128,3 +128,24 @@ Lo **crea y escribe** el host (0.5.31 o posterior) en cada fotograma de las gafa
 | 8      | u32  | around  | 1 imagen alrededor de la cabeza, 0 pantalla plana |
 | 12     | u32  | reservado | a cero |
 | 16     | u64  | tick    | `GetTickCount64` del último fotograma de las gafas |
+
+## VRL1: el láser en los menús del juego (`Local\VivrLaser1`, 64 bytes)
+
+Lo **crea** el host (0.5.151 o posterior). Con `menu_laser = true` el host escribe en cada fotograma de las
+gafas dónde toca la pantalla plana el rayo del mando derecho; el mod (0.9.247 o posterior) busca qué hay ahí
+en el menú del juego, lo elige y contesta. El host convierte el gatillo derecho en A solo si el mod dice que
+hay algo que elegir, así que con un mod de antes el gatillo sigue siendo el gatillo.
+
+| Offset | Tipo | Campo   | Quién | Notas |
+|-------:|------|---------|-------|-------|
+| 0      | u32  | magic   | host  | `0x314C5256` ("VRL1") |
+| 4      | u32  | version | host  | 1 |
+| 8      | u32  | seq     | host  | impar mientras se escriben los cuatro siguientes |
+| 12     | u32  | on      | host  | bit 0: el rayo da en la pantalla; bit 1 (valor 2): la opción está puesta (el mod se prepara antes del primer menú) |
+| 16     | f32 x2 | x, y  | host  | dónde, de 0 a 1 desde la esquina de arriba a la izquierda de la imagen |
+| 24     | u32  | presses | host  | sube uno con cada gatillo apretado sobre algo |
+| 28     | u32  | reservado |     | a cero |
+| 32     | u32  | beat    | mod   | sube uno con cada respuesta; si no cambia en 250 ms, la respuesta no vale |
+| 36     | u32  | found   | mod   | 0 no hay ninguna página del juego abierta, 1 hay una, 2 hay algo que elegir donde da el rayo |
+| 40     | u32  | heard   | mod   | el último `presses` para el que ha elegido algo; solo entonces llega A al juego (si tarda más de 400 ms, no llega) |
+| 44     | u32 x5 | reservado |   | a cero |

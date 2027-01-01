@@ -135,6 +135,8 @@ pub(crate) struct Config {
     pub wheel_two_hands: bool,
     /// (0.5.48) On foot the left grip held on, with nothing to take, opens the weapon wheel.
     pub grip_wheel: bool,
+    /// (0.5.151) The right controller points at the game's own menus with a laser.
+    pub menu_laser: bool,
     /// Where the controllers' left stick walks to on foot (`move_dir` / `direccion_paso`).
     pub move_dir: MoveDir,
     /// A picture for each eye, made from the game's picture and its depth (needs DLSS as the
@@ -280,6 +282,7 @@ impl Config {
         wheel_hand: true,
         wheel_two_hands: true,
         grip_wheel: true,
+        menu_laser: false,
         move_dir: MoveDir::Hand,
         stereo: false,
         stereo_strength: 1.0,
@@ -540,6 +543,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 parse_bool(v).map(|x| c.wheel_two_hands = x).is_some()
             }
             "grip_wheel" | "rueda_agarre" => parse_bool(v).map(|x| c.grip_wheel = x).is_some(),
+            "menu_laser" => parse_bool(v).map(|x| c.menu_laser = x).is_some(),
             "stick_drive" | "conducir_palanca" => {
                 parse_bool(v).map(|x| c.stick_drive = x).is_some()
             }
