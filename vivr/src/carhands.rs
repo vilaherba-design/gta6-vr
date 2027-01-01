@@ -90,7 +90,7 @@ impl Rim {
     }
 
     /// How far from the axis `at` is, and how far along it.
-    fn from_axis(&self, at: Vec3) -> (f32, f32) {
+    fn off_axis(&self, at: Vec3) -> (f32, f32) {
         let v = at - self.middle;
         let along = v.dot(self.axis);
         ((v - self.axis * along).length(), along)
@@ -98,7 +98,7 @@ impl Rim {
 
     /// Whether a wrist there can be that of a hand on the rim.
     pub fn has(&self, at: Vec3) -> bool {
-        let (out, along) = self.from_axis(at);
+        let (out, along) = self.off_axis(at);
         at.is_finite()
             && (RIM_M[0]..=RIM_M[1]).contains(&out)
             && (ALONG_M[0]..=ALONG_M[1]).contains(&along)
@@ -162,7 +162,7 @@ pub fn forget() {
     store(&MIDDLE, none);
     LOOKED_US.store(0, Ordering::Relaxed);
     for h in &HELD {
-        h.chunks_exact(3).for_each(|c| store(c, none));
+        h.as_chunks::<3>().0.iter().for_each(|c| store(c, none));
     }
 }
 
