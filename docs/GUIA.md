@@ -72,7 +72,7 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 | Golpear | Da el golpe con el brazo (mira [Armas](#armas)), o **X** con las manos vacías |
 | Bloquear o esquivar en una pelea | **A**, o los dos puños ante la cara |
 | Zoom al apuntar | Aprieta el stick derecho |
-| Cambiar la radio | Stick derecho apretado e inclinado a la izquierda. Mantenido, el menú de la radio |
+| Cambiar la radio | En un vehículo, stick derecho apretado e inclinado a la izquierda hasta que salga el menú de la radio, y suéltalo: se queda abierto. Inclina el stick o aprieta los agarres para cambiar de emisora; **A** y **B** hacen lo que dice el menú. Se cierra solo a los 5 segundos sin tocar nada, o al momento si vuelves a apretar el stick. Un toque corto es el intermitente |
 | Detonar un explosivo que has puesto | Stick derecho apretado e inclinado a la derecha |
 | Abrir el menú de compañeros | Lo mismo, mantenido |
 

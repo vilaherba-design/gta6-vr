@@ -19,7 +19,7 @@ pub(crate) enum Place {
     OnFoot,
     /// In a vehicle.
     Driving,
-    /// Where the right grip is the right shoulder: flying or swimming.
+    /// Where the right grip is the right shoulder: flying, swimming or in the radio's menu.
     Grips,
 }
 
@@ -30,8 +30,8 @@ impl Place {
 /// The mod's state is old when it made no call for this long (as pad.rs).
 const STALE_MS: u64 = 300;
 
-/// The place for the mod's `flags`, with the game's menu open or not.
-fn place_of(flags: u32, paused: bool) -> Place {
+/// The place for the mod's `flags`, with the game's menu open or not, and the radio's.
+fn place_of(flags: u32, paused: bool, radio: bool) -> Place {
     let told = |flag| flags & flag != 0;
     if paused || told(GAME_PHONE | GAME_USING | GAME_CHUTE) {
         Place::Anywhere
@@ -40,6 +40,8 @@ fn place_of(flags: u32, paused: bool) -> Place {
     } else if told(GAME_ON_FOOT) {
         // (With the vehicle's flag too: a hand lets go of something thrown.)
         Place::OnFoot
+    } else if told(GAME_IN_VEHICLE) && radio {
+        Place::Grips
     } else if told(GAME_IN_VEHICLE) {
         Place::Driving
     } else {
@@ -65,7 +67,7 @@ pub(super) fn now() -> Place {
     }
     let called = CALLED_MS.load(Ordering::Relaxed);
     let place = if called != 0 && now.saturating_sub(called) < STALE_MS {
-        place_of(state.flags, game_paused())
+        place_of(state.flags, game_paused(), crate::pad::radio())
     } else {
         Place::Anywhere
     };
@@ -91,8 +93,15 @@ mod tests {
             (GAME_IN_VEHICLE | GAME_FLYING, Place::Grips),
             (GAME_FLYING, Place::Grips),
         ] {
-            assert_eq!(place_of(flags, false), place, "{flags:#x}");
-            assert_eq!(place_of(flags, true), Place::Anywhere, "{flags:#x} paused");
+            assert_eq!(place_of(flags, false, false), place, "{flags:#x}");
+            assert_eq!(
+                place_of(flags, true, true),
+                Place::Anywhere,
+                "{flags:#x} paused"
+            );
         }
+        // The radio's menu: the grips go through the stations, and only in a vehicle.
+        assert_eq!(place_of(GAME_IN_VEHICLE, false, true), Place::Grips);
+        assert_eq!(place_of(GAME_ON_FOOT, false, true), Place::OnFoot);
     }
 }
