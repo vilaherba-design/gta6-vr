@@ -6,7 +6,7 @@
 //!
 //! The block `Local\VivrMarks1` ("VRK1", 128 bytes): 0 magic, 4 version, 8 sequence (odd while it
 //! is written), 12 the VRP1 pose, 16 how many, then from 32 for each: x, y, z, radius (m, f32) and
-//! kind (u32: 0 go there, 1 there it is).
+//! kind (u32: 0 go there, 1 there it is; version 3: 3 the aim dot).
 //! (0.5.47) Kind 2 is no ring: while the player's eye is at a rifle's scope the game's picture is
 //! what is seen in it (vivr 0.9.186, scope.rs), and this says where it is shown and how big.
 
@@ -30,7 +30,10 @@ const KEPT: usize = 32;
 /// A set this many poses older than the picture's is no longer true.
 const OLD: u32 = 40;
 
-/// The picture: a ring of each kind side by side.
+/// (0.5.127) The aim dot, where the gun will hit (vivr 0.9.230).
+pub(crate) const DOT: u32 = 3;
+
+/// The picture: a ring of each kind side by side, and the dot.
 pub(crate) const SIDE: u32 = 128;
 
 static BLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -208,16 +211,37 @@ pub(crate) fn facing(at: [f32; 3], head: [f32; 3]) -> [f32; 4] {
     crate::math::qmul([0.0, sy, 0.0, cy], [sp, 0.0, 0.0, cp])
 }
 
-/// The rings: `2 * SIDE` by `SIDE` pixels, 4 bytes each, their light already times their cover.
+/// How many pictures side by side `pixels` makes.
+pub(crate) const TILES: u32 = 3;
+
+/// Which of them a mark has; none for what is no ring nor dot.
+pub(crate) fn tile(kind: u32) -> Option<u32> {
+    match kind {
+        0 | 1 => Some(kind),
+        DOT => Some(2),
+        _ => None,
+    }
+}
+
+/// The rings and the dot: `TILES * SIDE` by `SIDE` pixels, 4 bytes each, their light already times
+/// their cover. The dot is red with a dark rim.
 /// Kind 0 amber, kind 1 green with its middle lit; round them a dark rim, to be seen on anything.
 pub(crate) fn pixels(bgra: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity((SIDE * SIDE * 8) as usize);
+    let mut out = Vec::with_capacity((TILES * SIDE * SIDE * 4) as usize);
     let mid = (SIDE as f32 - 1.0) * 0.5;
     let band = |r: f32, at: f32, half: f32| (half + 1.0 - (r - at).abs()).clamp(0.0, 1.0);
     for y in 0..SIDE {
-        for x in 0..2 * SIDE {
+        for x in 0..TILES * SIDE {
             let kind = x / SIDE;
             let r = ((x % SIDE) as f32 - mid).hypot(y as f32 - mid);
+            if kind == 2 {
+                let (red, all) = ((38.0 - r).clamp(0.0, 1.0), (48.0 - r).clamp(0.0, 1.0));
+                let c = [(255.0 * red) as u8, (30.0 * red) as u8, (20.0 * red) as u8];
+                let c = if bgra { [c[2], c[1], c[0]] } else { c };
+                let cover = red.max(0.8 * all);
+                out.extend_from_slice(&[c[0], c[1], c[2], (255.0 * cover) as u8]);
+                continue;
+            }
             let ring = band(r, 48.0, 5.0).max(if kind == 1 {
                 (30.0 - r).clamp(0.0, 1.0) * 0.45
             } else {
@@ -455,9 +479,14 @@ mod tests {
     fn the_rings_are_premultiplied() {
         for bgra in [false, true] {
             let p = pixels(bgra);
-            assert_eq!(p.len(), (SIDE * SIDE * 8) as usize);
+            assert_eq!(p.len(), (TILES * SIDE * SIDE * 4) as usize);
             assert!(p.chunks(4).all(|c| c[0].max(c[1]).max(c[2]) <= c[3]));
             assert_eq!(p[3], 0);
+            // The dot: red in its middle.
+            let at = ((SIDE / 2 * TILES * SIDE + 2 * SIDE + SIDE / 2) * 4) as usize;
+            assert_eq!(p[at + if bgra { 2 } else { 0 }], 255);
         }
+        assert_eq!(tile(SCOPE), None);
+        assert_eq!(tile(SCOPE | 400 << 8), None);
     }
 }

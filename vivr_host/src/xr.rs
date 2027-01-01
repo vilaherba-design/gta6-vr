@@ -1816,7 +1816,12 @@ impl<'a> Session<'a> {
         let made = (|| {
             let format = math::choose_format(&self.formats).ok_or("no 8-bit colour format")?;
             let data = crate::marks::pixels(math::is_bgra(format));
-            self.make_still(format, 2 * crate::marks::SIDE, crate::marks::SIDE, &data)
+            self.make_still(
+                format,
+                crate::marks::TILES * crate::marks::SIDE,
+                crate::marks::SIDE,
+                &data,
+            )
         })();
         match made {
             Ok(h) => {
@@ -2707,7 +2712,7 @@ impl<'a> Session<'a> {
             Some(s) if self.vr && !shm::game_paused() => self
                 .marks
                 .of(s.pose_seq)
-                .filter(|m| m.kind & 0xff < crate::marks::SCOPE)
+                .filter(|m| crate::marks::tile(m.kind).is_some())
                 .collect(),
             _ => Vec::new(),
         };
@@ -2950,7 +2955,7 @@ impl<'a> Session<'a> {
                             swapchain: chain,
                             image_rect: xr::Rect2Di {
                                 offset: xr::Offset2Di {
-                                    x: if m.kind == 0 { 0 } else { side },
+                                    x: crate::marks::tile(m.kind).unwrap_or(0) as i32 * side,
                                     y: 0,
                                 },
                                 extent: xr::Extent2Di {

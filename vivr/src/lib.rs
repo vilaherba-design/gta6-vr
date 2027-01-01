@@ -4247,6 +4247,7 @@ impl Frame {
         let mut food_free = [false; 2];
         let mut marks: [Option<guide::Mark>; 3] = [None; 3];
         let mut in_scope: Option<guide::Mark> = None;
+        let mut dot: Option<guide::Mark> = None;
         let mut gun_hand: Option<scope::Hand> = None;
         if let (Some(h), Some(p), Some(eyes)) = (
             hands,
@@ -4376,6 +4377,37 @@ impl Frame {
                     }
                 });
             }
+            // The aim dot (0.9.230), in the place itself and not in the interface, which hangs on a
+            // panel that is no window on the world.
+            if let Some(l) = pose::gun_line().filter(|_| {
+                DOT_ON.load(Ordering::Relaxed)
+                    && pose::hand_aim()
+                    && guide::has_dot()
+                    && in_scope.is_none()
+                    && !vrmenu::is_open()
+            }) {
+                let [r, f, u] = axes;
+                // SAFETY: as above.
+                let camera = unsafe { viper_rt::engine::position(t.ped) }
+                    + r * eyes.x
+                    + f * eyes.y
+                    + u * eyes.z;
+                let ahead = f32::from_bits(DOT_LAST_M.load(Ordering::Relaxed));
+                let d = world_to_headset(
+                    l.start + l.dir * ahead - camera,
+                    body_yaw,
+                    body_pitch,
+                    self.center_yaw,
+                );
+                dot = guide::dot_at(d, dot_side() / DOT_SIDE)
+                    .filter(|_| ahead > 0.0)
+                    .map(|(v, radius)| guide::Mark {
+                        at: [p.pos[0] + v[0], p.pos[1] + v[1], p.pos[2] + v[2]],
+                        radius,
+                        kind: guide::DOT,
+                    });
+            }
+            DOT_IN_SPACE.store(dot.is_some(), Ordering::Relaxed);
             // The rings of light (guide.rs): from the eyes, as the picture shows things.
             if guide::on() && !vrmenu::is_open() && in_scope.is_none() {
                 let place = |d: Vec3, radius: f32, kind: u32| {
@@ -4409,7 +4441,10 @@ impl Frame {
         }
         guide::publish(
             self.link.last_seq,
-            in_scope.into_iter().chain(marks.into_iter().flatten()),
+            in_scope
+                .into_iter()
+                .chain(dot)
+                .chain(marks.into_iter().flatten()),
         );
         // The fingers as the controllers' trigger, grip and buttons say (fingers.rs); the
         // support hand of the two-hand hold round the barrel.
@@ -5915,6 +5950,8 @@ static DOT_ON: AtomicBool = AtomicBool::new(true);
 static DOT_PICK: AtomicU32 = AtomicU32::new(0);
 static DOT_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
 static DOT_FAR: AtomicU32 = AtomicU32::new(0x437A_0000);
+/// The host draws the dot (guide.rs): none in the interface.
+static DOT_IN_SPACE: AtomicBool = AtomicBool::new(false);
 /// Whether the dot's task runs.
 static DOT_TASK: AtomicBool = AtomicBool::new(false);
 /// Where the two images are on screen now (0: not shown; see [`dot_pack`]).
@@ -6124,8 +6161,9 @@ fn dot_note() -> String {
         }
     };
     alloc::format!(
-        "dot: {}, side {:.0}, {} runs with a gun line, {} lines met something, {} runs with the dot on screen, last {:.2} m ahead, dot {}, muzzle mark {}",
+        "dot: {}{}, side {:.0}, {} runs with a gun line, {} lines met something, {} runs with the dot on screen, last {:.2} m ahead, dot {}, muzzle mark {}",
         if DOT_ON.load(Ordering::Relaxed) { "on" } else { "off" },
+        if DOT_IN_SPACE.load(Ordering::Relaxed) { " (drawn by the host)" } else { "" },
         dot_side(),
         DOT_RUNS.load(Ordering::Relaxed),
         DOT_HITS.load(Ordering::Relaxed),
@@ -6264,8 +6302,9 @@ fn dot_tick(g: &Game<'_>, pictures: &mut [DotPicture; 2]) -> Result<Flow> {
     let side = dot_side();
     let [dot, mark] = pictures;
     let at = dot_screen(&view, l.start + l.dir * ahead);
-    dot_put(g, dot, 0, at, side);
     let test = pose::mode() == pose::SIM;
+    let in_space = DOT_IN_SPACE.load(Ordering::Relaxed) && !test;
+    dot_put(g, dot, 0, at.filter(|_| !in_space), side);
     dot_put(
         g,
         mark,
