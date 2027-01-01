@@ -764,7 +764,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                     if (aside != 0 && rim_z > near_plane / 1.5) {
                         float2 its = m - with_head(float2(float(rim) + over(rim_z), y), rim_z);
                         float2 part = held_part(pf, its, rim_z);
-                        if (part.x >= 0) q = part;
+                        if (part.x >= 0 && past_border(p.x, old_z(part))) q = part;
                         // (0.5.122) Another thing at another distance, a knee that stands still under an arm
                         // that moves: the arm's way says nothing of it. Asked below.
                         else another = hole && (d < rim_z * 0.7 || d > rim_z * 1.5);
@@ -991,7 +991,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                     // (Past the frame's border: any part of the hand or of what it holds.)
                     // (0.5.124: not when it was found above to be no part of it, nor another thing much nearer, as a
                     // gun's stock that the forearm's way leads to in some rows: black stripes.)
-                    if (near_z > 0 && d < near_z * 2 && d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
+                    if ((aside == 0 || (near_z > 0 && d < near_z * 2)) && d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
                         result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                         return;
                     }

@@ -88,7 +88,7 @@ llamada del hook para llevar las manos del personaje a los mandos.
 | 120    | 8 bytes  | reservado    | a cero |
 
 Cada mano (40 bytes): `orient` f32 x4 (cuaternion OpenXR x, y, z, w), `pos` f32 x3 (metros, el
-mismo espacio LOCAL que la cabeza de VRP1 y para el mismo instante), `trigger` f32 (gatillo, 0 a
+mismo espacio LOCAL que la cabeza de VRP1 y para el mismo instante; con `hands_ahead`, host 0.5.123, hasta 70 ms despues), `trigger` f32 (gatillo, 0 a
 1), `grip` f32 (agarre, 0 a 1), 4 bytes reservados.
 
 Si `seq` no cambia en 500 ms, o a una mano le faltan los bits 0 y 1, el mod deja ese brazo a la

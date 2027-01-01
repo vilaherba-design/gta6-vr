@@ -1671,7 +1671,8 @@ impl<'a> Session<'a> {
         }
         // (0.5.123) Only for the mod: what is shown or asked here goes by where they are now.
         let share = crate::config::get().hands_ahead;
-        let ahead = self.delay.ahead(share);
+        // (`time` is `predict_ms` ahead already.)
+        let ahead = self.delay.ahead(share) - crate::config::get().predict_ms * 1e-3;
         let mut given = hands;
         if touch.is_some() && ahead > 0.0 {
             let later = xr::Time::from_nanos(time.as_nanos() + (f64::from(ahead) * 1e9) as i64);
