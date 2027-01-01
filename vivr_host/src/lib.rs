@@ -52,8 +52,6 @@ mod phoneb;
 mod render;
 mod rumble;
 mod shm;
-#[cfg(test)]
-mod testcard;
 mod titleui;
 mod turnwide;
 mod view;

@@ -760,16 +760,19 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 if (d > rim_z * 4) continue;
                 if (d > least && past_border(p.x, d)) {
                     // (0.5.121) Nearer than what the border cuts: it went farther than that.
+                    bool another = false;
                     if (aside != 0 && rim_z > near_plane / 1.5) {
                         float2 its = m - with_head(float2(float(rim) + over(rim_z), y), rim_z);
                         float2 part = held_part(pf, its, rim_z);
                         if (part.x >= 0) q = part;
                         // (0.5.122) Another thing at another distance, a knee that stands still under an arm
                         // that moves: the arm's way says nothing of it. Asked below.
-                        else if (d < rim_z * 0.7 || d > rim_z * 1.5) break;
+                        else another = d < rim_z * 0.7 || d > rim_z * 1.5;
                     }
-                    result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
-                    return;
+                    if (!another) {
+                        result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
+                        return;
+                    }
                 }
                 break;
             }

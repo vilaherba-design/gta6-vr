@@ -2176,7 +2176,6 @@ pub(crate) mod tests {
     /// the interface (`*.rgba`, 1920 x 1080) to draw too, into `*.parts`.
     #[test]
     fn the_markers_are_drawn_in_parts() {
-        let _turn = crate::testcard::turn();
         const W: usize = 1920;
         const H: usize = 1080;
         let card = crate::math::card_part(crate::math::UI_SHAPE);
