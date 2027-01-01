@@ -67,18 +67,28 @@ pub fn yes() -> bool {
     IS.load(Ordering::Acquire)
 }
 
-/// Home thread, about once a frame, before those that ask.
-pub fn tick(game: &Game<'_>) {
+/// Which of the game's own flags say that it does not go on (one bit each).
+fn stops() -> u32 {
     let base = viper_rt::hooks::game_base();
     // (A flag that cannot be read says nothing.)
-    let stops = STOPS.iter().enumerate().fold(0u32, |w, (i, rva)| {
+    STOPS.iter().enumerate().fold(0u32, |w, (i, rva)| {
         let at = base + rva;
         // SAFETY: the byte is checked readable first.
         let on = base != 0
             && readable(at, 1)
             && unsafe { core::ptr::read_volatile(at as *const u8) } != 0;
         w | u32::from(on) << i
-    });
+    })
+}
+
+/// Whether the front end is up or the game is paused, looked up now (any thread).
+pub fn stopped_now() -> bool {
+    stops() != 0
+}
+
+/// Home thread, about once a frame, before those that ask.
+pub fn tick(game: &Game<'_>) {
+    let stops = stops();
     let who = game.player().ok().map(|p| Who {
         ptr: p.entity().address(),
         slot: p.entity().slot(),

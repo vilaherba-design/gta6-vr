@@ -465,6 +465,11 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
         } else {
             Pad::default()
         };
+        // (0.5.151) A pull of the laser's is nobody else's, in a vehicle neither (laser.rs).
+        let laser = crate::laser::pad();
+        if laser.1 {
+            s.pad.rt = 0;
+        }
         // On foot with `move_dir = hand`: the controllers' left stick (only theirs; a real pad
         // is left alone) walks where the left hand points, not where the head looks.
         let mut quest = s.pad;
@@ -671,6 +676,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                     }
                 );
             }
+        }
+        // (0.5.151) The laser on the game's menu: the right trigger is A there (laser.rs).
+        if s.active && laser.0 {
+            merged.buttons |= crate::padmap::A;
         }
         // The mod's settings menu is open: the controllers move in the menu, not the player.
         let menu = menu_now;

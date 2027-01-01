@@ -195,6 +195,15 @@ pub(crate) fn create() -> bool {
                 crate::marks::set_block(m);
             }
         }
+        // (0.5.151) The laser on the game's menus (laser.rs): an extra too.
+        if !crate::laser::has_block() {
+            let m = map(w!("Local\\VivrLaser1"), crate::laser::SIZE);
+            if m != 0 {
+                wr32(m, 4, 1);
+                wr32(m, 0, crate::laser::MAGIC);
+                crate::laser::set_block(m);
+            }
+        }
         // The hands' block is an extra: the head works without it.
         if HANDS.load(Ordering::Acquire) == 0 {
             let h = map(w!("Local\\ViperVrHands"), HANDS_SIZE);

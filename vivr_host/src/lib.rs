@@ -36,6 +36,7 @@ mod headfilter;
 mod holster;
 mod hooks;
 mod larpui;
+mod laser;
 mod lensjitter;
 mod loader;
 mod loadscreen;

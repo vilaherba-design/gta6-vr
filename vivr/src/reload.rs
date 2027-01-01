@@ -170,6 +170,8 @@ pub fn start(g: &Game<'_>) {
             );
         }
         crate::settled::tick(g);
+        #[cfg(not(test))]
+        crate::menulaser::tick();
         let _ = crate::throw::tick(g);
         let _ = crate::grab::tick(g);
         let _ = crate::strike::tick(g);
@@ -441,6 +443,7 @@ pub fn note() -> alloc::string::String {
         + &crate::spread::note()
         + &crate::recoil::note()
         + &crate::lamps::note()
+        + &crate::menulaser::note()
         + &crate::bodysize::note()
         + &crate::throw::note()
         + &crate::grab::note()

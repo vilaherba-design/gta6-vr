@@ -105,6 +105,8 @@ mod limp;
 mod lookback;
 mod magazine;
 mod memok;
+mod menulaser;
+mod near;
 mod offhand;
 mod pedask;
 mod people;
@@ -948,6 +950,16 @@ impl GameLink {
             let vm = unsafe { map(hm, access, 0, 0, guide::SIZE) };
             if !vm.is_null() {
                 guide::set_block(vm as usize);
+            }
+        }
+        // 0.9.247: the laser on the game's menus (host 0.5.151 or later).
+        let mut laser: alloc::vec::Vec<u16> = menulaser::NAME.encode_utf16().collect();
+        laser.push(0);
+        let hl = unsafe { open(access, 0, laser.as_ptr()) };
+        if !hl.is_null() {
+            let vl = unsafe { map(hl, access, 0, 0, menulaser::SIZE) };
+            if !vl.is_null() {
+                menulaser::set_block(vl as usize);
             }
         }
     }
@@ -7944,6 +7956,7 @@ fn register(m: &mut Mod) {
         spread::unload();
         recoil::unload();
         lamps::unload();
+        menulaser::unload();
         probe::stop();
         // SAFETY: on the home thread; clears what a watch left on the threads.
         if let Some(note) = unsafe { watch::unload() } {
