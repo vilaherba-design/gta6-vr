@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "vivr"
-version = "0.9.224"
+version = "0.9.226"
 dependencies = [
  "libm",
  "viper",
