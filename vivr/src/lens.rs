@@ -572,6 +572,62 @@ unsafe fn install_planes(base: usize) -> Result<&'static str, String> {
     Ok("in")
 }
 
+/// The picture (128 x 72, made by the processor) in which the game looks for what hides what: the
+/// function that sets up its projection (+0xB281F0) works on a copy (rbx) of the viewport it is given
+/// (rdi) and adds the shifts of both, so it counts it twice. The picture is then moved by one more shift,
+/// and what is at the nose's side and at the top of the view falls outside of it and can be taken for
+/// hidden (a tree came and went). Read in the function's code (1.0.2.1):
+/// `vaddss xmm1,xmm1,[rbx+0x6FC]`, `vaddss xmm0,xmm0,[rbx+0x6F8]`, then the same two of rdi.
+const HIDING: [(usize, [u8; 8]); 2] = [
+    (
+        0x00B2_82C8,
+        [0xC5, 0xF2, 0x58, 0x8B, 0xFC, 0x06, 0x00, 0x00],
+    ),
+    (
+        0x00B2_82D0,
+        [0xC5, 0xFA, 0x58, 0x83, 0xF8, 0x06, 0x00, 0x00],
+    ),
+];
+/// What follows them, looked at to know the place: the same two of the viewport given (rdi).
+const HIDING_NEXT: [u8; 16] = [
+    0xC5, 0xF2, 0x58, 0x8F, 0xFC, 0x06, 0x00, 0x00, 0xC5, 0xFA, 0x58, 0x87, 0xF8, 0x06, 0x00, 0x00,
+];
+/// An instruction of eight bytes that does nothing (nop dword ptr [rax+rax+0]).
+const NOTHING: [u8; 8] = [0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+/// Which of the two still add the copy's shift, or `None`: not the code known.
+fn hiding_left(code: &[u8]) -> Option<[bool; 2]> {
+    if code.len() != 32 || code[16..] != HIDING_NEXT {
+        return None;
+    }
+    let mut left = [false; 2];
+    for (k, l) in left.iter_mut().enumerate() {
+        let now = &code[8 * k..8 * k + 8];
+        *l = now == HIDING[k].1;
+        if !*l && now != NOTHING {
+            return None;
+        }
+    }
+    Some(left)
+}
+
+/// Takes the copy's two additions out. They add 0 for a view without a shift, and the game was not seen
+/// to put one on any view itself, so it is as it was then, and this can stay in after an unload.
+///
+/// # Safety
+/// As [`install_tangents`].
+unsafe fn install_hiding(base: usize) -> Result<&'static str, String> {
+    let mut got = Vec::new();
+    crate::camfind::read_bytes(base + HIDING[0].0, 32, &mut got);
+    let left = hiding_left(&got).ok_or("other code there")?;
+    for ((rva, code), left) in HIDING.iter().zip(left) {
+        if left {
+            patch_line(base + rva, code, &NOTHING).map_err(|e| format!("at {rva:#x}: {e}"))?;
+        }
+    }
+    Ok(if left == [false; 2] { "found" } else { "in" })
+}
+
 /// Whether the code at `at` calls `to`.
 fn calls(code: &[u8], at: usize, to: usize) -> bool {
     code.windows(5).enumerate().any(|(k, w)| {
@@ -619,11 +675,12 @@ pub unsafe fn install() -> String {
         Err("its values are not there".into())
     };
     let mut s = format!(
-        "box {}, corners {}, planes {}, skin and hair {}, tangents",
+        "box {}, corners {}, planes {}, skin and hair {}, what hides {}, tangents",
         say(BOX.install(box_detour as *const () as usize)),
         say(radius),
         say(install_planes(base)),
         say(tiles),
+        say(install_hiding(base)),
     );
     for t in &TANGENTS {
         s.push_str(&format!(" {}", say(install_tangents(base, t))));
@@ -743,6 +800,26 @@ mod tests {
         assert!(jitter_alone([0.0004, 0.0007], left).is_none());
         assert!(jitter_alone([f32::NAN; 2], left).is_none());
         assert!(jitter_alone([0.0; 2], 0).is_none());
+    }
+
+    #[test]
+    fn the_shift_is_counted_once_for_what_hides() {
+        for (rva, code) in &HIDING {
+            assert!((rva & 0xF) + code.len() <= 16);
+        }
+        assert_eq!(HIDING[1].0, HIDING[0].0 + 8);
+        let mut code = [HIDING[0].1, HIDING[1].1].concat();
+        code.extend_from_slice(&HIDING_NEXT);
+        assert_eq!(hiding_left(&code), Some([true; 2]));
+        // Done by a copy of the mod before this one, whole or by half.
+        code[..8].copy_from_slice(&NOTHING);
+        assert_eq!(hiding_left(&code), Some([false, true]));
+        code[8..16].copy_from_slice(&NOTHING);
+        assert_eq!(hiding_left(&code), Some([false; 2]));
+        // Anything else is not touched.
+        code[3] ^= 1;
+        assert!(hiding_left(&code).is_none());
+        assert!(hiding_left(&[]).is_none());
     }
 
     #[test]

@@ -431,6 +431,7 @@ fn the_two_pictures_come_together_as_one() {
     const WAVE: f64 = 160.0;
     let wave = |place: f64| (place * std::f64::consts::TAU / WAVE).sin();
 
+    let _turn = crate::render::tests::one_software_device();
     // SAFETY: Direct3D 12 calls on objects made here, and the stand-in's map.
     unsafe {
         LoadLibraryW(w!("d3d12.dll")).unwrap();

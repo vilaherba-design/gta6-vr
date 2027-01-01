@@ -39,8 +39,13 @@ square_turn_ms = 80
 
 # (Test) The game draws for each eye only what that eye sees: an eye sees further out than towards the
 # nose, and further down than up. About a quarter more detail across with the same pixels, and nothing
-# cut. The outer edge of each eye is then new in every second picture only. It needs square_view,
-# stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.203 or later.
+# cut. The outer edge of each eye is then new in every second picture only. So what is
+# close and moves fast there could look cut or broken; since the host 0.5.126 a rifle does so no more than with
+# this off, and somebody who passes close in a cutscene a little more. No gain in frames a second. It needs square_view,
+# stereo_alternate, stereo_alternate_pure, own_other_eye, fov_v_deg = 0 and vivr 0.9.212 or later (with
+# 0.9.203 to 0.9.211 things at the nose side of the view come and go; not seen again with 0.9.212, with a
+# simulated headset). Before the host 0.5.118, vodka-continued turned its raw reflections off some seconds
+# after this came on, until the game was closed.
 lens_view = false
 
 # true if the game's field of view number turns out to be the horizontal one.
@@ -52,6 +57,12 @@ screen_width = 3.84
 
 # Predict the pose given to the game (milliseconds). 0 = no prediction.
 predict_ms = 0
+
+# (Test) The picture shows your hands where the controllers were some hundredths of a second before. With this
+# the game gets them where the headset expects them when the picture is shown: this share of the pictures'
+# own delay (0 = off, 1 = all of it, 0.07 s at most). Near 1 a hand that stops short can go past its place for
+# a moment. A hand that hardly moves is left as it is, so the aim does not tremble more. Not tested in the game.
+hands_ahead = 0
 
 # A line of counters in vivr_host.log every 10 seconds.
 stats = true

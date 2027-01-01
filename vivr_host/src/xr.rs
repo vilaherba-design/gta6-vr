@@ -602,6 +602,8 @@ struct Stats {
     /// Headset frames between the head pose a picture was built with and the picture reaching the
     /// headset loop: how many pictures, the sum and the most.
     age: [u32; 3],
+    /// The farthest a hand was given ahead of its place (`hands_ahead`, metres).
+    lead: f32,
     not_ready: u32,
     no_label: u32,
     vr_frames: u32,
@@ -702,6 +704,8 @@ struct Session<'a> {
     turn_wide: crate::turnwide::TurnWide,
     pose_published: bool,
     last_head_seq: u32,
+    /// How long after that a picture is shown (`hands_ahead`).
+    delay: crate::handlead::Delay,
     /// (0.5.18) The head pose given to the game, smoothed (`head_filter`).
     head_filter: crate::headfilter::HeadFilter,
     /// (0.5.18) `aim_eye`: how far the parallax has moved to the other eye now (-1 to 1, slewed),
@@ -925,6 +929,7 @@ impl<'a> Session<'a> {
             turn_wide: crate::turnwide::TurnWide::default(),
             pose_published: false,
             last_head_seq: 0,
+            delay: crate::handlead::Delay::default(),
             head_filter: crate::headfilter::HeadFilter::default(),
             aim_shift: 0.0,
             aim_at: None,
@@ -1664,6 +1669,30 @@ impl<'a> Session<'a> {
                 self.head.map_or([0.0; 3], |h| h.p)
             );
         }
+        // (0.5.123) Only for the mod: what is shown or asked here goes by where they are now.
+        let share = crate::config::get().hands_ahead;
+        // (`time` is `predict_ms` ahead already.)
+        let ahead = self.delay.ahead(share) - crate::config::get().predict_ms * 1e-3;
+        let mut given = hands;
+        if touch.is_some() && ahead > 0.0 {
+            let later = xr::Time::from_nanos(time.as_nanos() + (f64::from(ahead) * 1e9) as i64);
+            let expected = input.locate(&self.rt.api, spaces, self.local, later);
+            for (hand, then) in given.iter_mut().zip(expected) {
+                if hand.flags & whole == whole && then.flags & whole == whole {
+                    let (q, p) = (hand.orient, hand.pos);
+                    let (then_q, then_p) = (then.orient, then.pos);
+                    let pose = crate::handlead::lead(
+                        Pose { q, p },
+                        Pose {
+                            q: then_q,
+                            p: then_p,
+                        },
+                    );
+                    self.stats.lead = self.stats.lead.max(cuts::distance(p, pose.p));
+                    (hand.orient, hand.pos) = (pose.q, pose.p);
+                }
+            }
+        }
         if any || self.hands_published {
             let stick = touch
                 .map(|t| {
@@ -1678,7 +1707,7 @@ impl<'a> Session<'a> {
                 .map(|t| t.left_stick)
                 .filter(|s| s.iter().all(|v| v.is_finite()));
             shm::publish_hands(
-                &hands,
+                &given,
                 stick,
                 left_stick,
                 touch.is_some(),
@@ -2498,6 +2527,8 @@ impl<'a> Session<'a> {
             if old < 1000 {
                 let a = &mut self.stats.age;
                 *a = [a[0] + 1, a[1] + old, a[2].max(old)];
+                self.delay
+                    .saw(old as f32 * crate::pace::interval_ns() as f32 * 1e-9);
                 shm::publish_age((u64::from(old) * crate::pace::interval_ns() / 1000) as u32);
             }
         }
@@ -3203,6 +3234,13 @@ impl<'a> Session<'a> {
                     s.age[2],
                     s.age[0]
                 );
+                if cfg.hands_ahead > 0.0 {
+                    log!(
+                        "stats: hands_ahead: asked {:.0} ms ahead, {:.1} cm at most",
+                        self.delay.ahead(cfg.hands_ahead) * 1000.0,
+                        s.lead * 100.0
+                    );
+                }
                 if cfg.stereo_alternate || s.alternate_pictures > 0 {
                     log!(
                         "stats: alternate eyes {}: {:.1} pictures/s drawn for one eye, {:.1}/s with the other eye's own last picture for its gaps, {:.1}/s pure (each eye its own picture); last frame's eye {}",
@@ -3291,6 +3329,15 @@ impl<'a> Session<'a> {
                 "stats: upscalings known by their view with the game 0/1/2/3+ frames ahead: {}/{}/{}/{}; not known {}",
                 ahead[0], ahead[1], ahead[2], ahead[3], ahead[4]
             );
+            if cfg.lens_view {
+                let [given, taken, strange] = [
+                    &crate::lensjitter::GIVEN,
+                    &crate::lensjitter::TAKEN,
+                    &crate::lensjitter::STRANGE,
+                ]
+                .map(|n| n.load(Ordering::Relaxed));
+                log!("stats: lens_view: upscalings given the shift {given}, taken out of {taken}, not known {strange} (since the start)");
+            }
             log!(
                 "stats: cortes: {} apuntados; imagenes de otra camara tapadas {}; imagenes sin profundidad saltadas {}",
                 self.cuts.total,

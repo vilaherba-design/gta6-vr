@@ -797,7 +797,7 @@ unsafe fn ngx_set_i32(params: *const c_void, name: &CStr, value: i32, reversed: 
     }
 }
 
-unsafe fn ngx_set_f32(params: *const c_void, name: &CStr, value: f32, reversed: bool) {
+pub(crate) unsafe fn ngx_set_f32(params: *const c_void, name: &CStr, value: f32, reversed: bool) {
     type Set = unsafe extern "system" fn(*const c_void, *const c_char, f32);
     if let Some(f) = method(params, if reversed { 1 } else { 6 }) {
         let f: Set = std::mem::transmute(f);
