@@ -2113,7 +2113,13 @@ enum Shot {
     Script,
     /// By a camera of the game's own, over ours ([`OtherView`]).
     Game,
+    /// (0.9.242) A shop's list of goods, since then (us): what is chosen in it is put in front of the
+    /// game's own camera, out of our sight. Ours is off the screen meanwhile.
+    Shop(u64),
 }
+
+/// The game's camera is in the frames this long (us) after ours was switched off.
+const SHOP_SETTLES_US: u64 = 200_000;
 
 /// A narrower view than this (deg) is an optic's or a zoom's: from the head, with the headset's wide
 /// one, nothing of what it is for could be seen. The narrowest shots seen in the logs have 33.
@@ -2121,7 +2127,7 @@ const SHOT_FOV_DEG: f32 = 25.0;
 
 impl Shot {
     fn on(self) -> bool {
-        matches!(self, Self::Script | Self::Game)
+        matches!(self, Self::Script | Self::Game | Self::Shop(_))
     }
 
     /// One timer run with another script's camera on the screen or not: whether its shot is to start.
@@ -2131,7 +2137,7 @@ impl Shot {
             _ if !lost_screen => *self = Self::No,
             Self::No => *self = Self::Soon(now_us),
             Self::Soon(since) => return now_us.saturating_sub(since) >= OTHER_VIEW_US,
-            Self::Script | Self::Game => {}
+            Self::Script | Self::Game | Self::Shop(_) => {}
         }
         false
     }
@@ -8616,10 +8622,10 @@ fn shot_start(shared: &Shared, kind: Shot) -> bool {
     scene::set_live(true);
     viper::log!(
         "vr shot: {} (field of view {fov:.0}): drawn around the head",
-        if kind == Shot::Script {
-            "another script's camera"
-        } else {
-            "a camera of the game's own"
+        match kind {
+            Shot::Script => "another script's camera",
+            Shot::Shop(_) => "a shop's list, by the game's own camera",
+            _ => "a camera of the game's own",
         }
     );
     true
@@ -8635,6 +8641,13 @@ fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
         .is_ok_and(|me| me.death_state().is_ok_and(|d| d.is_dead()))
     {
         return false;
+    }
+    if let Shot::Shop(since) = kind {
+        // The first frames may still be our camera's: the shot starts again from the game's.
+        if viper_rt::sys::now_us().saturating_sub(since) < SHOP_SETTLES_US {
+            scene::restart();
+        }
+        return !viewport::paused() && wheel::shop();
     }
     let cam = shared.borrow().cam.filter(|c| c.exists());
     let ours = cam.is_some_and(|c| c.is_rendering());
@@ -8683,7 +8696,9 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         }
         shared.borrow_mut().shot = Shot::No;
         viper::log!("vr shot: over: {frames} pictures from the head, in {shots} shots");
-        if shot == Shot::Script {
+        if matches!(shot, Shot::Shop(_)) {
+            FRAME.with(|f| resume_view(f, true));
+        } else if shot == Shot::Script {
             let from = shared.borrow_mut().other_from.take();
             let stayed = g.player().is_ok_and(|me| {
                 stayed_put(from, me.entity().position().ok(), viper_rt::sys::now_us())
@@ -8830,6 +8845,16 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
             back_after_death(g, shared);
         }
         return Ok(Flow::Stop);
+    }
+
+    // (0.9.242) A shop's list of goods: seen from the game's own camera, which it is laid out for.
+    if cam.is_some() && !blocked && wheel::shop() && shot_start(shared, Shot::Shop(now_us)) {
+        screen::keep(false);
+        scene::restart();
+        let _ = g.stop_rendering_cameras(0);
+        show_player(g, shared);
+        sharp::release(g);
+        return Ok(Flow::Continue);
     }
 
     // (Re)create the camera after a cutscene or if something destroyed it. While no camera of ours
