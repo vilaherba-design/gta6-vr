@@ -428,6 +428,9 @@ pub static PAGINAS: &[Pagina] = &[
                     ("Anillos sobre el cargador, las puertas y lo que tienes a mano.", "Rings on the magazine, doors and things in reach.")),
             ]},
             Grupo { nombre: ("Vehículos", "Vehicles"), opciones: &[
+                op(&["car_hands"], M, SI, ON,
+                    ("Tus manos en el coche", "Your own hands in cars"),
+                    ("Van donde tus mandos, y la que coge el volante se queda sobre él.", "They are where your controllers are; one that holds the wheel stays on it.")),
                 op(&["wheel_hand", "volante_mano"], G, SI, ON,
                     ("Volante con la mano", "Steer by hand"),
                     ("Cierra el agarre derecho en el volante y gíralo.", "Close the right grip on the wheel and turn it.")),

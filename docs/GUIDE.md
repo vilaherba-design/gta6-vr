@@ -204,6 +204,9 @@ menu > Controllers > "Weapon wheel in 3D".
 - **The left grip** takes the wheel when that hand is at the wheel, and the pistol anywhere else, for example
   by the window or raised to aim. While that hand is on the wheel its trigger does not shoot. To have the left grip only for
   the pistol: menu > Controllers > "Both hands on wheel". On motorbikes and boats only the right hand steers.
+- **Your own hands:** inside a car your hands are where your controllers are. One that holds the wheel stays
+  on its rim and goes round with it. Driving with the stick, with nothing held, the character's hands are on the
+  wheel. Launcher > "Your own hands in cars", or `car_hands = false` in `vivr.toml`, to always have those.
 - With a hand on the wheel the stick is for the pedals; it steers only if you push it well to a side.
 - **Look back:** hold the right stick back to see what is behind you; let go to look ahead again. Not while
   the left grip is closed on the pistol: that stick drives then.
