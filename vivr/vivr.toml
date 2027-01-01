@@ -71,6 +71,8 @@ aim_body_head = true
 
 # Dot where the gun will hit (Ctrl+Num0 turns it on and off in game). "off" = no dot.
 aim_dot = "off"
+# (Test) Your bullets leave from the muzzle of the gun as you see it, and not from where the game had it.
+shot_from_muzzle = false
 
 # Sharp picture: with VR on, no motion blur, depth of field, vignette, chromatic aberration,
 # grain or lens distortion. A mission's own filter is kept while it lasts.

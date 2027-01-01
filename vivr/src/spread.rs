@@ -10,7 +10,7 @@
 //! as game+0x1535b90 says for how far the shot goes: with none wanted it says 0 for the player.
 
 use alloc::string::String;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use viper_rt::engine::{plausible, rd};
 
@@ -56,6 +56,15 @@ pub const PELLETS_ONLY: u32 = 1;
 pub const NONE: u32 = 2;
 
 static MODE: AtomicU32 = AtomicU32::new(NONE);
+/// (0.9.231) `shot_from_muzzle`: the player's bullet leaves from the muzzle of the gun as it is seen.
+static FROM_MUZZLE: AtomicBool = AtomicBool::new(false);
+static MOVED_FROM: AtomicU32 = AtomicU32::new(0);
+/// The last bullet against the gun's line, as the game had readied it (bits of f32): how far to the
+/// right of the line it left from, above it, and ahead of the muzzle (m); how far its way is turned
+/// from the gun's (degrees).
+static LAST: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Farther from the muzzle than this it is no place of the same gun (m).
+const SAME_GUN_M: f32 = 3.0;
 static LIVE_US: AtomicU64 = AtomicU64::new(0);
 static N: AtomicU32 = AtomicU32::new(0);
 static PUT_BACK: AtomicU32 = AtomicU32::new(0);
@@ -65,6 +74,29 @@ static MOST: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_mode(mode: u32) {
     MODE.store(mode.min(NONE), Ordering::Relaxed);
+}
+
+pub fn set_from_muzzle(on: bool) {
+    FROM_MUZZLE.store(on, Ordering::Relaxed);
+}
+
+/// Where `p` is from the line that leaves `start` along `dir` (the world's axes, z up): to its
+/// right, above it and along it. `None`: no numbers, or a line straight up.
+fn beside(start: [f32; 3], dir: [f32; 3], p: [f32; 3]) -> Option<[f32; 3]> {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let flat = libm::hypotf(dir[0], dir[1]);
+    if !(flat > 0.01) {
+        return None;
+    }
+    let right = [dir[1] / flat, -dir[0] / flat, 0.0];
+    let up = [
+        right[1] * dir[2],
+        -right[0] * dir[2],
+        right[0] * dir[1] - right[1] * dir[0],
+    ];
+    let d = [p[0] - start[0], p[1] - start[1], p[2] - start[2]];
+    let out = [dot(d, right), dot(d, up), dot(d, dir)];
+    out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
 /// VR has the view now (us).
@@ -115,6 +147,27 @@ unsafe extern "system" fn ready_detour(weapon: usize, shot: usize) -> usize {
     let aimed = rd::<[f32; 4]>(shot + AIMED);
     let goes = rd::<[f32; 4]>(shot + GOES);
     let v = |p: [f32; 4]| [p[0], p[1], p[2]];
+    if let Some(l) = crate::pose::gun_line() {
+        let (start, dir) = (
+            [l.start.x, l.start.y, l.start.z],
+            [l.dir.x, l.dir.y, l.dir.z],
+        );
+        let from = rd::<[f32; 4]>(shot + FROM);
+        let off = beside(start, dir, v(from));
+        let ahead = [start[0] + dir[0], start[1] + dir[1], start[2] + dir[2]];
+        let way = [0, 1, 2].map(|i| start[i] + aimed[i] - from[i]);
+        if let Some((off, deg)) = off.zip(apart(start, ahead, way)) {
+            for (to, n) in LAST.iter().zip(off.into_iter().chain([deg])) {
+                to.store(n.to_bits(), Ordering::Relaxed);
+            }
+            let far = libm::hypotf(libm::hypotf(off[0], off[1]), off[2]);
+            if FROM_MUZZLE.load(Ordering::Relaxed) && far < SAME_GUN_M {
+                let there = [start[0], start[1], start[2], from[3]];
+                core::ptr::write_volatile((shot + FROM) as *mut [f32; 4], there);
+                MOVED_FROM.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
     if let Some(deg) = apart(v(rd::<[f32; 4]>(shot + FROM)), v(aimed), v(goes)) {
         MOST.fetch_max((deg * 1000.0) as u32, Ordering::Relaxed);
         core::ptr::write_volatile((shot + GOES) as *mut [f32; 4], aimed);
@@ -160,13 +213,17 @@ pub fn unload() {
 
 /// For the log.
 pub fn note() -> String {
+    let [right, up, ahead, deg] =
+        [0, 1, 2, 3].map(|i| f32::from_bits(LAST[i].load(Ordering::Relaxed)));
     alloc::format!(
-        " | bullets (no_spread {}): {} of the player's, {} put back on the gun's line; the game had moved one by up to {:.2} deg; pellets kept together {} times",
+        " | bullets (no_spread {}): {} of the player's, {} put back on the gun's line; the game had moved one by up to {:.2} deg; pellets kept together {} times; the last left from {right:.3} m right of the gun's line, {up:.3} above, {ahead:.3} ahead of the muzzle, turned {deg:.2} deg from it; {} put on the muzzle (shot_from_muzzle {})",
         MODE.load(Ordering::Relaxed),
         N.load(Ordering::Relaxed),
         PUT_BACK.load(Ordering::Relaxed),
         MOST.swap(0, Ordering::Relaxed) as f32 / 1000.0,
-        NARROWED.load(Ordering::Relaxed)
+        NARROWED.load(Ordering::Relaxed),
+        MOVED_FROM.load(Ordering::Relaxed),
+        FROM_MUZZLE.load(Ordering::Relaxed)
     )
 }
 
@@ -178,6 +235,24 @@ mod tests {
     fn a_shotgun_may_keep_its_pellets_apart() {
         assert!(no_circle(NONE));
         assert!(!no_circle(PELLETS_ONLY) && !no_circle(GAMES));
+    }
+
+    #[test]
+    fn a_place_beside_the_line_is_told_by_its_sides() {
+        // Ahead along +y: the right is +x, and up is +z.
+        let b = beside([1.0, 2.0, 3.0], [0.0, 1.0, 0.0], [1.4, 1.5, 3.1]).unwrap();
+        assert!(
+            (b[0] - 0.4).abs() < 1e-5 && (b[1] - 0.1).abs() < 1e-5 && (b[2] + 0.5).abs() < 1e-5
+        );
+        // Aimed down it is still to the right, and above is ahead and up.
+        let s = core::f32::consts::FRAC_1_SQRT_2;
+        let b = beside([0.0; 3], [0.0, s, -s], [0.0, s, s]).unwrap();
+        assert!(
+            b[0].abs() < 1e-5 && (b[1] - 1.0).abs() < 1e-5 && b[2].abs() < 1e-5,
+            "{b:?}"
+        );
+        assert!(beside([0.0; 3], [0.0, 0.0, 1.0], [1.0; 3]).is_none());
+        assert!(beside([f32::NAN; 3], [0.0, 1.0, 0.0], [1.0; 3]).is_none());
     }
 
     #[test]
