@@ -78,6 +78,7 @@ mod body;
 mod cadence;
 mod camfind;
 mod car;
+mod carhands;
 mod carry;
 mod climb;
 mod door;
@@ -2617,6 +2618,9 @@ struct Frame {
     pull: lookback::Pull,
     back: bool,
     round_us: u64,
+    /// 0.9.223 (carhands.rs): whose the hands are in a car.
+    car_own: carhands::Own,
+    car_ease: carhands::Ease,
     own_turn: lookback::OwnTurn,
     /// When the turning of the game's camera under the view was last looked at (us).
     align_call_us: u64,
@@ -2873,6 +2877,8 @@ impl Frame {
             pull: lookback::Pull::NEW,
             back: false,
             round_us: 0,
+            car_own: carhands::Own::NEW,
+            car_ease: carhands::Ease::NEW,
             own_turn: lookback::OwnTurn::NEW,
             align_call_us: 0,
             prev_gp: None,
@@ -4140,6 +4146,34 @@ impl Frame {
         }
     }
 
+    /// (0.9.223, carhands.rs) In a car, seated: whose each hand is.
+    fn car_hands(&mut self, now_us: u64, t: Target) -> [carhands::Whose; 2] {
+        let may = carhands::on()
+            && !t.on_foot
+            && t.cabin
+            && !ride::flying(now_us)
+            && !self.back
+            && !self.car_following
+            && !self.car.following(now_us)
+            && !vrmenu::is_open()
+            && !phone::out(now_us);
+        if !may {
+            self.car_own = carhands::Own::NEW;
+            return [carhands::Whose::Game; 2];
+        }
+        // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped right now.
+        let speed = unsafe { viper_rt::engine::velocity(t.ped) }.map_or(0.0, |v| v.length());
+        self.car_own.step(
+            &carhands::Seen {
+                drives: t.drives,
+                speed,
+                grips: [self.hands.grip(0), self.hands.grip(1)],
+                left_steers: self.hands.steers(),
+            },
+            now_us,
+        )
+    }
+
     /// For the log: where the left grip closes in a vehicle, and what it takes there.
     fn left_grips(&mut self, at: Option<Vec3>) {
         let steers = self.hands.steers();
@@ -4195,11 +4229,14 @@ impl Frame {
             return;
         };
         action::set_on_foot(t.on_foot);
+        let own = self.car_hands(now_us, t);
+        let eased = self.car_ease.step(own, now_us);
+        let mine = own != [carhands::Whose::Game; 2];
         match arm_pause(
             t.on_foot,
             t.armed,
             self.follower.fallen(ARMS_FALL_STREAK) || lying_down(t.ped, t.on_foot, now_us),
-            self.config.arms_in_vehicle,
+            self.config.arms_in_vehicle || mine,
             self.config.arms_on_fall,
         ) {
             ArmPause::Vehicle => {
@@ -4422,14 +4459,17 @@ impl Frame {
                     // Round something picked up the forefinger closes too.
                     let all = grab::holds(k);
                     k += 1;
+                    // Round the steering wheel all of them (the host keeps that grip to itself).
+                    let wheel = own[k - 1] == carhands::Whose::Wheel;
                     b.map(|b| {
+                        let grip = if wheel { 1.0 } else { b.grip };
                         (
-                            if all {
-                                b.trigger.max(b.grip)
+                            if all || wheel {
+                                b.trigger.max(grip)
                             } else {
                                 b.trigger
                             },
-                            b.grip,
+                            grip,
                             b.bits,
                         )
                     })
@@ -4471,8 +4511,26 @@ impl Frame {
         }
         // (0.9.160) In a vehicle the game holds the gun in the left hand (the window's): only that
         // arm follows its controller; the right hand stays at the wheel.
+        // (0.9.223) Or, with `car_hands`, where carhands.rs has them.
         if !t.on_foot && !self.config.arms_in_vehicle {
-            (goals[1], turns[1]) = (None, None);
+            for k in 0..2 {
+                let keeps = own[k] != carhands::Whose::Game || (k == 0 && t.armed);
+                if !keeps {
+                    (goals[k], turns[k]) = (None, None);
+                } else if let (Some(at), true) = (goals[k], eased[k] > 0.0) {
+                    let Some(rim) = carhands::on_rim(k, at) else {
+                        // How the wheel is held is not known: the game's hand, as before.
+                        if own[k] == carhands::Whose::Wheel {
+                            (goals[k], turns[k]) = (None, None);
+                        }
+                        continue;
+                    };
+                    let (along, thumb) = turns[k].unwrap_or((rim.along, rim.thumb));
+                    let hold =
+                        carhands::between(carhands::Hold { at, along, thumb }, rim, eased[k]);
+                    (goals[k], turns[k]) = (Some(hold.at), Some((hold.along, hold.thumb)));
+                }
+            }
         }
         pose::set_gun_hand(usize::from(t.on_foot));
         pose::set_goals(now_us, goals, turns);
@@ -4898,6 +4956,7 @@ impl Frame {
         if veh.unwrap_or(0) != self.ride_veh {
             self.ride_veh = veh.unwrap_or(0);
             pose::forget_own_hands();
+            carhands::forget();
             self.ride = ride::of(self.ride_veh);
             let line = alloc::format!("rides {:?}", self.ride);
             self.car_say(line);
@@ -6620,6 +6679,7 @@ fn register(m: &mut Mod) {
     fingers::set_gun_poses(bool_setting(m, "gun_fingers", true));
     wheel::set_on(bool_setting(m, "wheel_3d", true));
     scene::set_on(bool_setting(m, "scenes_3d", true));
+    carhands::set_on(bool_setting(m, "car_hands", true));
     scene::set_tilt(bool_setting(m, "scenes_tilt", false));
     scene::set_trace(bool_setting(m, "scene_trace", false));
     lookback::set_on(bool_setting(m, "look_back", true));
@@ -8599,6 +8659,20 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     let cabin = vehicle
         .as_ref()
         .is_some_and(|v| v.door_count().is_ok_and(|n| n > 0));
+    if let Some(v) = vehicle.as_ref().filter(|_| cabin && carhands::on()) {
+        let ped = me.entity().address();
+        // SAFETY: on the home thread; both are alive in this run.
+        let said = v.entity().handle().ok().and_then(|h| unsafe {
+            let at = (
+                viper_rt::engine::position(ped),
+                viper_rt::engine::basis(ped),
+            );
+            carhands::look(&h, at, now_us)
+        });
+        if let Some(line) = said {
+            viper::log!("{line}");
+        }
+    }
     let target = me.entity().handle().ok().map(|handle| Target {
         ped: me.entity().address(),
         handle,
