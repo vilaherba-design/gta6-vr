@@ -146,20 +146,20 @@ drawn_size = false
 # Being tested: with empty hands a fist (trigger held) hurts whoever it touches, where it touches them
 # and as much as it is fast, an open hand pushes them, and both fists held before your face let little
 # of a blow through. It needs `fists = true`. false: a fast swing is the game's own punch.
-real_punches = false
+real_punches = true
 # Being tested: the grip of an empty hand closed on somebody knocked out or dead takes hold of them
 # there: drag them, or let go in a swing to throw them (not who a mission has).
-hand_people = false
+hand_people = true
 # Being tested: a passer-by you walk or run into is pushed away, as much as you were fast.
 people_stagger = false
 # Being tested: hands also take the small things a shop keeps fixed on its shelves, and what stands
 # on them comes down. It needs `hand_grab = true`. What a mission put there stays.
-shelf_goods = false
+shelf_goods = true
 # Being tested: in the water, hands that push back swim the way you look.
 swim_arms = false
 # Being tested: an open hand pushed onto the middle of a car's steering wheel sounds the horn
 # (it is the left stick's click: in a car that has nitrous, that).
-wheel_horn = false
+wheel_horn = true
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true
 # In a car your hands are your own: one that holds the wheel (grip) goes round on it, a free one is
