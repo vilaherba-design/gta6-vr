@@ -24,6 +24,11 @@ pub(crate) fn choose(word: Option<&str>) {
         SPANISH
     };
     LANGUAGE.store(to, Ordering::Relaxed);
+    viper::log!(
+        "vr menu: in {} (menu_language = {})",
+        if to == SPANISH { "Spanish" } else { "English" },
+        if w.is_empty() { "auto" } else { w }
+    );
 }
 
 /// Whether the texts go in Spanish (English until [`choose`] has run).
@@ -227,7 +232,7 @@ static TEXTS: &[(&str, &str)] = &[
         "A pie, el cuerpo sigue mirando al frente al andar de lado o hacia atrás."),
     ("Food from chest", "Comida del pecho"),
     ("Left hand to the left of your chest: close the grip and go straight up to your mouth to eat food or medicine you carry. Kept still, the grip opens the weapon wheel.",
-        "Mano izquierda en el lado izquierdo del pecho: cierra el agarre y llévala a la boca para comer o curarte. Si la dejas quieta, abre la rueda de armas."),
+        "Mano izquierda en el lado izquierdo del pecho: cierra el agarre y llévala a la boca para tomar la comida o medicina que lleves. Quieta, abre la rueda de armas."),
     ("Lean on the bike", "Inclinarse en moto"),
     ("On a motorbike or a bicycle, lean your body ahead or back to move the rider's weight.",
         "En moto o en bici, inclina el cuerpo adelante o atrás para mover el peso del piloto."),
@@ -268,7 +273,7 @@ static TEXTS: &[(&str, &str)] = &[
         "Para jugar en una silla: siéntate recto y enciéndelo. El personaje está de pie; inclínate para bajar la vista."),
     ("Climb by hand", "Trepar con las manos"),
     ("On a ladder, close your hand on a rung (grip) and pull down to climb, push up to go down. The stick works too.",
-        "En una escalera, agarra un peldaño y tira hacia abajo para subir; empuja arriba para bajar. La palanca también vale."),
+        "En una escalera, cierra el agarre en un peldaño y tira abajo para subir; empuja arriba para bajar. La palanca también vale."),
 
     // Weapons.
     ("Virtual stock", "Culata virtual"),

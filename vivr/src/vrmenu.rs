@@ -1954,7 +1954,7 @@ pub(crate) fn register(m: &mut Mod, shared: Shared) {
         };
         MENU_SIZE.store(v.to_bits(), Ordering::Relaxed);
     }
-    spanish::choose(m.setting("menu_language").as_deref());
+    spanish::choose(m.setting("menu_language"));
     if let Some(v) = m.setting("own_menu") {
         let off = matches!(
             v.trim().trim_matches('"').to_ascii_lowercase().as_str(),

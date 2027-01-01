@@ -65,7 +65,7 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 
 - **Sacar un arma:** lleva la mano a su sitio y, cuando vibre, aprieta el agarre.
 - **Guardarla:** llévala a su sitio, o a uno vacío, y aprieta el agarre.
-- **Punto de mira:** Ctrl + Num 0 enseña un punto donde dará la bala.
+- **Punto de impacto:** Ctrl + Num 0 enseña un punto donde dará la bala.
 
 <img src="guide/es/two-hands.svg" alt="Sujetar un arma con las dos manos" width="900">
 
@@ -170,7 +170,7 @@ Las demás combinaciones de Ctrl o Mayús con el teclado numérico son pruebas d
 
 ## El menú VR
 
-Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierdo se mueve por el menú y cambia los valores, **A** elige y **B** vuelve. Los cambios se guardan solos. El menú sale en español si tu Windows está en español, y si no, en inglés. Para elegirlo tú, pon `menu_language = "es"` (o `"en"`) en `vivr.toml`:
+Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierdo se mueve por el menú y cambia los valores, **A** elige y **B** vuelve. Los cambios se guardan solos. El menú sale en español si tu Windows está en español, y si no, en inglés. Se elige en el lanzador, en **Idioma del menú VR**:
 
 | Página | Qué se ajusta |
 |---|---|
@@ -181,7 +181,7 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | Mandos | Vibración, zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
 | Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
 | Cuerpo | Calibrar, altura, largo de brazos y jugar sentado |
-| Armas | Culata virtual, mira telescópica y su aumento, punto de mira, retroceso, balas rectas, cuchillos y bates |
+| Armas | Culata virtual, mira telescópica y su aumento, punto de impacto, retroceso, balas rectas, cuchillos y bates |
 | Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
 | Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
 | Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
