@@ -472,7 +472,8 @@ impl Mapper {
         let (lx, ly) = stick(t.left_stick, dead_zone);
         let (mut rx, mut ry) = stick(t.right_stick, dead_zone);
         let (tilt_x, tilt_y) = stick(t.right_stick, 0.0);
-        let wheel = self.taken[0];
+        // (0.5.158) With down held the grips go through the game's markers (LB, RB): no weapon wheel.
+        let wheel = self.taken[0] && !(t.right_click && self.dpad == DPAD_DOWN);
 
         if t.right_click {
             if self.shift_since.is_none() {
@@ -490,13 +491,13 @@ impl Mapper {
             };
             let far =
                 i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 >= MARKS_OUT * 32767.0;
-            self.marks = self.taken == [false; 2]
-                && !t.easy.paused
+            self.marks = !t.easy.paused
                 && !self.hush
                 && if self.marks {
                     !far || tilt == DPAD_DOWN
                 } else {
                     self.radar
+                        && self.taken == [false; 2]
                         && tilt == 0
                         && !chorded
                         && !self.chord
@@ -1261,6 +1262,29 @@ mod tests {
             ..Touch::default()
         };
         assert_eq!(m.map(&shut, 1110, DEAD).buttons, 0);
+    }
+
+    #[test]
+    fn the_grips_go_through_the_markers() {
+        for (easy, tilt) in [(WORLD, 0.0), (Easy::default(), -1.0)] {
+            let mut m = Mapper::default();
+            let hold = |left: f32, right: f32| Touch {
+                right_click: true,
+                right_stick: [0.0, tilt],
+                left_grip: left,
+                right_grip: right,
+                easy,
+                ..Touch::default()
+            };
+            m.map(&hold(0.0, 0.0), 0, DEAD);
+            assert_eq!(m.map(&hold(0.0, 0.0), 400, DEAD).buttons, DPAD_DOWN);
+            for (left, right, bit) in [(0.0, 1.0, RIGHT_SHOULDER), (1.0, 0.0, LEFT_SHOULDER)] {
+                let p = m.map(&hold(left, right), 500, DEAD);
+                assert_eq!((p.buttons, p.chord), (DPAD_DOWN | bit, bit));
+                assert_eq!((p.rx, p.ry), (0, 0));
+                assert_eq!(m.map(&hold(0.0, 0.0), 600, DEAD).buttons, DPAD_DOWN);
+            }
+        }
     }
 
     #[test]
