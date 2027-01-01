@@ -291,6 +291,37 @@ float black_beside(float y) {
     return min(a.x, a.y);
 }
 
+// (0.5.120) How much black the game has put over the whole of its interface (a fade): the least at
+// places all over it, and 0 unless it is black there.
+float whole_black() {
+    float least = 1.0, light = 1.0;
+    [loop] for (int n = 0; n < 12; n++) {
+        float4 c = ui_at(float2((float(n % 4) + 0.5) * 0.25, (float(n / 4) + 0.5) / 3.0));
+        if (c.a < least) light = brightest(c);
+        else if (c.a == least) light = min(light, brightest(c));
+        least = min(least, c.a);
+    }
+    return light < 0.025 ? least : 0.0;
+}
+
+// That black over each eye's picture, which is wider than the panel. No fade: no triangle.
+struct F { float4 pos : SV_Position; nointerpolation float a : TEXCOORD0; };
+
+F vs_fade(uint id : SV_VertexID) {
+    F o;
+    o.a = whole_black();
+    // The game dims what is encoded; an sRGB target is blended as light.
+    if (dst_srgb != 0) o.a = 1.0 - pow(saturate(1.0 - o.a), 2.2);
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = o.a > 0.02 ? float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0)
+                       : float4(-2.0, -2.0, 0.0, 1.0);
+    return o;
+}
+
+float4 ps_fade(F i) : SV_Target {
+    return float4(0.0, 0.0, 0.0, i.a);
+}
+
 float4 without_bar(float4 c, float y) {
     if (y > BARS_REACH && y < 1.0 - BARS_REACH) return c;
     float everywhere = max(ui_at(float2(0.015, 0.5)).a, ui_at(float2(0.985, 0.5)).a);
@@ -326,6 +357,11 @@ float4 ps_ui(V i) : SV_Target {
     if (view == 2) c.a = 1.0 - c.a;
     if (view == 1) c.rgb *= c.a;
     if (steps == 4) c = without_bar(c, i.uv.y);
+    // (0.5.120) A fade is over the eyes' pictures already: what is written stays (`inverted`: 1).
+    if (inverted > 0.0) {
+        float e = whole_black();
+        if (e > 0.02) c.a = max(brightest(c), (c.a - e) / max(1.0 - e, 0.02));
+    }
     if (behind > 0.0) {
         c *= 1.0 - behind;
         if (cam_up.w > 0.0) c += remembered(i.uv) * behind;
@@ -583,6 +619,10 @@ pub(crate) struct Renderer {
     ps_stereo: Vec<u8>,
     ps_ui: Vec<u8>,
     ps_remember: Vec<u8>,
+    vs_fade: Vec<u8>,
+    ps_fade: Vec<u8>,
+    /// (0.5.120) For the eyes' targets: a fade of the game's over the whole view.
+    fade: Option<ID3D12PipelineState>,
     srv_heap: ID3D12DescriptorHeap,
     srv_size: usize,
     allocators: Vec<ID3D12CommandAllocator>,
@@ -649,6 +689,9 @@ pub(crate) struct UiLook {
     pub hide_center: f32,
     /// (0.5.106) A cutscene seen around the head: the game's cinema bars are left out.
     pub no_bars: bool,
+    /// (0.5.120) A fade to black is put over the whole view, not only over the panel (0.5.106 had a
+    /// black rectangle with the scene still to be seen round it).
+    pub fades: bool,
     /// (0.5.86) The markers are open: their parts are drawn too, below (`math::markers_at`).
     pub markers: bool,
     /// (0.5.95) The camera the interface was drawn for, and the tangents of its view (to a side,
@@ -751,7 +794,7 @@ unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, S
                     pDescriptorRanges: &range,
                 },
             },
-            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -762,7 +805,7 @@ unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, S
                     Num32BitValues: CONSTANTS as u32,
                 },
             },
-            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
     ];
     let sampler = D3D12_STATIC_SAMPLER_DESC {
@@ -778,7 +821,7 @@ unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, S
         MaxLOD: 0.0,
         ShaderRegister: 0,
         RegisterSpace: 0,
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
     };
     let desc = D3D12_ROOT_SIGNATURE_DESC {
         NumParameters: params.len() as u32,
@@ -961,6 +1004,8 @@ impl Renderer {
         let ps_stereo = compile(&source, s!("ps_stereo"), s!("ps_5_0"))?;
         let ps_ui = compile(&source, s!("ps_ui"), s!("ps_5_0"))?;
         let ps_remember = compile(&source, s!("ps_remember"), s!("ps_5_0"))?;
+        let vs_fade = compile(&source, s!("vs_fade"), s!("vs_5_0"))?;
+        let ps_fade = compile(&source, s!("ps_fade"), s!("ps_5_0"))?;
         let srv_heap: ID3D12DescriptorHeap = device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -999,6 +1044,9 @@ impl Renderer {
             ps_stereo,
             ps_ui,
             ps_remember,
+            vs_fade,
+            ps_fade,
+            fade: None,
             srv_heap,
             srv_size,
             allocators,
@@ -1084,12 +1132,36 @@ impl Renderer {
             );
         }
 
+        let pso = self
+            .pipeline(format, &self.vs, ps, false)
+            .map_err(e("CreateGraphicsPipelineState"))?;
+
+        Ok(Targets {
+            images,
+            heap,
+            rtv_size,
+            format,
+            width,
+            height,
+            pso,
+        })
+    }
+
+    /// A pipeline that draws into images of `format`; `over`: blended over what is there, by its
+    /// alpha (premultiplied).
+    unsafe fn pipeline(
+        &self,
+        format: DXGI_FORMAT,
+        vs: &[u8],
+        ps: &[u8],
+        over: bool,
+    ) -> windows::core::Result<ID3D12PipelineState> {
         let mut pso_desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             // SAFETY: a copy of the pointer without a reference of its own, never dropped.
             pRootSignature: ManuallyDrop::new(std::mem::transmute_copy(&self.root)),
             VS: D3D12_SHADER_BYTECODE {
-                pShaderBytecode: self.vs.as_ptr().cast(),
-                BytecodeLength: self.vs.len(),
+                pShaderBytecode: vs.as_ptr().cast(),
+                BytecodeLength: vs.len(),
             },
             PS: D3D12_SHADER_BYTECODE {
                 pShaderBytecode: ps.as_ptr().cast(),
@@ -1110,23 +1182,19 @@ impl Renderer {
             },
             ..Default::default()
         };
-        pso_desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
-            D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
+        pso_desc.BlendState.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: over.into(),
+            SrcBlend: D3D12_BLEND_ONE,
+            DestBlend: D3D12_BLEND_INV_SRC_ALPHA,
+            BlendOp: D3D12_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D12_BLEND_ONE,
+            DestBlendAlpha: D3D12_BLEND_INV_SRC_ALPHA,
+            BlendOpAlpha: D3D12_BLEND_OP_ADD,
+            RenderTargetWriteMask: D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            ..Default::default()
+        };
         pso_desc.RTVFormats[0] = format;
-        let pso: ID3D12PipelineState = self
-            .device
-            .CreateGraphicsPipelineState(&pso_desc)
-            .map_err(e("CreateGraphicsPipelineState"))?;
-
-        Ok(Targets {
-            images,
-            heap,
-            rtv_size,
-            format,
-            width,
-            height,
-            pso,
-        })
+        self.device.CreateGraphicsPipelineState(&pso_desc)
     }
 
     /// The headset swapchain's images for the one picture both eyes share.
@@ -1153,6 +1221,13 @@ impl Renderer {
         self.clear_eye_targets();
         let left = self.make_targets(raw[0], format, width, height, &self.ps_stereo)?;
         let right = self.make_targets(raw[1], format, width, height, &self.ps_stereo)?;
+        self.fade = match self.pipeline(format, &self.vs_fade, &self.ps_fade, true) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                log!("headset: fades stay on the panel: {e}");
+                None
+            }
+        };
         self.eyes = Some([left, right]);
         Ok(())
     }
@@ -1249,6 +1324,9 @@ impl Renderer {
         let recorded = self
             .record_stereo(indices, frame, other, stereo)
             .and_then(|()| self.record_ui(frame, ui));
+        if recorded.is_ok() {
+            self.record_fade(indices, frame, ui);
+        }
         let recorded = recorded.and_then(|()| self.list.Close());
         let result = self.submit(recorded, frame, copy_fence, value);
         if self.warped {
@@ -1554,6 +1632,9 @@ impl Renderer {
         constants[2] = look.alpha.min(2);
         // (1 to 3: the markers' parts, below.)
         constants[3] = if look.no_bars { 4 } else { 0 };
+        // (Only once the eyes' pictures can take it.)
+        let fades = look.fades && self.eyes.is_some() && self.fade.is_some();
+        constants[10] = f32::from(u8::from(fades)).to_bits();
         constants[5] = look.brightness.clamp(0.2, 3.0).to_bits();
         constants[6] = look.hide_center.clamp(0.0, 0.2).to_bits();
         let own = [0, 0, t.width as i32, t.height as i32];
@@ -1616,6 +1697,25 @@ impl Renderer {
             }
         }
         Ok(())
+    }
+
+    /// (0.5.120) The game's fade to black over both eyes' pictures, after `record_ui` (whose views
+    /// of the interface it uses).
+    unsafe fn record_fade(&self, indices: [usize; 2], frame: &Frame, ui: Option<(usize, UiLook)>) {
+        let (Some((_, look)), Some(_), Some(_)) = (ui, frame.ui.as_ref(), self.ui.as_ref()) else {
+            return;
+        };
+        let (Some(pso), Some(eyes)) = (self.fade.as_ref().filter(|_| look.fades), &self.eyes)
+        else {
+            return;
+        };
+        self.list.SetPipelineState(pso);
+        for (t, index) in eyes.iter().zip(indices) {
+            let mut constants = [0u32; CONSTANTS];
+            constants[1] = u32::from(is_srgb_target(t.format));
+            constants[2] = look.alpha.min(2);
+            self.fill(t, index, &constants);
+        }
     }
 
     unsafe fn record_stereo(
@@ -2161,6 +2261,180 @@ pub(crate) mod tests {
         })
     }
 
+    /// (0.5.120) A fade of the game's to black is over the whole of both eyes' pictures and no longer
+    /// on the panel, where what is written stays; with something to be seen through, nothing is.
+    #[test]
+    fn a_fade_is_over_the_whole_view() {
+        const W: u32 = 192;
+        const H: u32 = 108;
+        // SAFETY: Direct3D 12 calls on objects made here.
+        unsafe {
+            LoadLibraryW(w!("d3d12.dll")).unwrap();
+            let factory: windows::Win32::Graphics::Dxgi::IDXGIFactory4 =
+                windows::Win32::Graphics::Dxgi::CreateDXGIFactory1().unwrap();
+            let adapter: windows::Win32::Graphics::Dxgi::IDXGIAdapter =
+                factory.EnumWarpAdapter().unwrap();
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(
+                &adapter,
+                windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0,
+                &mut device,
+            )
+            .unwrap();
+            let device = device.unwrap();
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())
+                .unwrap();
+            let rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+            let mut renderer = Renderer::new(&device).unwrap();
+            let target = || {
+                committed(
+                    &device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &tex_desc(W, H, rgba, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                )
+            };
+            let (left, right, panel) = (target(), target(), target());
+            renderer
+                .set_eye_targets([&[left.as_raw()], &[right.as_raw()]], rgba, W, H)
+                .unwrap();
+            renderer
+                .set_ui_targets(&[panel.as_raw()], rgba, W, H, 0)
+                .unwrap();
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            let n = (W * H) as usize;
+            let picture = upload(&device, &queue, W, H, rgba, &[200, 160, 80, 255].repeat(n));
+            let mut value = 0;
+            // The game's interface: `black` over all of it, a word, bars if any, a clear corner.
+            let mut draw = |black: u8, bars: bool, clear: bool, fades: bool| {
+                let mut data = [0, 0, 0, black].repeat(n);
+                for (i, p) in data.chunks_exact_mut(4).enumerate() {
+                    let (x, y) = (i as u32 % W, i as u32 / W);
+                    if (90..100).contains(&x) && (80..84).contains(&y) {
+                        p.copy_from_slice(&[230; 4]);
+                    } else if bars && !(6..H - 6).contains(&y) {
+                        p[3] = 255;
+                    } else if clear && x < W / 3 && y < H / 2 {
+                        p[3] = 0;
+                    }
+                }
+                let ui = upload(&device, &queue, W, H, rgba, &data);
+                let frame = Frame {
+                    tex: picture.clone(),
+                    slot: 0,
+                    fence_value: 0,
+                    serial: 1,
+                    width: W,
+                    height: H,
+                    format: rgba,
+                    head_driven: true,
+                    pose_seq: 0,
+                    ui: Some(crate::capture::Ui {
+                        tex: ui,
+                        width: W,
+                        height: H,
+                        format: rgba,
+                        shape: crate::math::UI_SHAPE,
+                    }),
+                    fov_deg: 99.0,
+                    depth: None,
+                    eye: 0,
+                    stamp: 0,
+                    cam: None,
+                    aspect: 1.411,
+                    shift: [0.0; 2],
+                };
+                let look = UiLook {
+                    alpha: 0,
+                    brightness: 1.0,
+                    hide_center: 0.0,
+                    no_bars: bars,
+                    fades,
+                    markers: false,
+                    view: None,
+                };
+                let stereo = Stereo {
+                    k: 0.0,
+                    max_shift: 0.0,
+                    steps: 1,
+                    inverted: true,
+                    show_depth: false,
+                    bars: 0.0,
+                    fill: 0.0,
+                    fill_margin_px: 0.0,
+                    fill_blur_px: 0.0,
+                    alternate: false,
+                    pure: false,
+                    aim: 0.0,
+                    afw_baseline: 0.0,
+                    blurred: false,
+                };
+                value += 1;
+                assert!(renderer.ready());
+                renderer
+                    .draw_stereo(
+                        [0, 0],
+                        &frame,
+                        None,
+                        &stereo,
+                        Some((0, look)),
+                        &fence,
+                        value,
+                    )
+                    .unwrap();
+                assert!(renderer.wait_idle(20_000));
+                let at = |t: &ID3D12Resource, x: u32, y: u32| {
+                    let p = download(&device, &queue, t, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    let i = ((y * W + x) * 4) as usize;
+                    [p[i], p[i + 1], p[i + 2], p[i + 3]]
+                };
+                // The eyes' corners, then the panel: where there is nothing, and the word.
+                [
+                    at(&left, 1, 1),
+                    at(&right, W - 2, H - 2),
+                    at(&panel, 150, 50),
+                    at(&panel, 95, 82),
+                ]
+            };
+            let close = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 5);
+            let seen = [200, 160, 80, 255];
+            for bars in [false, true] {
+                let none = draw(0, bars, false, true);
+                assert!(close(none[0], seen) && close(none[1], seen), "{none:?}");
+                assert!(
+                    close(none[2], [0; 4]) && close(none[3], [230; 4]),
+                    "{none:?}"
+                );
+                let half = draw(128, bars, false, true);
+                for eye in &half[..2] {
+                    assert!(close(*eye, [100, 80, 40, 255]), "{half:?}");
+                }
+                assert!(
+                    close(half[2], [0; 4]) && close(half[3], [230; 4]),
+                    "{half:?}"
+                );
+                let all = draw(255, bars, false, true);
+                for eye in &all[..2] {
+                    assert!(close(*eye, [0, 0, 0, 255]), "{all:?}");
+                }
+                assert!(close(all[2], [0; 4]) && close(all[3], [230; 4]), "{all:?}");
+            }
+            // Black, but not everywhere: as it is, on the panel.
+            let some = draw(255, false, true, true);
+            assert!(
+                close(some[0], seen) && close(some[2], [0, 0, 0, 255]),
+                "{some:?}"
+            );
+            // And with a menu or the wheel open.
+            let menu = draw(255, false, false, false);
+            assert!(
+                close(menu[0], seen) && close(menu[2], [0, 0, 0, 255]),
+                "{menu:?}"
+            );
+        }
+    }
+
     /// The game's interface with its markers in parts (`math::markers_at`), on the software card:
     /// what is written about a marker is taken out of the rows shown over the world and goes to a
     /// part of its own; with nothing written the rows are whole. `VR_UI`: a folder with pictures of
@@ -2260,6 +2534,7 @@ pub(crate) mod tests {
                     brightness: 1.0,
                     hide_center: 0.0,
                     no_bars: no_bars.get(),
+                    fades: false,
                     markers,
                     view,
                 };
