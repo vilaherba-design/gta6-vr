@@ -84,27 +84,31 @@ headset goes back to the flat screen by itself, and returns to VR afterwards.
 
 <img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
 
-<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; the pause menu and A for the map; left grip held for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
+<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad; right stick pushed up for the phone; right stick pressed for the radar and the markers; left grip held for the weapon wheel; B held for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
 
 | Controller | In the game |
 |------------|-------------|
 | Left stick | Walk (towards where you look; side and back step without turning) |
 | Right stick | Turn (smooth, or snap turn if you set it in the menu). Pulled back: turn round (menu > Controllers > "Look back") |
+| Right stick pushed up, not pressed | Phone. Held: the app the game keeps there, or what you can do from the vehicle |
 | Right trigger | Shoot (RT) |
 | Left trigger | Aim (LT) |
 | A, X, Y | The pad's A, X, Y |
-| B | Bullet time (the game's L3+R3); `b_bullet_time = false` in `vivr_host.toml` turns it off. No button crouches: crouch yourself |
+| B | A touch: bullet time (the game's L3+R3), as you let go; `b_bullet_time = false` in `vivr_host.toml` turns it off. Held: take cover, leave cover (RB). No button crouches: crouch yourself |
 | Left stick click | L3 |
-| Right stick click (press and let go) | R3 |
-| Menu button (left hand) | Start (pause menu). The map is in there: press A on it. No other button opens it |
-| Right stick pressed in and tilted | D-pad (up: phone). The left stick goes on walking |
-| Right stick pressed in and tilted down | A touch: the radar and the bars. Held: the game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination |
+| Right stick click (press and let go) | The radar and the bars. While aiming, R3 (zoom) |
+| Right stick held pressed in | The game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination |
+| Menu button (left hand) | Pause menu. The map is in there: press A on it. No other button opens it |
+| **Both sticks held in for half a second** | **VR menu** |
+| Right stick pressed in and tilted | D-pad: left, radio; right, partner menu. The left stick goes on walking |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |
-| Right stick pressed in + right grip | Take cover, leave cover (RB) |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
 | Grips, in the pause menu | Previous / next tab |
-| **Both sticks held in for half a second** | **VR menu** |
 | Grips | Take and put away weapons from the body (holsters), pick things up, climb ladders |
+
+The ways of earlier versions go on working too: the right stick pressed in and tilted up (phone) or down (radar, markers), and pressed in with the right grip (cover). If you
+would rather have only those, turn off **Easy controls** in the launcher's Controllers page
+(`easy_controls` in `vivr_host.toml`).
 
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
@@ -220,7 +224,8 @@ The other buttons, in any vehicle on land or water:
 | Right stick pressed in and tilted left or right | Indicators |
 | The same, held left | Vehicle menu |
 | The same, held right | Partner menu |
-| Right stick pressed in and tilted down | A touch: the radar. Held: the markers |
+| Right stick click | The radar. Held: the markers |
+| Right stick pushed up | Phone. Held: what you can do from the vehicle. Not while the left hand holds the pistol |
 
 ### In the air
 
@@ -246,7 +251,7 @@ The other buttons, in any vehicle on land or water:
 
 ### Phone, food and water
 
-- **Phone:** press the right stick in and tilt it up to take it out (the d-pad's up). Then the right stick
+- **Phone:** push the right stick up, without pressing it, to take it out. Let it go back, and then the right stick
   moves through it, **A** chooses and **B** goes back.
 - **Eating, drinking and diving** are the game's RB: the right grip, only while they are possible.
 - **Food from the chest** (menu > Game > "Food from chest"): close the left grip at the left of your chest
