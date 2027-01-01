@@ -8000,8 +8000,50 @@ fn hide_player_now(g: &Game<'_>, shared: &Shared) {
     }
 }
 
+/// The game's command that shows or hides what a ped has in its hand (ped, whether, bool, bool): its
+/// hash and where it is (build 1.0.2.1).
+const GUN_VISIBLE: (u64, usize) = (0x0212_658F_F8DA_5B33, 0x04A9_0A10);
+/// It is hidden by [`show_gun`].
+static GUN_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The gun in the player's hand is drawn or not; only what was hidden here is shown again. While it
+/// is hidden it is asked for every run: the game shows it with each change of weapon.
+fn show_gun(g: &Game<'_>, show: bool) {
+    if show && !GUN_HIDDEN.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(me) = g.player() else { return };
+    let at = viper_rt::link::game_base() + GUN_VISIBLE.1;
+    // SAFETY: only read, where the memory can be: the command names itself with its hash.
+    let there = head::readable(at, 0x400)
+        && unsafe { core::slice::from_raw_parts(at as *const u8, 0x400) }
+            .windows(8)
+            .any(|w| w == GUN_VISIBLE.0.to_le_bytes());
+    if !there {
+        return;
+    }
+    let mut a = viper_rt::command::Args::new();
+    a.handle(grab::handle(me.entity().address()))
+        .bool(show)
+        .bool(false)
+        .bool(false);
+    // SAFETY: the command is there and takes these; home thread, the live player's ped.
+    unsafe { viper_rt::command::invoke(at, &a, 0) };
+    if GUN_HIDDEN.swap(!show, Ordering::Relaxed) == show {
+        viper::log!(
+            "vr: the gun in the hand is {}",
+            if show {
+                "drawn again"
+            } else {
+                "not drawn: on the ground"
+            }
+        );
+    }
+}
+
 /// Shows the ped hidden by [`hide_player_now`] again, if any.
 fn show_player(g: &Game<'_>, shared: &Shared) {
+    show_gun(g, true);
     let hidden = shared.borrow_mut().hidden.take();
     if let Some(h) = hidden {
         show_ped(g, h);
@@ -8697,6 +8739,8 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
         fallen,
     ) {
         hide_player_now(g, shared);
+        // On the ground the hands are not drawn: nor is what they hold, which hung in the air.
+        show_gun(g, !fallen);
     } else {
         show_player(g, shared);
     }
