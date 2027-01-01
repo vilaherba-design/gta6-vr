@@ -735,7 +735,7 @@ pub fn stamps() -> u32 {
 /// (0.9.152) The vertical fov (deg, f32 bits) of the newest frame built, and how many so far.
 static DRAWN_FOV: AtomicU32 = AtomicU32::new(0);
 
-/// (0.9.211) The same as the game made it, before this mod put a view of its own on it.
+/// (0.9.220) The same as the game made it, before this mod put a view of its own on it.
 static GAME_FOV: AtomicU32 = AtomicU32::new(0);
 
 pub fn game_fov() -> f32 {
