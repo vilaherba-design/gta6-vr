@@ -128,6 +128,9 @@ pub(crate) struct Config {
     pub b_bullet_time: bool,
     /// (0.5.155) The easy layout (padmap.rs `Easy`): what is used most needs no press and tilt at once.
     pub easy_controls: bool,
+    /// (0.5.163) The game's on-screen prompts show the Quest controllers' buttons (`icons`). Read as the
+    /// game starts, with `easy_controls` and `stick_drive`, which say what some buttons are.
+    pub quest_icons: bool,
     /// With the phone out the controllers' right stick is the direction pad and B is B (back).
     pub phone_stick: bool,
     /// In a vehicle the controllers' left stick drives (ahead = RT, back = LT), the right grip
@@ -284,6 +287,7 @@ impl Config {
         left_grip: true,
         b_bullet_time: true,
         easy_controls: true,
+        quest_icons: false,
         phone_stick: true,
         stick_drive: true,
         wheel_hand: true,
@@ -545,6 +549,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "b_bullet_time" | "b_tiempo_bala" => {
                 parse_bool(v).map(|x| c.b_bullet_time = x).is_some()
             }
+            "quest_icons" | "iconos_quest" => parse_bool(v).map(|x| c.quest_icons = x).is_some(),
             "easy_controls" | "controles_faciles" => {
                 parse_bool(v).map(|x| c.easy_controls = x).is_some()
             }
@@ -775,6 +780,7 @@ pub(crate) fn load(first: bool) {
     crate::log!("settings (0.5.62): own_other_eye={}", c.own_other_eye);
     crate::log!("settings (0.5.63): wheel_two_hands={}", c.wheel_two_hands);
     crate::log!("settings (0.5.70): start_fixes={}", c.start_fixes);
+    crate::log!("settings (0.5.163): quest_icons={}", c.quest_icons);
     crate::log!("settings (0.5.113): hdr_off={}", c.hdr_off);
     crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
 }
