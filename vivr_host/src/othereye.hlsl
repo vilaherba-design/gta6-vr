@@ -764,6 +764,9 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                         float2 its = m - with_head(float2(float(rim) + over(rim_z), y), rim_z);
                         float2 part = held_part(pf, its, rim_z);
                         if (part.x >= 0) q = part;
+                        // (0.5.122) Another thing at another distance, a knee that stands still under an arm
+                        // that moves: the arm's way says nothing of it. Asked below.
+                        else if (d < rim_z * 0.7 || d > rim_z * 1.5) break;
                     }
                     result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                     return;
