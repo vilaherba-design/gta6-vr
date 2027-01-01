@@ -31,6 +31,7 @@ mod depth;
 mod dump;
 mod eyedlss;
 mod fist;
+mod handlead;
 mod headfilter;
 mod holster;
 mod hooks;

@@ -57,6 +57,12 @@ screen_width = 3.84
 # Predict the pose given to the game (milliseconds). 0 = no prediction.
 predict_ms = 0
 
+# (Test) The picture shows your hands where the controllers were some hundredths of a second before. With this
+# the game gets them where the headset expects them when the picture is shown: this share of the pictures'
+# own delay (0 = off, 1 = all of it, 0.07 s at most). Near 1 a hand that stops short can go past its place for
+# a moment. A hand that hardly moves is left as it is, so the aim does not tremble more. Not tested in the game.
+hands_ahead = 0
+
 # A line of counters in vivr_host.log every 10 seconds.
 stats = true
 

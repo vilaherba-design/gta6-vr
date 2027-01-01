@@ -58,6 +58,9 @@ pub(crate) struct Config {
     pub screen_width: f32,
     /// The head pose given to the game is predicted this many ms past the next displayed frame.
     pub predict_ms: f32,
+    /// (0.5.123) The hands given to the game are where they are expected when the picture is shown, for
+    /// this share of the pictures' measured delay (0: where they are now).
+    pub hands_ahead: f32,
     /// A line of counters in the log every 10 s.
     pub stats: bool,
     /// Ctrl+Alt+PageUp/PageDown (delay), Left/Right (size), Home (screen in front again),
@@ -251,6 +254,7 @@ impl Config {
         screen_distance: 2.2,
         screen_width: 3.2,
         predict_ms: 0.0,
+        hands_ahead: 0.0,
         stats: true,
         hotkeys: true,
         controllers: true,
@@ -445,6 +449,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "screen_width" => parse_f32(v, 0.5, 20.0)
                 .map(|x| c.screen_width = x)
                 .is_some(),
+            "hands_ahead" => parse_f32(v, 0.0, 1.0).map(|x| c.hands_ahead = x).is_some(),
             "predict_ms" => parse_f32(v, 0.0, 200.0).map(|x| c.predict_ms = x).is_some(),
             "stats" => parse_bool(v).map(|x| c.stats = x).is_some(),
             "hotkeys" => parse_bool(v).map(|x| c.hotkeys = x).is_some(),
@@ -747,6 +752,7 @@ pub(crate) fn load(first: bool) {
         c.square_turn_ms
     );
     crate::log!("settings (0.5.107): lens_view={}", c.lens_view);
+    crate::log!("settings (0.5.123): hands_ahead={}", c.hands_ahead);
     crate::log!("settings (0.5.60): dlss_per_eye={}", c.dlss_per_eye);
     crate::log!(
         "settings (0.5.112): dlss_center={} dlss_center_edges={} dlss_center_show={} dlss_timing={}",
@@ -800,6 +806,8 @@ mod tests {
         assert!(c.puredark && (c.puredark_baseline - 0.064).abs() < 1e-6 && bad.is_empty());
         assert!(parse("own_other_eye = true\n").0.own_other_eye && !parse("").0.own_other_eye);
         assert!(parse("lens_view = true\n").0.lens_view && !parse("").0.lens_view);
+        assert_eq!(parse("").0.hands_ahead, 0.0);
+        assert_eq!(parse("hands_ahead = 0.8\n").0.hands_ahead, 0.8);
         assert!(parse("dlss_per_eye = true\n").0.dlss_per_eye && !parse("").0.dlss_per_eye);
         let center = |v: &str| parse(&format!("dlss_center = {v}\n")).0.dlss_center;
         assert_eq!(
