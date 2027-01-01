@@ -1216,7 +1216,7 @@ fn visible_rows(size: f32) -> usize {
     } else if size >= 1.3 {
         6
     } else {
-        10
+        11
     }
 }
 
@@ -2262,7 +2262,8 @@ mod tests {
     fn every_page_fits_and_every_label_is_short() {
         for p in 0..11 {
             let items = page_items(p);
-            assert!(items.len() <= 10, "page {p}");
+            // (All of them at once at the smallest size; larger, the page scrolls.)
+            assert!(items.len() <= visible_rows(1.0), "page {p}");
             for it in items {
                 assert!(it.label.chars().count() <= 20, "{}", it.label);
                 let es = spanish::of(it.label).unwrap_or("");
