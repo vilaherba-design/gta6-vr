@@ -563,8 +563,6 @@ fn rounded(contours: &[Contour<Twips>]) -> Vec<Contour> {
         .collect()
 }
 
-/// A shoulder's tag in the middle of `frame`, for lettering `letters` tall
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

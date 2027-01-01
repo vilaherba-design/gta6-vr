@@ -287,6 +287,7 @@ fn attach(base: usize, timestamp: u32, size: u32) {
         return;
     }
     log!("loader: game 1.0.2.1 loaded at {base:#x}");
+    crate::icons::tell_if_left_out();
     if base as u64 != game::PREFERRED_BASE {
         log!(
             "loader: (not at its preferred base {:#x}: relocated)",

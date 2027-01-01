@@ -93,7 +93,7 @@ struct Title {
 static TITLE: OnceLock<Title> = OnceLock::new();
 /// `ApplicationDomain.getDefinition` as it was.
 static CLASS_LOOKUP: AtomicUsize = AtomicUsize::new(0);
-/// Set after a panic of ours: from then on both hooks only pass the call through.
+/// Set after a panic of ours: from then on no movie is served, and the icons show one look.
 static OFF: AtomicBool = AtomicBool::new(false);
 
 /// Runs `f` unless a panic of ours came before; what it gives, or nothing after one.
@@ -161,6 +161,7 @@ unsafe fn is_code(base: usize, address: usize) -> bool {
 /// The game 1.0.2.1 was mapped at `base` by the thread this runs on; none of its code has run, and
 /// nobody else writes to it now. Setting `quest_icons`.
 pub(crate) fn install(base: usize) {
+    REACHED.store(true, Ordering::Relaxed);
     let c = crate::config::get();
     if !c.quest_icons {
         return;
@@ -173,6 +174,16 @@ pub(crate) fn install(base: usize) {
     match unsafe { place_hooks(base, layout) } {
         Ok(()) => log!("icons: the game's prompts will show the Quest controllers ({layout:?})"),
         Err(why) => log!("icons: {why}: the game's prompts are left as they are"),
+    }
+}
+
+/// [`install`] ran: the game was seen as it loaded, with nobody else writing to it.
+static REACHED: AtomicBool = AtomicBool::new(false);
+
+/// Once the game has been found: says why the prompts stay as they are, if they were to change.
+pub(crate) fn tell_if_left_out() {
+    if crate::config::get().quest_icons && !REACHED.load(Ordering::Relaxed) {
+        log!("icons: start_fixes is off, or the game was not seen as it loaded: its prompts are left as they are");
     }
 }
 
@@ -370,6 +381,8 @@ fn served_for(original: &[u8], layout: Layout) -> Option<&'static [u8]> {
     }
     let (served, told) = match made {
         Ok((movie, numbers)) => {
+            // (Made here, on the loading thread, not in the middle of a frame.)
+            live_names();
             EXPORTED.fetch_or(numbers, Ordering::Relaxed);
             let movie: &'static [u8] = Box::leak(movie.into_boxed_slice());
             (Some(movie), Ok((numbers.count_ones(), movie.len())))
@@ -505,13 +518,18 @@ fn live_names() -> &'static [Box<[u8]>] {
     })
 }
 
-/// The class to look up in place of `name`: an icon class of the game's becomes that icon's live
+/// The class to look up in place of `name` (nothing in it can panic but [`place::now`], and it goes on
+/// after a panic of ours: a movie already served needs its classes): an icon class of the game's becomes that icon's live
 /// class, when the movie served has it; the live icons' probe becomes the marker of the place of
 /// now.
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
-        let now = place::now();
-        note_shown(now);
+        // After a panic, one look: the live icons on screen go on asking, and need an answer.
+        let now = safely(|| Some(place::now())).unwrap_or_default();
+        let bit = 1 << now as u32;
+        if SHOWN.load(Ordering::Relaxed) & bit == 0 {
+            SHOWN.fetch_or(bit, Ordering::Relaxed);
+        }
         return Some(LOOK_MARKERS[now as usize]);
     }
     name.strip_prefix(ICON_CLASS)?;
@@ -522,13 +540,19 @@ fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     live_names().get(number as usize).map(|name| &**name)
 }
 
-/// Each place's look is told once in a run, the first time an icon on screen shows it.
-fn note_shown(now: Place) {
-    static SHOWN: AtomicU32 = AtomicU32::new(0);
-    let bit = 1 << now as u32;
-    if SHOWN.load(Ordering::Relaxed) & bit == 0 && SHOWN.fetch_or(bit, Ordering::Relaxed) & bit == 0
-    {
-        log!("icons: an icon on screen shows the buttons for {now:?}");
+/// The places whose look an icon on screen has shown, as bits.
+static SHOWN: AtomicU32 = AtomicU32::new(0);
+
+/// Logs each place's look once in a run, after an icon on screen has first shown it. From a thread of
+/// ours, now and then: a log line is too slow for the lookup itself.
+pub(crate) fn tell_shown() {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let shown = SHOWN.load(Ordering::Relaxed);
+    let new = shown & !TOLD.swap(shown, Ordering::Relaxed);
+    for place in Place::ALL {
+        if new & (1 << place as u32) != 0 {
+            log!("icons: an icon on screen has shown the buttons for {place:?}");
+        }
     }
 }
 
@@ -547,7 +571,7 @@ unsafe extern "system" fn class_lookup(
     let original: ClassLookup = std::mem::transmute(CLASS_LOOKUP.load(Ordering::Acquire));
     if !out.is_null() && !name.is_null() && (1..=256).contains(&len) {
         let asked = std::slice::from_raw_parts(name, len as usize);
-        if let Some(ours) = safely(|| redirected(asked)) {
+        if let Some(ours) = redirected(asked) {
             original(vm, domain, out, ours.as_ptr(), ours.len() as u32);
             if holds_object(out) {
                 return;
@@ -709,6 +733,11 @@ mod tests {
             Some(&*icon_class(LIVE_PLATFORM, number))
         );
         let missing = (0..u64::BITS).find(|&n| numbers & (1 << n) == 0).unwrap();
+        // A panic of ours ends the changes of look, not the answers to icons already on screen.
+        OFF.store(true, Ordering::Relaxed);
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[0]));
+        assert!(redirected(&class(number)).is_some());
+        OFF.store(false, Ordering::Relaxed);
         for name in [
             &class(missing)[..],
             &class(64),

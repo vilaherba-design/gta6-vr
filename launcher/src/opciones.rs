@@ -543,7 +543,7 @@ pub static PAGINAS: &[Pagina] = &[
                     ("Hace falta para el panel del HUD y para dibujar solo lo que ves.", "The HUD panel and drawing only what you see need it.")).al_abrir(),
                 op(&["start_fixes"], G, SI, ON,
                     ("Arreglos al abrir el juego", "Fixes at the start"),
-                    ("Evitan dos fallos que a veces cierran el juego al empezar.", "They avoid two faults that sometimes close the game as it opens.")).al_abrir(),
+                    ("Evitan dos fallos que a veces cierran el juego al empezar. Los iconos de las Quest los necesitan.", "They avoid two faults that sometimes close the game as it opens. The Quest icons need them.")).al_abrir(),
                 op(&["hdr_off"], G, SI, ON,
                     ("Jugar sin HDR", "Play without HDR"),
                     ("Con HDR, en las gafas los colores salen apagados y el HUD parpadea.", "With HDR the headset shows dull colours and the HUD flickers.")).al_abrir(),

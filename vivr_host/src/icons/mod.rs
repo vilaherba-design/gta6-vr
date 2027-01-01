@@ -31,7 +31,7 @@ mod gfx;
 mod hook;
 mod place;
 
-pub(crate) use hook::install;
+pub(crate) use hook::{install, tell_if_left_out, tell_shown};
 pub(crate) use place::Place;
 
 /// A pad's controls, as far as the icons picture them.

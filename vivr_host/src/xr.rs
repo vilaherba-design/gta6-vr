@@ -1154,6 +1154,7 @@ impl<'a> Session<'a> {
             return Some(End::Leave(Duration::ZERO));
         }
         config::load(false);
+        crate::icons::tell_shown();
         if !config::get().enabled {
             log!("headset: switched off in the settings");
             return Some(End::Leave(Duration::from_secs(1)));
