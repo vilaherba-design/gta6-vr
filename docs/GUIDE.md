@@ -5,18 +5,23 @@
 How to turn VR on, set it up and play. To install the mod, see the
 [README](https://github.com/vilaherba-design/gta6-vr#install-players) or `INSTALL.txt` in the release zip.
 
+**This guide is for version 0.9.210, the latest release.** Some controls change in the one after it:
+see [In the next version](#in-the-next-version).
+
 <img src="guide/start.svg" alt="Four steps: connect the headset with Virtual Desktop, start the game with GTA6-VR.exe, turn VR on with Numpad0, look ahead and recenter with Numpad5" width="900">
 
 **In this guide:** [Turning VR on](#turning-vr-on) · [Controls](#controls) · [Weapons](#weapons) ·
 [Throwing and picking up](#throwing-and-picking-up) · [Car](#in-a-car) · [Aircraft and parachute](#in-the-air) · [Ladders](#ladders) ·
 [Phone and food](#phone-food-and-water) · [Your body](#your-body-in-the-room) ·
 [Keyboard](#keyboard-numlock-on) · [VR menu](#the-vr-menu) ·
+[Closing the game](#closing-the-game) · [In the next version](#in-the-next-version) ·
 [If something goes wrong](#if-something-goes-wrong)
 
 ## Before you start
 
 - **larp settings (F10):** frame generation **off** and HDR **off**. Generated frames have no head
-  pose and make the picture shake. Don't use larp's own first-person view (F7) in VR.
+  pose and make the picture shake. Don't use larp's own first-person view (F7) in VR. With VODKA and
+  vodka-continued the mod starts the game without HDR by itself, and your own setting is not changed.
 - **Headset:** start Virtual Desktop on the PC and connect the Quest 3 **before** starting the
   game. VDXR must be the active OpenXR runtime (Virtual Desktop sets it).
 - **Keyboard:** NumLock **on** (the mod's keys are on the numpad).
@@ -109,6 +114,20 @@ headset goes back to the flat screen by itself, and returns to VR afterwards.
 
 Your hands are the character's hands: the arms and fingers follow the controllers, and the
 gun shoots where it points in your hand.
+
+**What the game does with each button**, on foot:
+
+| To | Do this |
+|----|---------|
+| Run | Left stick click |
+| Jump, climb | **A** |
+| Get in a vehicle, use something | **Y** |
+| Hit | Swing your arm (see [Weapons](#weapons)), or **X** with empty hands |
+| Block or dodge in a fight | **A** |
+| Zoom while aiming | Right stick click |
+| Change the radio | Right stick pressed in and tilted left. Held: the radio menu |
+| Set off an explosive you have placed | Right stick pressed in and tilted right |
+| Call up the partner menu | The same, held |
 
 **The weapon wheel:** hold the left grip closed and point with the right stick at what you want; the
 right grip changes between weapons and items. Open the grip to take it. At your belt
@@ -292,15 +311,21 @@ Enter, Backspace. You don't walk while the menu is open. Changes apply at once a
 |------|--------------------|
 | VR on | VR on / off |
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
-| Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D, menu size |
-| HUD | The HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
-| Controllers | Vibration, stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
+| Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D |
+| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
+| Controllers | Vibration (and each gun its own), stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
-| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated |
+| Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated, climb by hand |
 | Weapons | Virtual stock, rifle scope and its zoom, aim dot, kick, straight bullets, knives and bats |
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one, open the barrels |
 | Weapons > Holding them | Two-handed weapons, fingers on each gun, long gun on the back |
 | Weapons > Weapon in hand | The weapon you hold: where it sits in your hand and how it is turned |
+
+## Closing the game
+
+1. Save your game. The menu button on the left controller opens the game's pause menu.
+2. Close the game's window on the PC. You don't have to take the headset off: Virtual Desktop shows you
+   the PC's desktop.
 
 ## Settings files
 
@@ -312,10 +337,43 @@ edit them by hand only for things they don't have (each line is explained in the
 - `vivr.toml`: the mod (camera, body, arms, weapons, keys).
 - `vivr_hud.toml`: the HUD mod.
 
+## In the next version
+
+Not released yet, so **none of this is in 0.9.210**, and something may still change before it comes out.
+It has been tried in the game with a simulated headset, and hardly at all on a real one.
+
+**Easier controls.** The ways you use now go on working, except two: the map's, and a click of the right
+stick is the zoom (R3) only while you aim.
+
+| To | In 0.9.210 | In the next version |
+|----|------------|---------------------|
+| Take out the phone | Right stick pressed in and tilted up | Push the right stick up, without pressing it, and let go |
+| See the radar | Right stick pressed in and tilted down | Click the right stick and let go |
+| See the markers | The same, held | Hold the right stick pressed in. The grips go from one marker to the next |
+| Take cover, leave cover | Right stick pressed in + right grip | Hold **B** |
+| Bullet time | **B** | A touch of **B**: it starts as you let go |
+| Open the map | Right stick pressed in + menu button | Only from the pause menu: menu button, then **A** on the map |
+
+**Also new**
+
+- **Exit game** in the VR menu: save first, then press **A** on it twice.
+- **The VR menu in Spanish** when Windows is in Spanish.
+- **Shops, phone calls** and the game's other cameras in 3D, like the cutscenes.
+- **Your own hands in cars:** they are where your controllers are, and one that holds the wheel goes round
+  with it. Push the middle of the wheel with an open hand to sound the horn.
+- **Real punches:** a fist hurts whoever it touches, an open hand pushes, and both fists in front of your
+  face stop blows.
+- **More to take hold of:** drag somebody who is knocked out, or take small things off a shop's shelves.
+
 ## Known problems
 
 - Flash grenades are untested.
-- Everything new since 0.9.175 has only been tried with a simulated headset.
+- Most of what is new since 0.9.175 has only been tried with a simulated headset.
+- Fixed in the next version: turning round on foot can show the inside of your shirt for a moment, a fade to
+  black can leave a dark rectangle in the middle of the view, and after a fall the gun can hang in the air
+  without a hand.
+- In a car, the game sometimes takes a hand off the wheel while yours is holding it. The car still turns
+  properly. This changes in the next version too.
 - Looking straight down while crouched, a corner of the sleeve can still be cut.
 - The game sometimes closes about 5 seconds after starting. It also happens without any mod: start it
   again.
@@ -331,4 +389,5 @@ edit them by hand only for things they don't have (each line is explained in the
 | Hands or body don't fit you | Menu > Body > Calibrate, then fine-tune Body > Arm length with a tape measure. |
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Controllers > Turn: snap turn. Keep the game's frame rate as high as you can. |
+| The colours are grey or the HUD flickers | Update to 0.9.209 or later: it keeps HDR off. By hand, turn HDR off in VODKA or larp (F10). |
 | The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |
