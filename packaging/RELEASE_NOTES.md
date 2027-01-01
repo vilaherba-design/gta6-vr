@@ -1,5 +1,5 @@
 **Alpha version of a VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.255 · host 0.5.161 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1 only.
+Mod 0.9.255 · host 0.5.162 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1 only.
 
 ### Install
 
