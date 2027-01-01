@@ -185,6 +185,7 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
 | Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
 | Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
+| Salir del juego | Cierra el juego sin quitarte las gafas: guarda antes y pulsa **A** dos veces |
 
 ## Archivos de ajustes
 

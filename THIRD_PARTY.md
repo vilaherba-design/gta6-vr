@@ -36,6 +36,8 @@
 | Which of the game's code forgets a view's shift and what is done at each place, with its addresses (`vivr/src/lens.rs`, partly rewritten; changes listed at its top) | [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.43, `crates/larp-gpu/src/vr/dual/stereo_hooks.rs`, with work of dariulone's [VI-vr-port](https://github.com/dariulone/VI-vr-port) | GPL-3.0-or-later |
 | Hand poses for 53 guns, `vivr/src/weapon_poses.txt` (unchanged from larp-vr v0.9.34), and the addresses and bone names used by `vivr/src/magazine.rs` | [VI-vr-port](https://github.com/dariulone/VI-vr-port) by dariulone, `crates/vr-runtime/src/baked_weapon_poses.json` and `vrik_hooks.rs`, through larp-vr | GPL-3.0-or-later |
 | Weapon fire rate at any frame rate, `vivr/src/cadence.rs` (changes listed at its top) | [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) 0.1.5 by lagman; it names Kerosene (MIT), VISE (MIT) and VIper as its sources | GPL-3.0-or-later |
+| Closing the game from the VR menu (`vivr_host/src/exit.rs`, `ask_host_exit` and "Exit game" in `vivr/src/vrmenu.rs`; changes listed at the top of `exit.rs`) | [Synergistic's fork of this mod](https://github.com/Synergistic/gta6-vr), commit 5e5ad10 | GPL-3.0 |
+| Keeping the command allocator alive until its list is closed (`host_device` in `vivr_host/src/titleui.rs` and `larpvr/host-bridge/src/titleui.rs`) | [L3xPhantom's fork of this mod](https://github.com/L3xPhantom/gta6-vr), commit d5a0507 | GPL-3.0 |
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
 releases: the launcher downloads it from

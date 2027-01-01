@@ -29,6 +29,7 @@ mod config;
 mod cuts;
 mod depth;
 mod dump;
+mod exit;
 mod eyedlss;
 mod fist;
 mod headfilter;

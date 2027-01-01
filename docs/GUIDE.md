@@ -303,6 +303,7 @@ chooses by hand).
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one, open the barrels |
 | Weapons > Holding them | Two-handed weapons, fingers on each gun, long gun on the back |
 | Weapons > Weapon in hand | The weapon you hold: where it sits in your hand and how it is turned |
+| Exit game | Closes the game without taking the headset off: save first, then press **A** twice |
 
 ## Settings files
 

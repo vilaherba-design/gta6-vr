@@ -368,6 +368,14 @@ static TEXTS: &[(&str, &str)] = &[
     ("This weapon sits in your hand as it did at first.", "Deja esta arma en tu mano como al principio."),
     ("Take a weapon in your hand first.", "Primero coge un arma con la mano."),
 
+    // Exit game.
+    ("Exit game", "Salir del juego"),
+    ("Closes the game as it is: save first. Press A, then A again.",
+        "Cierra el juego tal como está: guarda antes. Pulsa A, y A otra vez."),
+    ("press again", "pulsa otra vez"),
+    ("VR: closing the game", "VR: cerrando el juego"),
+    ("VR: the headset host cannot close the game", "VR: el host de las gafas no puede cerrar el juego"),
+
     // What a row or the description says by itself.
     ("not calibrated ›", "sin calibrar ›"),
     ("measuring…", "midiendo…"),
