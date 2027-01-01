@@ -64,6 +64,8 @@ const OFF_US: u64 = 60_000;
 const DRAWN_BACK: f32 = 0.10;
 const AGAIN_US: u64 = 220_000;
 const SHOVES_US: u64 = 700_000;
+/// For this long after a blow the opposite way is the fist coming back.
+const THROUGH_US: u64 = 600_000;
 /// A blow also pushes: with this much, and with that more for each m/s (N s). An open hand at least
 /// this fast (m/s) only does that.
 const PUSHES: [f32; 2] = [20.0, 14.0];
@@ -323,12 +325,10 @@ impl Fist {
         // from then on and never hit.)
         let still_on = self.on != 0 && now.saturating_sub(self.on) < OFF_US;
         self.spent = self.spent.filter(|_| still_on).map(|(at, way, back)| {
-            let out = (at - here).dot(way);
-            (
-                if out < 0.0 { here } else { at },
-                way,
-                back || out >= DRAWN_BACK,
-            )
+            // (Deeper along that way the mark goes with it. Drawn back is to any side: a hook after a
+            // straight one goes another way.)
+            let at = at + way * (here - at).dot(way).max(0.0);
+            (at, way, back || (here - at).length() >= DRAWN_BACK)
         });
         self.on = now;
         // An open hand may lie on them first and push then.
@@ -360,12 +360,16 @@ impl Fist {
         };
         let middle = if part == TORSO { (a + b) * 0.5 } else { a };
         // (Nor is one that went through them, on its way back.)
-        let back = self.spent.is_some_and(|s| s.1.dot(way) <= 0.0);
+        let back = now.saturating_sub(self.hit) < THROUGH_US
+            && self.spent.is_some_and(|s| s.1.dot(way) < -0.5 * speed);
         if back || way.dot(middle - (at - way * 0.03)) <= 0.0 {
             return Err(Missed::Away);
         }
         self.hit = now;
-        self.spent = Some((here, way * (1.0 / speed.max(0.01)), false));
+        // (A push by the open hand leaves the fist it closes to free: in the game no jab after one hit.)
+        if closed {
+            self.spent = Some((here, way * (1.0 / speed.max(0.01)), false));
+        }
         Ok(Blow {
             who: body.who,
             part,
@@ -737,6 +741,61 @@ mod tests {
                 .count();
             assert!((2..=3).contains(&hits), "{ms}: {hits}");
         }
+    }
+
+    /// Three jabs in 1.2 s from `t` on that never leave them (the same as above), along `way` from `p`.
+    fn jabs(f: &mut Fist, t: u64, p: Vec3, way: Vec3) -> usize {
+        (0..36u64)
+            .filter_map(|i| {
+                let s = ((i * 33) % 400) as f32 / 1000.0;
+                let p = p + way * ((3.0 * s).min(0.17) - (1.7 * (s - 0.2)).clamp(0.0, 0.17));
+                one(f, t + 33_000 * i, p, p - FEET, FEET, true)
+            })
+            .filter(|b| b.hurts > 0)
+            .count()
+    }
+
+    #[test]
+    fn a_hand_that_pushed_and_closes_on_them_still_punches() {
+        let mut f = Fist::NEW;
+        // The open hand pushes up and ahead into them and stays there.
+        let pushed = (0..9u64).filter_map(|i| {
+            let s = (0.08 * i as f32).min(0.4);
+            let p = Vec3::new(0.0, 0.5 + 0.75 * s, 0.9 + s);
+            one(&mut f, T + 33_000 * i, p, p - FEET, FEET, false)
+        });
+        assert_eq!(pushed.filter(|b| b.hurts == 0).count(), 1);
+        let ahead = Vec3::new(0.0, 1.0, 0.0);
+        let n = jabs(&mut f, T + 300_000, Vec3::new(0.0, 0.8, 1.3), ahead);
+        assert!((2..=3).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn a_straight_one_then_hooks_all_hit_but_not_the_way_out_behind_them() {
+        let mut f = Fist::NEW;
+        assert_eq!(swing_to(&mut f, 0.95), 1);
+        let side = Vec3::new(1.0, 0.0, 0.0);
+        // Slowly round to their side, never off them.
+        for i in 0..9u64 {
+            let p = Vec3::new(-0.021 * i as f32, 0.95, 1.3);
+            assert!(one(&mut f, T + 1_020_000 + 33_000 * i, p, p - FEET, FEET, true).is_none());
+        }
+        let n = jabs(&mut f, T + 1_320_000, Vec3::new(-0.19, 0.95, 1.3), side);
+        assert!((2..=3).contains(&n), "{n}");
+        // Through them in one go, and back the same way.
+        let mut f = Fist::NEW;
+        let n = (0..40u64)
+            .filter_map(|i| {
+                let y = if i < 10 {
+                    0.3 + 0.09 * i as f32
+                } else {
+                    (1.2 - 0.09 * (i as f32 - 16.0).max(0.0)).max(0.3)
+                };
+                let p = Vec3::new(0.0, y, 1.3);
+                one(&mut f, T + 33_000 * i, p, p - FEET, FEET, true)
+            })
+            .count();
+        assert_eq!(n, 1);
     }
 
     #[test]
