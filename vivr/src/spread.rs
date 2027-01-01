@@ -59,10 +59,10 @@ static MODE: AtomicU32 = AtomicU32::new(NONE);
 /// (0.9.231) `shot_from_muzzle`: the player's bullet leaves from the muzzle of the gun as it is seen.
 static FROM_MUZZLE: AtomicBool = AtomicBool::new(false);
 static MOVED_FROM: AtomicU32 = AtomicU32::new(0);
-/// The last bullet against the gun's line, as the game had readied it (bits of f32): how far to the
-/// right of the line it left from, above it, and ahead of the muzzle (m); how far its way is turned
-/// from the gun's (degrees).
-static LAST: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// The last bullet against the gun's line, as the game had readied it (bits of f32): where it leaves
+/// from, where it goes as aimed and where it goes in the end, each to the right of the line, above
+/// it and ahead of the muzzle (m).
+static LAST: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
 /// Farther from the muzzle than this it is no place of the same gun (m).
 const SAME_GUN_M: f32 = 3.0;
 static LIVE_US: AtomicU64 = AtomicU64::new(0);
@@ -153,11 +153,12 @@ unsafe extern "system" fn ready_detour(weapon: usize, shot: usize) -> usize {
             [l.dir.x, l.dir.y, l.dir.z],
         );
         let from = rd::<[f32; 4]>(shot + FROM);
-        let off = beside(start, dir, v(from));
-        let ahead = [start[0] + dir[0], start[1] + dir[1], start[2] + dir[2]];
-        let way = [0, 1, 2].map(|i| start[i] + aimed[i] - from[i]);
-        if let Some((off, deg)) = off.zip(apart(start, ahead, way)) {
-            for (to, n) in LAST.iter().zip(off.into_iter().chain([deg])) {
+        if let Some(off) = beside(start, dir, v(from)) {
+            let told = [aimed, goes].map(|p| beside(start, dir, v(p)).unwrap_or([f32::NAN; 3]));
+            for (to, n) in LAST
+                .iter()
+                .zip(off.into_iter().chain(told.into_iter().flatten()))
+            {
                 to.store(n.to_bits(), Ordering::Relaxed);
             }
             let far = libm::hypotf(libm::hypotf(off[0], off[1]), off[2]);
@@ -213,10 +214,10 @@ pub fn unload() {
 
 /// For the log.
 pub fn note() -> String {
-    let [right, up, ahead, deg] =
-        [0, 1, 2, 3].map(|i| f32::from_bits(LAST[i].load(Ordering::Relaxed)));
+    let l: [f32; 9] = core::array::from_fn(|i| f32::from_bits(LAST[i].load(Ordering::Relaxed)));
+    let (from, aimed, goes) = (&l[..3], &l[3..6], &l[6..]);
     alloc::format!(
-        " | bullets (no_spread {}): {} of the player's, {} put back on the gun's line; the game had moved one by up to {:.2} deg; pellets kept together {} times; the last left from {right:.3} m right of the gun's line, {up:.3} above, {ahead:.3} ahead of the muzzle, turned {deg:.2} deg from it; {} put on the muzzle (shot_from_muzzle {})",
+        " | bullets (no_spread {}): {} of the player's, {} put back on the gun's line; the game had moved one by up to {:.2} deg; pellets kept together {} times; the last one against the gun's line (m right, above, ahead of the muzzle): from {from:.3?}, aimed at {aimed:.3?}, went to {goes:.3?} before that; {} put on the muzzle (shot_from_muzzle {})",
         MODE.load(Ordering::Relaxed),
         N.load(Ordering::Relaxed),
         PUT_BACK.load(Ordering::Relaxed),
