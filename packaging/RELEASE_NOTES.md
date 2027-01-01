@@ -58,7 +58,7 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 
 **Upgrading from 0.9.210:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept. If you keep your own `vivr.toml`, real punches, dragging people, goods off shelves and the horn stay off until you turn them on in VR menu > Being tested.
 
-**What was tested:** in the game with the simulated headset: our whole list of tests, with Lucía and with Jason (weapons, holsters, menus, shops, cars, falls, punches, the new controls and "Exit game"), without the game closing by itself. Most of it was with alternate eyes, PureDark's add-on and the experimental second eye turned on, not with the settings in the zip. Not tested: a real Quest 3, and the Linux fix.
+**What was tested:** in the game with the simulated headset: our whole list of tests, with Lucía and with Jason (weapons, holsters, menus, shops, cars, falls, punches, the new controls and "Exit game"), without the game closing by itself. Most of it was with alternate eyes, PureDark's add-on and the experimental second eye turned on. With the settings in the zip we ran a shorter list (weapons, holsters, menus, cars, falls and the new controls), also without it closing. Not tested: a real Quest 3, and the Linux fix.
 
 **Seen in our tests:**
 
