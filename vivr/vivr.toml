@@ -139,6 +139,9 @@ shots_3d = true
 scenes_tilt = false
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true
+# In a car your hands are your own: one that holds the wheel (grip) goes round on it, a free one is
+# where your controller is. Driving with the stick, nothing held, the character's are on the wheel.
+car_hands = true
 # Doors moved with your hand.
 hand_doors = true
 # Food and medicine from the left of your chest to your mouth: close the grip and go straight up.

@@ -60,14 +60,19 @@ const USED: [(u64, usize); 11] = [
 /// They are all where they were: 0 not looked at, 1 yes, 2 no.
 static KNOWN: AtomicU32 = AtomicU32::new(0);
 
-/// Each names itself with its hash (`mov rcx, hash`) near its start.
 fn known() -> bool {
-    match KNOWN.load(Ordering::Relaxed) {
+    there(&KNOWN, &USED)
+}
+
+/// Whether the game's commands `used` (their hash and where they are) are all where they were, kept
+/// in `known`. Each names itself with its hash (`mov rcx, hash`) near its start.
+pub fn there(known: &AtomicU32, used: &[(u64, usize)]) -> bool {
+    match known.load(Ordering::Relaxed) {
         0 => {}
         k => return k == 1,
     }
     let base = viper_rt::link::game_base();
-    let ok = USED.iter().all(|&(hash, rva)| {
+    let ok = used.iter().all(|&(hash, rva)| {
         let at = base + rva;
         // SAFETY: only read, where the memory can be.
         readable(at, 0x400)
@@ -75,10 +80,12 @@ fn known() -> bool {
                 .windows(8)
                 .any(|w| w == hash.to_le_bytes())
     });
-    KNOWN.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+    known.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
     if !ok {
         viper::log!(
-            "vr grab: the game's commands are not where they were: nothing can be picked up"
+            "vr: {} of the game's commands are not where they were (from {:#x}): what needs them is off",
+            used.len(),
+            used.first().map_or(0, |u| u.1)
         );
     }
     ok
