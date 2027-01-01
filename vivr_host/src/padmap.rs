@@ -14,7 +14,9 @@
 //! | Start (Menu)        | the left hand's menu button                              |
 //! | direction pad       | press the right stick and tilt it                        |
 //! | LB / RB for sure    | hold the right stick pressed and press that grip         |
-//! | Back (View)         | hold the right stick pressed and press the menu button   |
+//!
+//! The pad's Back (View) has no button here: it opens the game's map, which (0.5.155) opens only
+//! from the pause menu.
 //!
 //! B also sets [`Pad::focus`]: on foot pad.rs makes it the game's L3+R3 (bullet time) instead of
 //! B (crouch, which in VR is the body's own). B with the right stick held is nothing (0.5.40).
@@ -30,7 +32,6 @@ pub const DPAD_DOWN: u16 = 0x0002;
 pub const DPAD_LEFT: u16 = 0x0004;
 pub const DPAD_RIGHT: u16 = 0x0008;
 pub const START: u16 = 0x0010;
-pub const BACK: u16 = 0x0020;
 pub const LEFT_THUMB: u16 = 0x0040;
 pub const RIGHT_THUMB: u16 = 0x0080;
 pub const LEFT_SHOULDER: u16 = 0x0100;
@@ -316,6 +317,7 @@ impl Mapper {
         set(t.x, X);
         set(t.y, Y);
         set(t.left_click, LEFT_THUMB);
+        set(t.menu, START);
 
         let was = [self.lb, self.rb];
         let had_wheel = self.taken[0];
@@ -353,7 +355,6 @@ impl Mapper {
                 stick_dpad(tilt_x, tilt_y, self.dpad)
             };
             self.away |= self.dpad != 0;
-            set(t.menu, BACK);
             chorded |= self.dpad != 0 || t.menu || t.b;
             self.chord |= chorded;
             buttons |= self.dpad;
@@ -365,7 +366,6 @@ impl Mapper {
             }
             self.chord = false;
             self.dpad = 0;
-            set(t.menu, START);
         }
         let middle =
             i32::from(tilt_x).abs().max(i32::from(tilt_y).abs()) as f32 <= DPAD_OFF * 32767.0;
@@ -763,18 +763,21 @@ mod tests {
     }
 
     #[test]
-    fn shift_and_menu_is_back() {
+    fn the_menu_button_is_start_with_the_right_stick_pressed_too() {
         let mut m = Mapper::default();
-        let p = m.map(
-            &Touch {
-                right_click: true,
-                menu: true,
-                ..Touch::default()
-            },
-            0,
-            DEAD,
-        );
-        assert_eq!(p.buttons, BACK);
+        for tilt in [0.0, -1.0] {
+            let p = m.map(
+                &Touch {
+                    right_click: true,
+                    right_stick: [0.0, tilt],
+                    menu: true,
+                    ..Touch::default()
+                },
+                0,
+                DEAD,
+            );
+            assert_eq!(p.buttons & !DPAD_DOWN, START);
+        }
         assert_eq!(m.map(&Touch::default(), 100, DEAD).buttons, 0);
     }
 
