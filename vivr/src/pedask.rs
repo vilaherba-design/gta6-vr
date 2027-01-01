@@ -131,6 +131,17 @@ pub static HOLDING: Ask = Ask::new(
     Some(354),
 );
 
+/// The same with 288: the player has hold of somebody (the game's own grapple). The number is from
+/// ARVRgold's larp-vr (`people.rs`). Asked only when bump.rs wants to know.
+pub static GRAPPLING: Ask = Ask::new(
+    "the command for somebody held",
+    0x044B_EC30,
+    [
+        0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE,
+    ],
+    Some(288),
+);
+
 /// `GET_IS_TASK_ACTIVE(Handle ped, int)` with 355: the hand holds the phone up. It ends a moment
 /// before the phone's own task does, as the phone is put away: B crouches from then on.
 pub static HELD_UP: Ask = Ask::new(

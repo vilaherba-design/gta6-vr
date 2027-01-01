@@ -211,6 +211,12 @@ static TESTING: &[Item] = &[
         "The game draws the characters a little larger or smaller than their skeletons. This puts the hands right on your controllers (2 to 4 cm)."),
     flag("Real punches", "real_punches", M, false,
         "A fist hurts whoever it touches, where it touches them; an open hand pushes them; both fists before your face stop blows."),
+    flag("Drag people by hand", "hand_people", M, false,
+        "Close an empty hand's grip on somebody who lies there to take hold of them and drag them; let go in a swing to throw them."),
+    flag("People stagger", "people_stagger", M, false,
+        "A passer-by you run into is pushed away, harder the faster you were."),
+    flag("Goods off shelves", "shelf_goods", M, false,
+        "Hands also take the small things a shop keeps on its shelves; what stands on them comes down too. It needs picking things up to be on."),
     flag("Swim with your arms", "swim_arms", M, false,
         "In the water, push back with your hands to swim the way you look. The stick works as ever."),
     flag("Horn on the wheel", "wheel_horn", M, false,
@@ -1261,6 +1267,9 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "gun_fingers" => b(crate::fingers::gun_poses()),
         "climb_hands" => b(crate::climb::on()),
         "real_punches" => b(crate::strike::on()),
+        "hand_people" => b(crate::limp::on()),
+        "people_stagger" => b(crate::bump::on()),
+        "shelf_goods" => b(crate::grab::goods_on()),
         "swim_arms" => b(crate::swim::on()),
         "wheel_horn" => b(crate::horn::on()),
         "gun_rumble" => b(crate::kick::rumble()),
@@ -1380,6 +1389,12 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::lead::set_seated(v != 0.0);
     } else if item.key == "real_punches" {
         crate::strike::set_on(on);
+    } else if item.key == "hand_people" {
+        crate::limp::set_on(on);
+    } else if item.key == "people_stagger" {
+        crate::bump::set_on(on);
+    } else if item.key == "shelf_goods" {
+        crate::grab::set_goods(on);
     } else if item.key == "swim_arms" {
         crate::swim::set_on(on);
     } else if item.key == "wheel_horn" {

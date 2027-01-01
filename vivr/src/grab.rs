@@ -7,6 +7,12 @@
 //! is first put where it is seen. What is fixed to the world is found by a small push: a thing
 //! that does not move is let be.
 //!
+//! The goods on a shop's shelves are real things the game keeps frozen (`shelf_goods`, being
+//! tested): a hand that closes on a small one frees it, and what stands on it comes down with it.
+//! What then does not move is frozen again. That, the command, how small they are and what stands
+//! on what: from ARVRgold's larp-vr (GPL-3.0-or-later, github.com/ARVRgold/larp-vr, 269f0a6),
+//! `crates/larp-hle/src/grab.rs`, rewritten for this mod.
+//!
 //! [`hands`] (pose.rs) keeps the hands as drawn; [`grips`] (the hook) the grips and swings;
 //! [`tick`] (the home thread) does the rest.
 
@@ -36,9 +42,18 @@ pub fn set_on(on: bool) {
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
-/// The hands are needed: for loose things, for what food.rs puts in them, for doors or for blows.
+static GOODS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_goods(on: bool) {
+    GOODS.store(on, Ordering::Relaxed);
+}
+pub fn goods_on() -> bool {
+    GOODS.load(Ordering::Relaxed)
+}
+/// The hands are needed: for loose things, for what food.rs puts in them, for doors, for people or
+/// for blows.
 pub fn live() -> bool {
-    on() || crate::food::on() || crate::door::on() || crate::strike::on()
+    on() || crate::food::on() || crate::door::on() || crate::strike::on() || crate::limp::on()
 }
 
 /// The game's script commands used here: their hash and their handler (1.0.2.1).
@@ -50,6 +65,8 @@ const PLACE: (u64, usize) = (0x53E2_5C7A_DC65_CCAE, 0x03C1_36D0);
 const TURN: (u64, usize) = (0x0121_BBE1_6337_CEB2, 0x03C1_4D00);
 const WAKE: (u64, usize) = (0x0F1D_F8CF_8EFC_EE52, 0x044F_BB70);
 pub const FROZEN: (u64, usize) = (0xA848_BFF0_F7C2_B682, 0x03C0_DE10);
+/// Freezes a thing where it is, or frees it (entity, bool). Only for the goods: apart from [`USED`].
+const FREEZE: (u64, usize) = (0x294E_68AB_8261_0485, 0x03C0_8A00);
 /// A door's number from its entity, and how far it stands open (number, -1 to 1, bool, int): door.rs.
 pub const DOOR_ID: (u64, usize) = (0x00D3_1BCE_4663_9701, 0x03CD_1AA0);
 pub const DOOR_SET: (u64, usize) = (0x63A4_C87D_28A7_8ABD, 0x03CD_6F80);
@@ -59,15 +76,16 @@ const USED: [(u64, usize); 11] = [
 ];
 /// They are all where they were: 0 not looked at, 1 yes, 2 no.
 static KNOWN: AtomicU32 = AtomicU32::new(0);
+static KNOWN_FREEZE: AtomicU32 = AtomicU32::new(0);
 
 /// Each names itself with its hash (`mov rcx, hash`) near its start.
-fn known() -> bool {
-    match KNOWN.load(Ordering::Relaxed) {
+fn there(all: &[(u64, usize)], known: &AtomicU32, without: &str) -> bool {
+    match known.load(Ordering::Relaxed) {
         0 => {}
         k => return k == 1,
     }
     let base = viper_rt::link::game_base();
-    let ok = USED.iter().all(|&(hash, rva)| {
+    let ok = all.iter().all(|&(hash, rva)| {
         let at = base + rva;
         // SAFETY: only read, where the memory can be.
         readable(at, 0x400)
@@ -75,13 +93,18 @@ fn known() -> bool {
                 .windows(8)
                 .any(|w| w == hash.to_le_bytes())
     });
-    KNOWN.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+    known.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
     if !ok {
-        viper::log!(
-            "vr grab: the game's commands are not where they were: nothing can be picked up"
-        );
+        viper::log!("vr grab: the game's commands are not where they were: {without}");
     }
     ok
+}
+
+fn known() -> bool {
+    there(&USED, &KNOWN, "nothing can be picked up")
+}
+fn can_free() -> bool {
+    goods_on() && there(&[FREEZE], &KNOWN_FREEZE, "goods stay on their shelves")
 }
 
 /// # Safety
@@ -102,6 +125,15 @@ const QUIET_US: u64 = 800_000;
 const LONG: f32 = 1.3;
 const WIDE: f32 = 0.75;
 const LEAST: f32 = 0.015;
+/// The longest side and the second one of what the game keeps frozen: goods, not furniture.
+const GOODS_LONG: f32 = 0.95;
+const GOODS_WIDE: f32 = 0.60;
+/// What stands this near on top of something comes loose with it, this often on top of each other,
+/// looked for this far around (m), and at most so many.
+const ON_TOP: f32 = 0.05;
+const STACK: usize = 4;
+const TOPPLES: f32 = 2.0;
+const MANY: usize = 48;
 /// How deep in the hand it sits (m).
 const DEEP: f32 = 0.055;
 /// The push, and how long it has to show (m/s, us, m).
@@ -258,6 +290,64 @@ fn fits(min: Vec3, max: Vec3) -> bool {
     s.iter().all(|v| v.is_finite()) && s[0] <= LONG && s[1] <= WIDE && s[1] >= LEAST && s[2] >= 0.0
 }
 
+/// The same for what is frozen.
+fn is_goods(min: Vec3, max: Vec3) -> bool {
+    let d = max - min;
+    let mut s = [d.x, d.y, d.z];
+    s.sort_unstable_by(|a, b| b.total_cmp(a));
+    fits(min, max) && s[0] <= GOODS_LONG && s[1] <= GOODS_WIDE
+}
+
+/// The room a thing takes: the corners of the box around its box, along the world's axes.
+type Room = (Vec3, Vec3);
+
+fn room((q, at): Pose, lo: Vec3, hi: Vec3) -> Room {
+    let (middle, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    let [x, y, z] = [
+        Vec3::new(half.x, 0.0, 0.0),
+        Vec3::new(0.0, half.y, 0.0),
+        Vec3::new(0.0, 0.0, half.z),
+    ]
+    .map(|v| rotate(q, v));
+    let h = Vec3::new(
+        x.x.abs() + y.x.abs() + z.x.abs(),
+        x.y.abs() + y.y.abs() + z.y.abs(),
+        x.z.abs() + y.z.abs() + z.z.abs(),
+    );
+    let c = at + rotate(q, middle);
+    (c - h, c + h)
+}
+
+/// Which of these stand on that one, or on one that does.
+fn stands_on(all: &[Room], from: Room) -> Vec<usize> {
+    let on = |a: &Room, b: &Room| {
+        (a.0.z - b.1.z).abs() < ON_TOP
+            && a.0.x < b.1.x - 0.01
+            && a.1.x > b.0.x + 0.01
+            && a.0.y < b.1.y - 0.01
+            && a.1.y > b.0.y + 0.01
+    };
+    let mut out: Vec<usize> = Vec::new();
+    let mut seen = 0;
+    for _ in 0..STACK {
+        let under: Vec<Room> = if out.is_empty() {
+            [from].into_iter().collect()
+        } else {
+            out[seen..].iter().map(|&i| all[i]).collect()
+        };
+        seen = out.len();
+        for (i, a) in all.iter().enumerate() {
+            if !out.contains(&i) && under.iter().any(|u| on(a, u)) {
+                out.push(i);
+            }
+        }
+        if out.len() == seen {
+            break;
+        }
+    }
+    out
+}
+
 /// How a thing let go of flies.
 fn flight(v: Vec3) -> Vec3 {
     let s = v.length();
@@ -275,8 +365,8 @@ pub struct Thing {
 
 enum Hand {
     Empty,
-    /// Pushed at this time, from this place.
-    Pushed(Thing, u64, Vec3),
+    /// Pushed at this time, from this place. The room it took, if it was frozen.
+    Pushed(Thing, u64, Vec3, Option<Room>),
     /// In the hand: how it sits on the hand's bone.
     Held(Thing, Pose),
 }
@@ -296,6 +386,8 @@ pub struct Store {
     pub n: u32,
     /// Doors (door.rs).
     pub door: [crate::door::Door; 2],
+    /// People (limp.rs).
+    limp: crate::limp::Hands,
 }
 
 static STORE: Cell<Store> = Cell::new(Store {
@@ -308,11 +400,13 @@ static STORE: Cell<Store> = Cell::new(Store {
     mine: [None; 2],
     n: 0,
     door: [crate::door::Door::NEW; 2],
+    limp: crate::limp::Hands::NEW,
 });
 static TAKEN: AtomicU32 = AtomicU32::new(0);
 static THROWN: AtomicU32 = AtomicU32::new(0);
 static MISSED: AtomicU32 = AtomicU32::new(0);
 static FIXED: AtomicU32 = AtomicU32::new(0);
+static FREED: AtomicU32 = AtomicU32::new(0);
 static PLAYER: AtomicUsize = AtomicUsize::new(0);
 
 pub fn thing(e: &Entity<'_>) -> Thing {
@@ -470,12 +564,15 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                     Hand::Empty
                 }
             }
-            Hand::Pushed(t, at, from) if alive(t) => {
+            Hand::Pushed(t, at, from, was_frozen) if alive(t) => {
                 let here = pose_of(t.ptr).1;
                 if (here - from).length() > MOVED {
                     match hand.filter(|_| closed) {
                         Some((bone, (h, palm))) => {
                             let sits = take(s, ped, t, bone, h, palm);
+                            if let (Some(room), Some(_)) = (was_frozen, sits) {
+                                topple(g, s, t, room)?;
+                            }
                             sits.map_or(Hand::Empty, |sits| Hand::Held(t, sits))
                         }
                         None => Hand::Empty,
@@ -496,13 +593,16 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                             (here - from).length()
                         );
                     }
+                    if was_frozen.is_some() {
+                        freeze(t, true);
+                    }
                     // The next one, then (a cup on a table that is fixed).
                     s.near[k] = None;
                     pressed = closed;
                     Hand::Empty
                 } else {
-                    push(t);
-                    Hand::Pushed(t, at, from)
+                    push(t, PUSH);
+                    Hand::Pushed(t, at, from, was_frozen)
                 }
             }
             _ => Hand::Empty,
@@ -520,9 +620,26 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                 };
             }
             if let (true, Some(t)) = (pressed, s.near[k].filter(|t| alive(*t))) {
-                let from = pose_of(t.ptr).1;
-                if push(t) {
-                    s.hand[k] = Hand::Pushed(t, now, from);
+                let pose = pose_of(t.ptr);
+                // SAFETY: a live object.
+                let model = unsafe { engine::model_of(t.ptr) };
+                let was_frozen = box_of(s, model)
+                    .filter(|_| can_free() && is_frozen(t))
+                    .map(|(lo, hi)| room(pose, lo, hi));
+                if was_frozen.is_some() {
+                    freeze(t, false);
+                    if FREED.fetch_add(1, Ordering::Relaxed) < 20 {
+                        // SAFETY: a live object.
+                        let street = unsafe { engine::is_ambient(t.ptr) };
+                        viper::log!(
+                            "vr grab: {model:#018x} was frozen: freed (no script's own: {street})"
+                        );
+                    }
+                }
+                if push(t, PUSH) {
+                    s.hand[k] = Hand::Pushed(t, now, pose.1, was_frozen);
+                } else if was_frozen.is_some() {
+                    freeze(t, true);
                 }
             }
         }
@@ -543,7 +660,15 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
         // A door, if there is nothing loose to take.
         let empty = matches!(s.hand[k], Hand::Empty) && s.near[k].is_none();
         let palm = hand.filter(|_| can && empty).map(|h| (h.1).1);
-        let door = crate::door::step(g, s, k, now, palm, closed, pressed)?;
+        let at_door = palm.filter(|_| !s.limp.holds(k));
+        let door = crate::door::step(g, s, k, now, at_door, closed, pressed)?;
+        // And somebody who lies there, if there is neither.
+        let palm = palm.filter(|_| !(door.0 || door.1));
+        let swung = SWUNG.with(|v| v[k]).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+        let limp = s
+            .limp
+            .step(g, k, now, ped, palm, (closed, pressed), swung)?;
+        state |= u32::from(limp.0) << k | u32::from(limp.1) << (k + 2);
         state |= u32::from(door.0) << k | u32::from(door.1) << (k + 2);
         state |= u32::from(can && s.near[k].is_some()) << k;
         state |= u32::from(!matches!(s.hand[k], Hand::Empty)) << (k + 2);
@@ -560,12 +685,56 @@ fn is_fixed(fixed: &[(u64, Vec3, u64)], model: u64, at: Vec3, now: u64) -> bool 
 }
 
 /// A thing at rest sleeps, and asleep it doesn't take the velocity: woken first.
-fn push(t: Thing) -> bool {
+fn push(t: Thing, up: f32) -> bool {
     // SAFETY: a live object.
     unsafe {
         run(WAKE, Args::new().handle(handle(t.ptr)), 0);
-        engine::set_velocity(t.ptr, Vec3::new(0.0, 0.0, PUSH))
+        engine::set_velocity(t.ptr, Vec3::new(0.0, 0.0, up))
     }
+}
+
+/// Whether the game keeps it where it is.
+fn is_frozen(t: Thing) -> bool {
+    // SAFETY: a live object; the command gives a bool.
+    unsafe { run(FROZEN, Args::new().handle(handle(t.ptr)), 1) }.bool()
+}
+
+/// (Only where [`can_free`] said the command is there.)
+fn freeze(t: Thing, on: bool) {
+    // SAFETY: a live object and a bool.
+    unsafe { run(FREEZE, Args::new().handle(handle(t.ptr)).bool(on), 0) };
+}
+
+/// Lets loose the goods that stood on one that was taken, and what stands on those.
+fn topple(g: &Game<'_>, s: &mut Store, t: Thing, from: Room) -> Result<()> {
+    let mut near: Vec<(Thing, Room)> = Vec::new();
+    for e in g.entities_near(EntityKind::Object, (from.0 + from.1) * 0.5, TOPPLES)? {
+        let o = thing(&e);
+        if o == t || near.len() >= MANY || !alive(o) {
+            continue;
+        }
+        // SAFETY: a live object.
+        let model = unsafe { engine::model_of(o.ptr) };
+        if let Some((lo, hi)) = box_of(s, model).filter(|b| is_goods(b.0, b.1)) {
+            near.push((o, room(pose_of(o.ptr), lo, hi)));
+        }
+    }
+    let rooms: Vec<Room> = near.iter().map(|n| n.1).collect();
+    let mut gone = 0;
+    for i in stands_on(&rooms, from) {
+        let o = near[i].0;
+        // SAFETY: a live object; the command gives a bool.
+        let hangs = unsafe { run(ATTACHED, Args::new().handle(handle(o.ptr)), 1) }.bool();
+        if !hangs && is_frozen(o) {
+            freeze(o, false);
+            push(o, 0.0);
+            gone += 1;
+        }
+    }
+    if gone > 0 && FREED.load(Ordering::Relaxed) < 20 {
+        viper::log!("vr grab: {gone} on top of it came loose");
+    }
+    Ok(())
 }
 
 /// The nearest thing the palm can take.
@@ -610,10 +779,9 @@ fn reach(
             continue;
         }
         // (Hats, phones, what a passer-by carries.)
-        // SAFETY: each takes the entity and gives a bool.
-        if [ATTACHED, FROZEN]
-            .iter()
-            .any(|c| unsafe { run(*c, Args::new().handle(handle(t.ptr)), 1) }.bool())
+        // SAFETY: takes the entity and gives a bool.
+        if unsafe { run(ATTACHED, Args::new().handle(handle(t.ptr)), 1) }.bool()
+            || is_frozen(t) && !(can_free() && is_goods(lo, hi))
         {
             continue;
         }
@@ -804,7 +972,13 @@ fn let_go(g: &Game<'_>, t: Thing, hand: Option<Pose>, sits: Pose, v: Vec3) {
 /// and on nothing could be picked up.)
 pub fn unload() {
     STORE.with(|s| {
+        s.limp.drop_all();
         for (h, mine) in s.hand.iter_mut().zip(&mut s.mine) {
+            if let Hand::Pushed(t, _, _, Some(_)) = h {
+                if alive(*t) {
+                    freeze(*t, true);
+                }
+            }
             if let Hand::Held(t, _) = core::mem::replace(h, Hand::Empty) {
                 if mine.take().is_some() {
                     delete(t);
@@ -827,11 +1001,13 @@ pub fn unload() {
 /// For the log.
 pub fn note() -> String {
     alloc::format!(
-        " | things in the hands (hand_grab {}): {} taken, {} thrown, {} fixed to the world",
+        " | things in the hands (hand_grab {}): {} taken, {} thrown, {} fixed to the world, shelf_goods {}: {} freed",
         if on() { "on" } else { "off" },
         TAKEN.load(Ordering::Relaxed),
         THROWN.load(Ordering::Relaxed),
-        FIXED.load(Ordering::Relaxed)
+        FIXED.load(Ordering::Relaxed),
+        if goods_on() { "on" } else { "off" },
+        FREED.load(Ordering::Relaxed)
     )
 }
 
@@ -877,6 +1053,42 @@ mod tests {
         };
         assert!(b(0.13, 0.13, 0.12) && b(0.4, 0.3, 0.3) && b(0.05, 0.05, 1.1));
         assert!(!b(1.0, 0.1, 2.1) && !b(0.2, 0.2, 6.0) && !b(1.2, 1.2, 0.5) && !b(0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn what_stands_on_a_can_comes_down_with_it() {
+        let b = |x: f32, z: f32| (Vec3::new(x, 0.0, z), Vec3::new(x + 0.2, 0.2, z + 0.2));
+        // Two in a row at the bottom, one across both, one on top of that; one far up, one beside.
+        let all = [
+            b(0.2, 0.0),
+            b(0.1, 0.2),
+            b(0.1, 0.41),
+            b(0.0, 1.5),
+            b(0.6, 0.2),
+        ];
+        assert_eq!(stands_on(&all, b(0.0, 0.0)), [1, 2]);
+        assert!(stands_on(&all, all[2]).is_empty());
+        // Turned a quarter, its long side is the other one.
+        let q = turned(Vec3::new(0.0, 0.0, core::f32::consts::FRAC_PI_2));
+        let (lo, hi) = room(
+            (q, Vec3::new(1.0, 2.0, 3.0)),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.4, 0.2, 0.1),
+        );
+        assert!((hi - lo - Vec3::new(0.2, 0.4, 0.1)).length() < 1.0e-4);
+        assert!((lo.z - 3.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn a_pail_is_goods_and_a_cabinet_is_not() {
+        let b = |x: f32, y: f32, z: f32| {
+            is_goods(
+                Vec3::new(-x / 2.0, -y / 2.0, 0.0),
+                Vec3::new(x / 2.0, y / 2.0, z),
+            )
+        };
+        assert!(b(0.48, 0.46, 0.43) && b(0.11, 0.05, 0.05) && b(0.85, 0.52, 0.58));
+        assert!(!b(1.02, 0.65, 0.5) && !b(1.2, 0.2, 0.2));
     }
 
     #[test]

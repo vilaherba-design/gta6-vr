@@ -76,6 +76,7 @@ mod barrels;
 mod blade;
 mod body;
 mod bodysize;
+mod bump;
 mod cadence;
 mod camfind;
 mod car;
@@ -99,6 +100,7 @@ mod kick;
 mod lamps;
 mod lead;
 mod lens;
+mod limp;
 mod lookback;
 mod magazine;
 mod memok;
@@ -4107,6 +4109,13 @@ impl Frame {
             } else {
                 self.swim.leave();
             }
+            // Who is run into staggers (bump.rs), while the player just moves about on foot.
+            if bump::on() {
+                let fallen = self.follower.fallen(ARMS_FALL_STREAK);
+                let free = t.on_foot && !fallen && !ladder && !swims && !scene::live();
+                let free = free && pedask::ROAMING.yes(now_us) && !vrmenu::is_open();
+                bump::may(now_us, free);
+            }
         }
         let seated = self
             .target
@@ -6709,7 +6718,10 @@ fn register(m: &mut Mod) {
     horn::set_on(bool_setting(m, "wheel_horn", false));
     gate::set_on(bool_setting(m, "early_wait", true));
     grab::set_on(bool_setting(m, "hand_grab", true));
+    grab::set_goods(bool_setting(m, "shelf_goods", false));
     strike::set_on(bool_setting(m, "real_punches", false));
+    limp::set_on(bool_setting(m, "hand_people", false));
+    bump::set_on(bool_setting(m, "people_stagger", false));
     door::set_on(bool_setting(m, "hand_doors", true));
     guide::set_on(bool_setting(m, "guides", true));
     scope::set_on(bool_setting(m, "scope", true));

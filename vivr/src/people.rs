@@ -1,10 +1,11 @@
 //! The people round the player, as far as a hand is concerned: where the parts of their bodies are
-//! drawn, and a push at one of them. For strike.rs.
+//! drawn, and a push at one of them. For strike.rs, limp.rs and bump.rs.
 //!
 //! From ARVRgold's larp-vr (GPL-3.0-or-later, github.com/ARVRgold/larp-vr, 269f0a6),
 //! `crates/larp-hle/src/people.rs` and `limp.rs`: which joints make the parts and how thick those
 //! are, how a person is told from an animal (fingers), that who lies or sits low of their own will
-//! is left alone, how a body is made limp and which part of it a push goes to. The place of the
+//! is left alone, where a hand takes hold of who lies there, how a body is made limp and which part
+//! of it a push goes to. The place of the
 //! bones and the way to the physics come there from dariulone's VI-vr-port and from VIper (both
 //! GPL-3.0-or-later). Changes: rewritten for this mod (`no_std`, VIper's commands, this mod's way
 //! to the skeleton and the bones' names as numbers); who sits in a vehicle is left out, and who a
@@ -65,6 +66,10 @@ pub const TORSO: usize = 0;
 pub const HEAD: usize = 1;
 /// How far the head goes on above its joint (m).
 const SKULL: f32 = 0.13;
+/// A palm this near to who lies there can take hold of them (m, from the skin): a player on a chair
+/// does not reach the ground. Above them distances count this much, for the same reason.
+const REACH: f32 = 0.36;
+const STOOP: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Who {
@@ -89,26 +94,32 @@ pub struct Body {
     pub joints: [Option<Vec3>; JOINTS],
 }
 
-/// How far `p` is from the line between two points.
-fn from_line(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+/// The point of the line between two points nearest to `p`, and how far `p` is from it.
+fn on_line(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     let along = b - a;
     let t = ((p - a).dot(along) / along.dot(along).max(1.0e-6)).clamp(0.0, 1.0);
-    (p - (a + along * t)).length()
+    a + along * t
+}
+fn from_line(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    (p - on_line(p, a, b)).length()
 }
 
 impl Body {
     /// `at`: their own point, `player`: the player's (both a metre over the ground they stand on).
-    /// Nobody for who lies on the player's shoulder, or low on the ground of their own will.
+    /// Nobody for who lies on the player's shoulder, or low on the ground of their own will. `held`:
+    /// they hang from a hand, wherever that is.
     fn new(
         who: Who,
         joints: [Option<Vec3>; JOINTS],
         at: Vec3,
         player: Vec3,
         lies: bool,
+        held: bool,
     ) -> Option<Self> {
         let off = at - player;
-        let carried =
-            libm::sqrtf(off.x * off.x + off.y * off.y) < 0.5 && (0.35..0.95).contains(&off.z);
+        let carried = !held
+            && libm::sqrtf(off.x * off.x + off.y * off.y) < 0.5
+            && (0.35..0.95).contains(&off.z);
         // Who sits there has the head well above the hips.
         let low = !lies
             && matches!((joints[0], joints[2]), (Some(hips), Some(head))
@@ -138,10 +149,39 @@ impl Body {
             .chain(2..PARTS.len())
             .find(|&k| far(k).is_some_and(|d| d <= 0.0))
     }
+
+    /// Where on who lies there a palm takes hold of them, if it is near enough, and how far that is.
+    pub fn hold(&self, palm: Vec3) -> Option<(f32, Vec3)> {
+        let from = match self.joints[0] {
+            Some(hips) if palm.z > hips.z => {
+                Vec3::new(palm.x, palm.y, hips.z + (palm.z - hips.z) * STOOP)
+            }
+            _ => palm,
+        };
+        let mut best: Option<(f32, Vec3)> = None;
+        for &(a, b, thick) in &PARTS {
+            let (Some(a), Some(b)) = (self.joints[a], self.joints[b]) else {
+                continue;
+            };
+            let d = from_line(from, a, b) - thick;
+            if d.is_finite() && d <= REACH && best.is_none_or(|x| d < x.0) {
+                best = Some((d, on_line(from, a, b)));
+            }
+        }
+        best
+    }
 }
 
 /// Which bones the joints are in the skeletons seen, by the data those share; `None`: an animal.
 pub struct Names(Vec<(usize, Option<[u16; JOINTS]>)>);
+
+/// Knocked out, dying or dead.
+///
+/// # Safety
+/// A live ped.
+pub unsafe fn is_out(ped: usize) -> bool {
+    engine::death_state(ped) != g::death_state::ALIVE
+}
 
 /// A bone the skeleton does not have.
 const NO_BONE: u16 = u16::MAX;
@@ -206,8 +246,23 @@ impl Names {
         }))
     }
 
-    /// Who is near the player, the nearest first (nobody in a vehicle).
-    pub fn around(&mut self, game: &Game<'_>, player: usize, out: &mut Vec<Body>) -> Result<()> {
+    /// Whether it is a person.
+    ///
+    /// # Safety
+    /// As [`Names::joints`].
+    pub unsafe fn person(&mut self, ped: usize) -> bool {
+        skeleton_of(ped).and_then(|s| self.of(s)).is_some()
+    }
+
+    /// Who is near the player, the nearest first (nobody in a vehicle). `held`: who hangs from a
+    /// hand.
+    pub fn around(
+        &mut self,
+        game: &Game<'_>,
+        player: usize,
+        held: &[Who],
+        out: &mut Vec<Body>,
+    ) -> Result<()> {
         out.clear();
         // SAFETY: the live player's ped.
         let feet = unsafe { engine::position(player) };
@@ -227,9 +282,9 @@ impl Names {
                 if engine::ped_vehicle(who.ptr).is_some() {
                     continue;
                 }
-                let lies = engine::death_state(who.ptr) != g::death_state::ALIVE;
+                let (lies, held) = (is_out(who.ptr), held.contains(&who));
                 if let Some(j) = self.joints(who.ptr) {
-                    let body = Body::new(who, j, engine::position(who.ptr), feet, lies);
+                    let body = Body::new(who, j, engine::position(who.ptr), feet, lies, held);
                     out.extend(body.map(|b| Body {
                         story: !engine::is_ambient(who.ptr),
                         ..b
@@ -265,67 +320,88 @@ fn there(f: (usize, [u8; 8])) -> Option<usize> {
 }
 
 /// Makes sure somebody's body is limp: what they do about it is the game's (they find their feet
-/// again, or fall).
+/// again, or fall). Whether it became so only now; `None`: it is not.
 ///
 /// # Safety
 /// A live ped, on the home thread.
-unsafe fn go_limp(ped: usize) -> bool {
-    let (Some(of), Some(go)) = (there(LIMP_OF), there(GO_LIMP)) else {
-        return false;
-    };
+pub unsafe fn go_limp(ped: usize) -> Option<bool> {
+    let (of, go) = (there(LIMP_OF)?, there(GO_LIMP)?);
     // (Some may not fall: the game says which.)
     if engine::ragdoll_blocked(ped) != Some(false) {
-        return false;
+        return None;
     }
     let of: extern "C" fn(u32) -> usize = core::mem::transmute(of);
     let go: extern "C" fn(usize, f32) = core::mem::transmute(go);
     let c = of(engine::entity_id(ped));
-    let Some(body) = get::<usize>(c.wrapping_add(L_BODY)).filter(|b| *b >= 0x1_0000) else {
-        return false;
-    };
+    let body = get::<usize>(c.wrapping_add(L_BODY)).filter(|b| *b >= 0x1_0000)?;
     let limp = || get::<usize>(ped + E_BODY) == Some(body);
-    if !limp() {
-        go(c, 0.0);
+    if limp() {
+        return Some(false);
     }
-    limp()
+    go(c, 0.0);
+    limp().then_some(true)
 }
 
-/// The part of a limp body nearest to `at` (world).
+/// The parts of a limp body: how many, and their matrices, 64 bytes each, in the ped's axes.
 ///
 /// # Safety
 /// As [`go_limp`].
-unsafe fn nearest_part(ped: usize, at: Vec3) -> Option<u32> {
-    // (larp-vr, `limp.rs`, `parts`: the body, its shape, of kind 6 (many parts), how many and their
-    // matrices, 64 bytes each, in the ped's axes.)
+unsafe fn parts(ped: usize) -> Option<(u32, usize)> {
+    // (larp-vr, `limp.rs`, `parts`: the body, its shape, of kind 6 (many parts), and those.)
     let shape = get::<usize>(get::<usize>(get::<usize>(ped + E_BODY)? + 8)? + 0x20)?;
     let (kind, count) = (get::<u8>(shape + 0x10)?, get::<u16>(shape + 0x9A)?);
     if kind != 6 || !(1..=64).contains(&count) {
         return None;
     }
-    let table = get::<usize>(shape + 0x78)?;
-    let (own, [r, f, u]) = (engine::position(ped), engine::basis(ped));
-    let mut best: Option<(f32, u32)> = None;
-    for i in 0..u32::from(count) {
-        let [x, y, z] = get::<[f32; 3]>(table + i as usize * 64 + 48)?;
-        let d = (own + r * x + f * y + u * z - at).length();
-        if d.is_finite() && best.is_none_or(|b| d < b.0) {
-            best = Some((d, i));
-        }
-    }
-    best.map(|b| b.1)
+    Some((u32::from(count), get::<usize>(shape + 0x78)?))
 }
 
-/// Pushes somebody at a place on them (world) with this much (N s). Whether it did.
+/// Where a part of a limp body is, and its axes (world).
 ///
 /// # Safety
-/// A live ped, on the home thread.
-pub unsafe fn shove(ped: usize, at: Vec3, give: Vec3) -> bool {
-    if !give.is_finite() || give.length() > 400.0 || !at.is_finite() || !go_limp(ped) {
+/// As [`go_limp`].
+pub unsafe fn part(ped: usize, which: u32) -> Option<(Vec3, [Vec3; 3])> {
+    let (count, table) = parts(ped)?;
+    if which >= count {
+        return None;
+    }
+    let m = get::<[[f32; 4]; 4]>(table + which as usize * 64)?;
+    let (own, [r, f, u]) = (engine::position(ped), engine::basis(ped));
+    let out = |k: usize| r * m[k][0] + f * m[k][1] + u * m[k][2];
+    let (at, axes) = (own + out(3), [out(0), out(1), out(2)]);
+    (at.is_finite() && axes.iter().all(|a| a.is_finite())).then_some((at, axes))
+}
+
+/// The part of a limp body nearest to `at` (world), and where it is.
+///
+/// # Safety
+/// As [`go_limp`].
+pub unsafe fn nearest_part(ped: usize, at: Vec3) -> Option<(u32, Vec3)> {
+    let (count, table) = parts(ped)?;
+    let (own, [r, f, u]) = (engine::position(ped), engine::basis(ped));
+    let mut best: Option<(f32, u32, Vec3)> = None;
+    for i in 0..count {
+        let [x, y, z] = get::<[f32; 3]>(table + i as usize * 64 + 48)?;
+        let p = own + r * x + f * y + u * z;
+        let d = (p - at).length();
+        if d.is_finite() && best.is_none_or(|b| d < b.0) {
+            best = Some((d, i, p));
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// The most one push may be (N s).
+const MOST_PUSH: f32 = 400.0;
+
+/// Pushes a part of a limp body at a place on it (world) with this much (N s). Whether it did.
+///
+/// # Safety
+/// As [`go_limp`].
+pub unsafe fn push_part(ped: usize, part: u32, at: Vec3, give: Vec3) -> bool {
+    if !give.is_finite() || give.length() > MOST_PUSH || !at.is_finite() {
         return false;
     }
-    let Some(part) = nearest_part(ped, at) else {
-        return false;
-    };
     let mut a = Args::new();
     // (entity, 1: an impulse, how much, where from the entity's own point (world axes), the part,
     // five switches)
@@ -343,6 +419,17 @@ pub unsafe fn shove(ped: usize, at: Vec3, give: Vec3) -> bool {
     true
 }
 
+/// Pushes somebody at a place on them (world) with this much (N s). Whether it did.
+///
+/// # Safety
+/// A live ped, on the home thread.
+pub unsafe fn shove(ped: usize, at: Vec3, give: Vec3) -> bool {
+    if !give.is_finite() || give.length() > MOST_PUSH || !at.is_finite() || go_limp(ped).is_none() {
+        return false;
+    }
+    nearest_part(ped, at).is_some_and(|(part, _)| push_part(ped, part, at, give))
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -353,7 +440,7 @@ pub mod tests {
     fn with(hips: Vec3, neck: Vec3, head: Vec3, lies: bool) -> Option<Body> {
         let mut j = [None; JOINTS];
         (j[0], j[1], j[2]) = (Some(hips), Some(neck), Some(head));
-        Body::new(NOBODY, j, hips, PLAYER, lies)
+        Body::new(NOBODY, j, hips, PLAYER, lies, false)
     }
 
     /// Somebody upright a metre ahead of the player (who stands at 0, 0, 1).
@@ -396,5 +483,25 @@ pub mod tests {
         .is_some());
         let up = Vec3::new(0.1, 0.0, 1.6);
         assert!(with(up, up, up, true).is_none());
+    }
+
+    #[test]
+    fn a_palm_over_who_lies_there_takes_hold_of_them() {
+        let at = |x: f32| Vec3::new(x, 1.0, 0.15);
+        let b = with(at(0.0), at(0.5), at(0.6), true).unwrap();
+        // An arm hanging down by who stands over them, without stooping.
+        let (_, on) = b.hold(Vec3::new(0.2, 1.1, 0.85)).unwrap();
+        assert!((on - at(0.2)).length() < 1.0e-3);
+        // Beside them, and with the arm bent.
+        assert!(b.hold(Vec3::new(0.2, 1.7, 0.85)).is_none());
+        assert!(b.hold(Vec3::new(0.2, 1.1, 1.6)).is_none());
+    }
+
+    #[test]
+    fn who_hangs_from_a_hand_is_not_on_the_shoulder() {
+        let at = Vec3::new(0.1, 0.0, 1.6);
+        let j = [Some(at); JOINTS];
+        assert!(Body::new(NOBODY, j, at, PLAYER, true, false).is_none());
+        assert!(Body::new(NOBODY, j, at, PLAYER, true, true).is_some());
     }
 }

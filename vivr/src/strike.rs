@@ -140,6 +140,11 @@ pub fn fights(now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < FIGHT_US
 }
 
+/// Both hands feel something else now (bump.rs).
+pub fn felt(now_us: u64) {
+    FELT.iter().for_each(|f| f.store(now_us, Ordering::Relaxed));
+}
+
 /// The VRG1 flags: each hand's buzz.
 pub fn flags(now_us: u64) -> u32 {
     let felt = |k: usize| {
@@ -485,7 +490,7 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
     let fast = moved.iter().flatten().any(|m| m.0.length() >= FAST);
     if fast || now.saturating_sub(s.looked_us) >= LOOK_US {
         s.looked_us = now;
-        s.names.around(game, me.ptr, &mut s.around)?;
+        s.names.around(game, me.ptr, &[], &mut s.around)?;
     }
     if s.around.iter().find(|b| !b.lies).is_some_and(|b| b.story) {
         READY.store(0, Ordering::Release);
