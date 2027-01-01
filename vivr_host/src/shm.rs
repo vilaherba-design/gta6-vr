@@ -79,7 +79,7 @@ pub(crate) const GAME_ON_FOOT: u32 = 1 << 5;
 pub(crate) const GAME_ROOM_STEP: u32 = 1 << 7;
 /// VRG1 flag (mod 0.9.127, car.rs): VR is on, the player sits in a vehicle and the mod's menu is
 /// closed: the controllers drive with the left stick, the right hand aims and shoots (pad.rs).
-/// (0.5.152, vivr 0.9.247) With `GAME_ON_FOOT`, which never goes with it otherwise: a hand let go of
+/// (0.5.154, vivr 0.9.252) With `GAME_ON_FOOT`, which never goes with it otherwise: a hand let go of
 /// what it throws, and the trigger is pulled for it (fist.rs `throws`).
 pub(crate) const GAME_IN_VEHICLE: u32 = 1 << 8;
 /// (vivr 0.9.180) The mod says `GAME_IN_VEHICLE` itself: without it the player is in none.

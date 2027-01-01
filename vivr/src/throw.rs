@@ -26,7 +26,7 @@ pub fn on() -> bool {
 /// Frag grenade, molotov, flash grenade, sticky bomb.
 const THROWN: [u32; 4] = [0xC24E_18BF, 0x517A_B3F0, 0x82AC_E2D4, 0x25EA_E03C];
 
-/// VRG1 (host 0.5.152): "in a vehicle", said on foot: the game's trigger is pulled for the mod. (Every
+/// VRG1 (host 0.5.154): "in a vehicle", said on foot: the game's trigger is pulled for the mod. (Every
 /// bit is taken.)
 pub const GAME_FIRE: u32 = 1 << 8;
 /// For this long (us): the game takes the pin; then it is let go, and it throws.
@@ -46,7 +46,7 @@ pub fn held_by(k: usize) -> bool {
     k == 1 || BY_LEFT.load(Ordering::Relaxed)
 }
 
-/// (0.9.247) The hook: the hand let go of its grip in a swing: thrown, the trigger pulled for it.
+/// (0.9.252) The hook: the hand let go of its grip in a swing: thrown, the trigger pulled for it.
 pub fn let_go(now_us: u64, hand: Vec3, v: Vec3) {
     if now_us < PULL_UNTIL.load(Ordering::Relaxed) || AT.load(Ordering::Relaxed) != 0 {
         return;
@@ -106,7 +106,7 @@ impl Arm {
         self.opened(now_us, hand).and_then(flight)
     }
 
-    /// (0.9.247: `trigger` may be the grip.) The same, with the hand's own velocity when it lets go now (grab.rs).
+    /// (0.9.252: `trigger` may be the grip.) The same, with the hand's own velocity when it lets go now (grab.rs).
     pub fn opened(&mut self, now_us: u64, hand: Option<(Vec3, f32)>) -> Option<Vec3> {
         let Some((p, trigger)) = hand.filter(|(p, t)| p.is_finite() && t.is_finite()) else {
             *self = Self::new();

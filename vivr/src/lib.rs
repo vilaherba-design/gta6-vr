@@ -2469,7 +2469,7 @@ struct Frame {
     /// Ladders climbed with the hands (climb.rs), and each hand's height and grip for it.
     climb: climb::Climb,
     arm: throw::Arm,
-    /// ... and by each hand's grip (0.9.247).
+    /// ... and by each hand's grip (0.9.252).
     grip_arms: [throw::Arm; 2],
     /// The seat's eye point stays (car.rs).
     seat_hold: car::SeatHold,
@@ -4477,7 +4477,7 @@ impl Frame {
                 }),
             );
             if t.on_foot {
-                // (0.9.247) How far the head is turned from the body, and whether the hands are empty.
+                // (0.9.252) How far the head is turned from the body, and whether the hands are empty.
                 let turned = self.view_yaw.map_or(0.0, |v| {
                     // SAFETY: `t.ped` is the live local player ped (`set_target`).
                     wrap_angle(v - unsafe { viper_rt::engine::heading(t.ped) })
@@ -5058,7 +5058,8 @@ impl Frame {
             // SAFETY: GET_FINAL_RENDERED_CAM_COORD takes no arguments and returns a Vec3.
             let drawn =
                 unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
-            self.verify.sample(viewport::seen().0, drawn);
+            self.verify
+                .sample(viewport::seen().0, drawn, viewport::offset_now());
             let following = self.car_following;
             self.car.note_eye(eye_on_ped(t.ped, drawn), following);
         }
@@ -5432,7 +5433,8 @@ impl Frame {
                 unsafe { raw::call(&cmd::GET_FINAL_RENDERED_CAM_COORD, &Args::new(), 2) }.vec3();
             // The frame's place as the game made it (before this mod's offset) against where the
             // game says its camera is: the same, if the frame is the camera's.
-            self.verify.sample(viewport::seen().0, drawn);
+            self.verify
+                .sample(viewport::seen().0, drawn, viewport::offset_now());
             let following = self.car_following;
             self.car.note_eye(eye_on_ped(t.ped, drawn), following);
         }

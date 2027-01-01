@@ -488,13 +488,13 @@ fn is_pending(p: Option<u32>) -> bool {
     p.is_some_and(|p| p != u32::MAX)
 }
 
-/// (0.9.247) How long the eye point still goes after the head once the player sits (us), and how
+/// (0.9.252) How long the eye point still goes after the head once the player sits (us), and how
 /// long a head has to be away from it (m) after that for it to be how the ped sits now (us).
 const SEAT_TAKE_US: u64 = 4_000_000;
 const SEAT_AWAY_M: f32 = 0.10;
 const SEAT_AGAIN_US: u64 = 60_000_000;
 
-/// The seat's eye point stays where it was taken. Until 0.9.247 it went to any head that kept still
+/// The seat's eye point stays where it was taken. Until 0.9.252 it went to any head that kept still
 /// for a while: a blow or shots bent the driver ahead and the view was left up to 30 cm off the seat,
 /// coming back only as slowly (a Quest's log, 1-1-2027).
 #[derive(Clone, Copy, Debug)]

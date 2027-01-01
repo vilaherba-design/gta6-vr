@@ -88,6 +88,7 @@ pub const CALIB_MEASURE_US: u64 = 1_000_000;
 /// (m) this many times before the headset's movement is put on it.
 const VERIFY_M: f32 = 0.5;
 const VERIFY_N: u32 = 30;
+const VERIFY_KEEP: u32 = 4000;
 
 // --- Calibration --------------------------------------------------------------------------------
 
@@ -212,6 +213,10 @@ pub fn stand_height(calibrated: Option<f32>, neck: f32, seated: bool) -> f32 {
 const SETTLE_NEAR_M: f32 = 0.18;
 const SETTLE_NEAR_US: u64 = 4_000_000;
 const SETTLE_FAR_US: u64 = 10_000_000;
+/// (0.9.252) Further below than any chair (m) the player is down on their own legs, and may stay there
+/// keeping still: the view came up by itself after 10 s and a hand on the floor no longer reached it.
+const SETTLE_LEGS_M: f32 = 0.52;
+const SETTLE_LEGS_US: u64 = 90_000_000;
 const SETTLE_BAND_M: f32 = 0.06;
 const SETTLE_MPS: f32 = 0.08;
 
@@ -264,8 +269,10 @@ impl Settle {
         self.last = now_us;
         let wait = if below < SETTLE_NEAR_M {
             SETTLE_NEAR_US
-        } else {
+        } else if below < SETTLE_LEGS_M || self.going {
             SETTLE_FAR_US
+        } else {
+            SETTLE_LEGS_US
         };
         self.going = self.going || now_us.saturating_sub(self.since) >= wait;
         if self.going {
@@ -1034,12 +1041,24 @@ impl Verify {
         origin: None,
     };
 
-    pub fn sample(&mut self, frame: Option<[f32; 3]>, camera: Vec3) {
+    /// `moved`: what this module put on the frame. The game tells its camera's place now with it
+    /// and now without (1-1-2027): crouched further than `VERIFY_M`, every look with it counted
+    /// against, and after some seconds the view stood up by itself.
+    pub fn sample(&mut self, frame: Option<[f32; 3]>, camera: Vec3, moved: Option<[f32; 3]>) {
         let Some(f) = frame else { return };
-        let o = camera - Vec3::new(f[0], f[1], f[2]);
+        let bare = camera - Vec3::new(f[0], f[1], f[2]);
+        let o = match moved.map(|m| bare - Vec3::new(m[0], m[1], m[2])) {
+            Some(with) if with.z.abs() < bare.z.abs() => with,
+            _ => bare,
+        };
         if !o.is_finite() {
             self.bad = self.bad.saturating_add(1);
             return;
+        }
+        // Long ago counts less: a bad while does not stay for the whole game.
+        if self.good.saturating_add(self.bad) >= VERIFY_KEEP {
+            self.good /= 2;
+            self.bad /= 2;
         }
         let same = self
             .origin
@@ -1138,6 +1157,9 @@ mod tests {
         run(&mut k, &mut now, &mut stand, 4.5, |_| 1.49);
         assert!(stand < 1.6 && stand > 1.54);
         run(&mut k, &mut now, &mut stand, 3.0, |_| 1.49);
+        assert!((stand - 1.49).abs() < 0.003);
+        // Down on the legs, a hand on the floor, for a minute: nothing.
+        run(&mut k, &mut now, &mut stand, 60.0, |_| 0.8);
         assert!((stand - 1.49).abs() < 0.003);
         // Sitting down: half a metre, after the longer wait.
         run(&mut k, &mut now, &mut stand, 9.0, |_| 1.0);
@@ -1645,22 +1667,39 @@ mod tests {
         // The camera walks; the frame is drawn round a far origin that holds still.
         for i in 0..31 {
             let cam = Vec3::new(-2337.0 + 0.05 * i as f32, -5530.0, 3.57);
-            v.sample(Some([cam.x + 2336.0, cam.y + 5504.0, 3.57]), cam);
+            v.sample(Some([cam.x + 2336.0, cam.y + 5504.0, 3.57]), cam, None);
         }
         assert!(v.ok(), "{v:?}");
+        // Crouched 0.7 m for a minute, told with the movement and without by turns.
+        let down = [0.1, 0.0, -0.7];
+        for i in 0..2700 {
+            let cam = Vec3::new(-2335.5, -5530.0, 3.57);
+            let d = if i % 2 == 0 {
+                Vec3::new(0.1, 0.0, -0.7)
+            } else {
+                Vec3::new(0.0, 0.0, 0.0)
+            };
+            v.sample(
+                Some([cam.x + 2336.0, cam.y + 5504.0, 3.57]),
+                cam + d,
+                Some(down),
+            );
+            assert!(v.ok(), "{v:?}");
+        }
+        assert_eq!(v.bad, 1);
         // A frame at another height, or an origin that jumps every time: not the camera's.
         let mut w = Verify::NEW;
         for i in 0..40 {
             let cam = Vec3::new(10.0, 20.0, 30.0);
-            w.sample(Some([i as f32, 0.0, 30.0]), cam);
+            w.sample(Some([i as f32, 0.0, 30.0]), cam, None);
         }
         assert!(!w.ok());
         let mut z = Verify::NEW;
         for _ in 0..40 {
-            z.sample(Some([0.0, 0.0, 31.0]), Vec3::new(0.0, 0.0, 30.0));
+            z.sample(Some([0.0, 0.0, 31.0]), Vec3::new(0.0, 0.0, 30.0), None);
         }
         assert!(!z.ok());
-        z.sample(None, Vec3::new(0.0, 0.0, 30.0));
+        z.sample(None, Vec3::new(0.0, 0.0, 30.0), None);
         assert_eq!(z.bad, 40);
     }
 }
