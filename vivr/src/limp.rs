@@ -9,7 +9,8 @@
 //! numbers, and when somebody is lost. Changes: rewritten for this mod; they are taken as the grip
 //! closes (no squeeze that searches, no lift from here, and nobody who stands); only who the street
 //! has, not a mission's; a hand over them counts only below the player's hips; the hand's speed is
-//! measured here; time is the game's own clock's; who does not move yet is learnt sooner.
+//! measured here; time is the game's own clock's; who does not move yet, or hangs
+//! there and is heavy, is learnt sooner.
 //!
 //! All of it runs from `grab::tick`, on the home thread, after the loose things and the doors.
 
@@ -52,6 +53,9 @@ const ACROSS: f32 = 0.05;
 /// than so many m), and the most a hand pulls with (N): enough for a whole person.
 const LEARNS: f32 = 500.0;
 const LEARNS_OF: f32 = 0.5;
+/// Once they hang still, the more they weigh so far, the sooner (for each kg): without it the last of a heavy one's weight took
+/// many seconds to learn, and they hung 15 cm under the hand (0.9.234, in the game).
+const LEARNS_KG: f32 = 0.10;
 /// While they do not move (m/s) and the palm is away (m), three times as soon: a whole person is off the
 /// ground in half the time (0.9.234; in the game they were 0.22 m behind over the first 4 s).
 const LEARNS_STILL: f32 = 1500.0;
@@ -104,6 +108,11 @@ fn push(way: Vec3, speed: Vec3, hand: Vec3, load: Vec3, held: f32, dt: f32) -> (
         LEARNS_STILL
     } else {
         LEARNS
+    };
+    let learns = if held > LIFTED && speed.length() < STILL {
+        learns.max(LEARNS * (1.0 + LEARNS_KG * load.length() / 9.81))
+    } else {
+        learns
     };
     let load = cap(load + cap(way, LEARNS_OF) * (learns * dt), STRONG);
     let weight = load.length();
@@ -482,12 +491,37 @@ mod tests {
     }
 
     #[test]
+    fn a_heavy_one_hangs_at_the_palm_and_not_under_it() {
+        // As the hand went in the game: up 0.4 m in a second, then still.
+        for (kg, dt) in [(60.0, 1.0 / 44.0), (80.0, 1.0 / 44.0), (80.0, 1.0 / 28.0)] {
+            let (mut at, mut v, mut load) = (0.0f32, 0.0f32, ZERO);
+            let (mut sum, mut n) = (0.0, 0.0);
+            for i in 0..(5.0 / dt) as usize {
+                let t = i as f32 * dt;
+                let up = |z: f32| Vec3::new(0.0, 0.0, z);
+                let (palm, hand) = (0.15 + 0.4 * t.min(1.0), if t < 1.0 { 0.4 } else { 0.0 });
+                let (give, l) = push(up(palm - at), up(v), up(hand), load, t, dt);
+                load = l;
+                let was = at;
+                at = (at + (v + give.z / kg - 9.81 * dt) * dt).max(0.0);
+                v = (at - was) / dt;
+                if t > LIFTED {
+                    (sum, n) = (sum + (palm - at).abs(), n + 1.0);
+                }
+            }
+            assert!(sum / n < 0.07, "{kg} kg, {dt} s: {}", sum / n);
+        }
+    }
+
+    #[test]
     fn a_light_part_does_not_jump_to_and_fro() {
-        for (dt, load) in [(1.0 / 28.0, 0.0), (1.0 / 18.0, 0.0), (1.0 / 18.0, 700.0)] {
+        let cases = [(1.0 / 28.0, 0.0), (1.0 / 18.0, 0.0), (1.0 / 18.0, 700.0)];
+        // (Just taken, and once it hangs there.)
+        for ((dt, load), held) in cases.iter().flat_map(|c| [(*c, 1.0), (*c, 3.0)]) {
             let (kg, mut at, mut v) = (if load > 0.0 { 3.0 } else { 0.7 }, 0.1f32, 0.0f32);
             for i in 0..60 {
                 let x = |x: f32| Vec3::new(x, 0.0, 0.0);
-                let (give, _) = push(x(-at), x(v), ZERO, Vec3::new(0.0, 0.0, load), 1.0, dt);
+                let (give, _) = push(x(-at), x(v), ZERO, Vec3::new(0.0, 0.0, load), held, dt);
                 v += give.x / kg;
                 at += v * dt;
                 assert!(at.abs() < 0.11, "{dt} s, {load} N: at {at} after {i}");
