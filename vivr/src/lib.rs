@@ -8414,7 +8414,7 @@ fn resume_view(f: &mut Frame, same: bool) {
     }
 }
 
-/// (0.9.211) A shot of the game's starts, by `kind`'s camera: the view goes into it, around the head.
+/// (0.9.220) A shot of the game's starts, by `kind`'s camera: the view goes into it, around the head.
 /// Our camera stays as it is, below the other. `false`: the shot is to be seen as before.
 fn shot_start(shared: &Shared, kind: Shot) -> bool {
     let fov = viewport::game_fov();
@@ -8451,7 +8451,7 @@ fn shot_start(shared: &Shared, kind: Shot) -> bool {
     true
 }
 
-/// (0.9.211) One timer run in such a shot: whether it goes on.
+/// (0.9.220) One timer run in such a shot: whether it goes on.
 fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
     let fov = viewport::game_fov();
     if !(scene::shots() && scene::on()) || !shot_wide(fov) {
@@ -8467,7 +8467,12 @@ fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
     if kind == Shot::Script {
         return g.cameras_rendering() && !ours;
     }
-    // The game's own: until the frames have our field of view again.
+    // The game's own: until the frames have our field of view again, or the script cameras are
+    // switched off (ours with them: nobody would bring it back, and the game's camera behind the
+    // player would be taken for the shot going on).
+    if !g.cameras_rendering() {
+        return false;
+    }
     let (at, frames) = (viper_rt::sys::now_us(), viewport::drawn_fov().1);
     let wanted = FRAME.with(|f| f.applied_fov).unwrap_or(0.0);
     let mut st = shared.borrow_mut();
