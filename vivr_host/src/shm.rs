@@ -188,7 +188,7 @@ pub(crate) fn create() -> bool {
         if !crate::marks::has_block() {
             let m = map(w!("Local\\VivrMarks1"), crate::marks::SIZE);
             if m != 0 {
-                wr32(m, 4, 2); // 2: kind 2, a scope, is shown (0.5.47)
+                wr32(m, 4, 3); // 2: kind 2, a scope, is shown (0.5.47); 3: kind 3, the aim dot (0.5.127)
                 wr32(m, 0, crate::marks::MAGIC);
                 crate::marks::set_block(m);
             }
