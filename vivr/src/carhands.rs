@@ -54,7 +54,8 @@ const RESTS_US: u64 = 250_000;
 const RESTS_M: f32 = 0.015;
 /// The controller nearer the axis than this (m) says nothing of where round it the hand is.
 const HUB_M: f32 = 0.05;
-/// A car's wheel leans back this much (degrees from upright); a lorry's more, which the hands show.
+/// A car's wheel leans back this much (degrees from upright), when its bone does not say (25 to 32
+/// in the cars, 58 in a lorry).
 const LEAN_DEG: f32 = 25.0;
 
 /// How one hand holds the wheel: its wrist, and where the fingers and the thumb's side point.
@@ -92,12 +93,12 @@ fn mirrored(v: Vec3) -> Vec3 {
 }
 
 impl Rim {
-    /// A wheel in the middle of the seat with its middle there.
-    pub fn of(middle: Vec3) -> Self {
+    /// A wheel with its middle there, as its column says it leans.
+    pub fn new(middle: Vec3, column: Option<Vec3>) -> Self {
         let a = LEAN_DEG.to_radians();
         Self {
             middle,
-            axis: Vec3::new(0.0, -cosf(a), sinf(a)),
+            axis: column.map_or(Vec3::new(0.0, -cosf(a), sinf(a)), |c| c * -1.0),
         }
     }
 
@@ -191,6 +192,8 @@ impl Rim {
 /// The middle of the wheel (NaN: not known), and when it was looked at (us; 0: never).
 static MIDDLE: [AtomicU32; 3] = [const { AtomicU32::new(f32::NAN.to_bits()) }; 3];
 static LOOKED_US: AtomicU64 = AtomicU64::new(0);
+/// Where its column goes, away from the player (NaN: not known).
+static COLUMN: [AtomicU32; 3] = [const { AtomicU32::new(f32::NAN.to_bits()) }; 3];
 /// Per hand: the game's last hold of it.
 static HELD: [[AtomicU32; 9]; 2] = [const { [const { AtomicU32::new(f32::NAN.to_bits()) }; 9] }; 2];
 
@@ -215,6 +218,7 @@ fn load(from: &[AtomicU32]) -> Vec3 {
 pub fn forget() {
     let none = Vec3::new(f32::NAN, f32::NAN, f32::NAN);
     store(&MIDDLE, none);
+    store(&COLUMN, none);
     LOOKED_US.store(0, Ordering::Relaxed);
     KEPT.store(0, Ordering::Relaxed);
     for s in &RESTS_SINCE {
@@ -226,7 +230,8 @@ pub fn forget() {
 }
 
 pub fn rim() -> Option<Rim> {
-    Some(load(&MIDDLE)).filter(|m| m.is_finite()).map(Rim::of)
+    let known = |from: &[AtomicU32]| Some(load(from)).filter(|m| m.is_finite());
+    known(&MIDDLE).map(|m| Rim::new(m, known(&COLUMN)))
 }
 
 /// Each pose of the player: where the game itself has hand `k`, and how it points. In a vehicle
@@ -306,6 +311,7 @@ const LOOK_EVERY_US: u64 = 2_000_000;
 /// tells how they are checked).
 const BONE_INDEX: (u64, usize) = (0x3893_EDB1_4535_7016, 0x03C0_9B00);
 const BONE_AT: (u64, usize) = (0xCB97_E35A_7D30_5AF1, 0x03C0_CCF0);
+const BONE_TURN: (u64, usize) = (0x8D09_B8C0_C54C_5889, 0x03C0_CD60);
 /// What the wheel's bone is called.
 const NAMES: [&str; 2] = ["steeringwheel", "steering_wheel"];
 static KNOWN: AtomicU32 = AtomicU32::new(0);
@@ -325,7 +331,7 @@ pub unsafe fn look(
         return None;
     }
     let first = LOOKED_US.swap(now_us.max(1), Ordering::Relaxed) == 0;
-    if !crate::grab::there(&KNOWN, &[BONE_INDEX, BONE_AT]) {
+    if !crate::grab::there(&KNOWN, &[BONE_INDEX, BONE_AT, BONE_TURN]) {
         return None;
     }
     let bone = NAMES.iter().find_map(|name| {
@@ -355,15 +361,44 @@ pub unsafe fn look(
             )
         });
     }
+    let mut a = viper_rt::command::Args::new();
+    a.handle(*vehicle);
+    a.i32(bone);
+    a.bool(false);
+    // (The order of the turns: as GET_ENTITY_ROTATION's 2.)
+    a.i32(2);
+    let c = ahead(crate::grab::run(BONE_TURN, &a, 2).vec3());
+    let c = Vec3::new(c.dot(r), c.dot(f), c.dot(u));
+    let column = a_column(c).then_some(c);
     store(&MIDDLE, m);
+    store(
+        &COLUMN,
+        column.unwrap_or(Vec3::new(f32::NAN, f32::NAN, f32::NAN)),
+    );
     first.then(|| {
         alloc::format!(
-            "vr car hands: the steering wheel (bone {bone}) is at ({:.2}, {:.2}, {:.2}) from the player",
+            "vr car hands: the steering wheel (bone {bone}) is at ({:.2}, {:.2}, {:.2}) from the player, its column along ({:.2}, {:.2}, {:.2}){}",
             m.x,
             m.y,
-            m.z
+            m.z,
+            c.x,
+            c.y,
+            c.z,
+            if column.is_some() { "" } else { ": not used" }
         )
     })
+}
+
+/// The way ahead of what is turned like that (radians, the game's order 2: about z, then x, then y,
+/// which a turned wheel is and which changes nothing here).
+fn ahead(turn: Vec3) -> Vec3 {
+    let level = cosf(turn.x);
+    Vec3::new(-sinf(turn.z) * level, cosf(turn.z) * level, sinf(turn.x))
+}
+
+/// Whether a wheel's column can go that way from its driver: ahead, and down if anything.
+fn a_column(c: Vec3) -> bool {
+    c.is_finite() && c.y > 0.3 && c.x.abs() < 0.3 && (-0.95..0.2).contains(&c.z)
 }
 
 /// Whether a wheel there is the one before the player's own seat.
@@ -516,7 +551,7 @@ mod tests {
 
     #[test]
     fn a_hold_goes_round_the_rim_with_the_hand() {
-        let r = Rim::of(v(0.0, 0.5, 0.3));
+        let r = Rim::new(v(0.0, 0.5, 0.3), None);
         let h = three(&r);
         assert!(r.has(h.at));
         // The same place: the same hold, however far from the rim the controller is.
@@ -536,8 +571,22 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_leans_as_its_column_does() {
+        // Read from the game: an old saloon's wheel bone with the car level, and a lorry's.
+        let c = ahead(v(-0.54, 0.0, 0.0));
+        assert!((c.y - 0.86).abs() < 0.01 && (c.z + 0.51).abs() < 0.01 && a_column(c));
+        // The wheel turned, and the car's heading.
+        assert!(near(ahead(v(-0.54, 1.2, 0.0)), c));
+        let east = ahead(v(0.0, 0.0, -core::f32::consts::FRAC_PI_2));
+        assert!(near(east, v(1.0, 0.0, 0.0)) && !a_column(east));
+        let r = Rim::new(v(0.0, 0.5, 0.3), Some(v(0.0, 0.53, -0.85)));
+        assert!(near(r.axis, v(0.0, -0.53, 0.85)));
+        assert!(!a_column(v(0.0, -0.9, -0.4)) && !a_column(v(f32::NAN, 1.0, 0.0)));
+    }
+
+    #[test]
     fn the_other_hand_holds_it_mirrored() {
-        let r = Rim::of(v(0.05, 0.5, 0.3));
+        let r = Rim::new(v(0.05, 0.5, 0.3), None);
         let left = r.other(&three(&r));
         assert!(near(left.at, r.middle + v(-0.20, 0.0, 0.0) + r.axis * 0.03));
         assert!(near(r.other(&left).at, three(&r).at));
@@ -546,7 +595,7 @@ mod tests {
     #[test]
     fn only_hands_on_the_rim_are_kept() {
         forget();
-        let r = Rim::of(v(0.0, 0.5, 0.3));
+        let r = Rim::new(v(0.0, 0.5, 0.3), None);
         let game_hand = |k: usize, h: Hold| {
             for t in [1, 100_000, 300_000] {
                 super::game_hand(k, h, t);
@@ -595,7 +644,7 @@ mod tests {
         assert!((p[0] - 0.5).abs() < 1e-3 && p[1] == 0.0);
         assert_eq!(e.step([Whose::Wheel; 2], 2_000_000), [1.0; 2]);
         assert_eq!(e.step([Whose::Game, Whose::Wheel], 2_000_001), [0.0, 1.0]);
-        let r = Rim::of(v(0.0, 0.5, 0.3));
+        let r = Rim::new(v(0.0, 0.5, 0.3), None);
         let (a, b) = (three(&r), r.other(&three(&r)));
         assert_eq!(between(a, b, 1.0), b);
         assert!(near(between(a, b, 0.5).at, (a.at + b.at) * 0.5));
