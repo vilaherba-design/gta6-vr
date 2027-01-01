@@ -29,7 +29,7 @@ the head bone), `pose.rs` (arms after the animation, shots from the gun, aim dot
 `lead.rs` + `eyes.rs` (camera leads the body), `body.rs` + `roomstep.rs` (crouch, lean, room
 steps), `fingers.rs`, `twohand.rs`, `holster.rs`, `reload.rs`, `barrels.rs` (break-action shotguns), `blade.rs` (melee), `adjust.rs` (each weapon in the hand), `recoil.rs`, `snap.rs`, `car.rs`,
 `postfx.rs` + `sharp.rs` (picture settings), `vrmenu.rs` (in-game VR menu, VIper's menu movie in
-`assets/`); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
+`assets/`), `spanish.rs` (the menu's Spanish: every new menu text needs its line there); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
 experiments behind developer keys.
 Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo), `eyedlss.rs` (a DLSS per eye), `center.rs` (DLSS on a box in the middle), `holster.rs`, `larpui.rs` (UI panel, needs a patched larp).
 

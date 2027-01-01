@@ -17,6 +17,9 @@
 //! VIper's settings (`mods\viper_vr\settings.toml`, which wins over viper_vr.toml at the next
 //! start), so the 4096-byte limit of `viper_vr.toml` is not touched.
 //!
+//! The texts are written here in English; `spanish.rs` has each of them in Spanish, shown when
+//! Windows is in Spanish. A new row needs its line there too (a test looks for it).
+//!
 //! Input is read on every hook call (any thread, lock-free but for a try-lock) and queued; the
 //! menu itself (its state, the movie, the files) lives on VIper's home thread, in a timer.
 
@@ -27,6 +30,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use viper::{Chord, Flow, Game, Key, Mod, Movie, MovieArg};
 
+use crate::spanish::{self, t};
 use crate::{adjust, Locked, Shared, FRAME};
 
 /// VIper's menu movie (GPL-3.0, from VIper's `crates/viper/menu`): `root.viper_set` /
@@ -572,7 +576,7 @@ fn fmt_num(v: f32, dec: u8, comma: bool) -> String {
 /// What the row shows on its right.
 fn shown(item: &Item, v: f32) -> String {
     match item.kind {
-        Kind::Num { min, .. } if v < min - 1e-4 => String::from("not calibrated ›"),
+        Kind::Num { min, .. } if v < min - 1e-4 => String::from(t("not calibrated ›")),
         Kind::Num {
             dec,
             unit,
@@ -587,13 +591,13 @@ fn shown(item: &Item, v: f32) -> String {
             } else {
                 " "
             };
-            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, false))
+            alloc::format!("{left}{}{sep}{unit}{right}", fmt_num(v, dec, spanish::on()))
         }
         Kind::Choice(list) => {
             let i = choice_index(list, v);
             let left = if i > 0 { "‹ " } else { "  " };
             let right = if i + 1 < list.len() { " ›" } else { "  " };
-            alloc::format!("{left}{}{right}", list[i].0)
+            alloc::format!("{left}{}{right}", t(list[i].0))
         }
         _ => String::new(),
     }
@@ -1318,7 +1322,7 @@ fn adjust_weapon(g: &Game<'_>, change: Option<(usize, f32)>) {
         v[i] = x;
     }
     if !adjust::set(hash, v) {
-        let _ = g.notify("VR: no room to keep another weapon");
+        let _ = g.notify(t("VR: no room to keep another weapon"));
         return;
     }
     let key = alloc::format!("adj.{hash:08x}");
@@ -1531,7 +1535,7 @@ impl Menu {
 
     fn open(&mut self, g: &Game<'_>) {
         if self.failed {
-            let _ = g.notify("VR: the menu can't be shown (see vivr.log)");
+            let _ = g.notify(t("VR: the menu can't be shown (see vivr.log)"));
             return;
         }
         self.host_path = host_toml();
@@ -1585,7 +1589,7 @@ impl Menu {
                     viper::log!("vr menu: host {} = {word}", item.key);
                 } else {
                     viper::log!("vr menu: host {} = {word} NOT written to {path}", item.key);
-                    let _ = g.notify("VR: the headset setting could not be saved");
+                    let _ = g.notify(t("VR: the headset setting could not be saved"));
                 }
             }
         }
@@ -1626,9 +1630,9 @@ impl Menu {
                     let done = FRAME.with(|f| f.want_recenter = true).is_some();
                     crate::scene::restart();
                     let _ = g.notify(if done {
-                        "VR: recentered"
+                        t("VR: recentered")
                     } else {
-                        "VR: busy, press again"
+                        t("VR: busy, press again")
                     });
                 }
                 Kind::Act(Act::Vr) => {
@@ -1667,12 +1671,14 @@ impl Menu {
             f.calib_n = 0;
         });
         if asked.is_none() {
-            let _ = g.notify("VR: busy, press again");
+            let _ = g.notify(t("VR: busy, press again"));
             return;
         }
         self.calib_asked = true;
         viper::log!("vr menu: calibration asked: measuring in 4 s");
-        let _ = g.notify("VR: calibrating. Stand straight with your arms out to the sides (4 s)");
+        let _ = g.notify(t(
+            "VR: calibrating. Stand straight with your arms out to the sides (4 s)",
+        ));
     }
 
     /// Once a calibration asked from the menu is done, keeps its height and arm.
@@ -1724,39 +1730,45 @@ impl Menu {
         let mut rows = String::new();
         for it in items.iter().skip(top).take(visible) {
             match it.kind {
-                Kind::Page(_) => encode_row(&mut rows, "s", it.label, ""),
+                Kind::Page(_) => encode_row(&mut rows, "s", t(it.label), ""),
                 Kind::Act(Act::Vr) => {
                     let on = self.shared.borrow().enabled;
-                    encode_row(&mut rows, if on { "1" } else { "0" }, it.label, "")
+                    encode_row(&mut rows, if on { "1" } else { "0" }, t(it.label), "")
                 }
                 Kind::Act(Act::Calibrate) => {
-                    let detail = if self.calib_asked { "midiendo…" } else { "" };
-                    encode_row(&mut rows, "a", it.label, detail)
+                    let detail = if self.calib_asked {
+                        t("measuring…")
+                    } else {
+                        ""
+                    };
+                    encode_row(&mut rows, "a", t(it.label), detail)
                 }
-                Kind::Act(_) => encode_row(&mut rows, "a", it.label, ""),
+                Kind::Act(_) => encode_row(&mut rows, "a", t(it.label), ""),
                 Kind::Bool => match self.value(it) {
-                    Some(v) => encode_row(&mut rows, if v > 0.5 { "1" } else { "0" }, it.label, ""),
-                    None => encode_row(&mut rows, "a", it.label, "no host"),
+                    Some(v) => {
+                        encode_row(&mut rows, if v > 0.5 { "1" } else { "0" }, t(it.label), "")
+                    }
+                    None => encode_row(&mut rows, "a", t(it.label), t("no host")),
                 },
                 _ => match self.value(it) {
-                    Some(v) => encode_row(&mut rows, "a", it.label, &shown(it, v)),
-                    None if it.src == Src::Mod => encode_row(&mut rows, "a", it.label, "-"),
-                    None => encode_row(&mut rows, "a", it.label, "no host"),
+                    Some(v) => encode_row(&mut rows, "a", t(it.label), &shown(it, v)),
+                    None if it.src == Src::Mod => encode_row(&mut rows, "a", t(it.label), "-"),
+                    None => encode_row(&mut rows, "a", t(it.label), t("no host")),
                 },
             }
         }
-        let mut desc = String::from(items[sel].desc);
+        let mut desc = String::from(t(items[sel].desc));
         if items[sel].src == Src::Host
             && self.host_path.is_none()
             && !matches!(items[sel].kind, Kind::Page(_) | Kind::Act(_))
         {
-            desc = String::from("The headset host (vivr_host.dll) is not loaded.");
+            desc = String::from(t("The headset host (vivr_host.dll) is not loaded."));
         }
         let counter = alloc::format!("{}/{}", sel + 1, items.len());
-        let mut title = String::from(page_title(page));
+        let mut title = String::from(t(page_title(page)));
         if page == PAGE_ADJUST {
             if self.weapon.0 == 0 {
-                desc = String::from("Take a weapon in your hand first.");
+                desc = String::from(t("Take a weapon in your hand first."));
             } else {
                 title = self.weapon.1.clone();
             }
@@ -1998,6 +2010,7 @@ pub(crate) fn register(m: &mut Mod, shared: Shared) {
         };
         MENU_SIZE.store(v.to_bits(), Ordering::Relaxed);
     }
+    spanish::choose(m.setting("menu_language"));
     if let Some(v) = m.setting("own_menu") {
         let off = matches!(
             v.trim().trim_matches('"').to_ascii_lowercase().as_str(),
@@ -2186,12 +2199,32 @@ mod tests {
             assert!(items.len() <= 10, "page {p}");
             for it in items {
                 assert!(it.label.chars().count() <= 20, "{}", it.label);
+                let es = spanish::of(it.label).unwrap_or("");
+                assert!(es.chars().count() <= 20, "{es}");
                 if let Kind::Num { min, max, step, .. } = it.kind {
                     let def_ok = (it.def >= min && it.def <= max) || it.def == 0.0;
                     assert!(min < max && step > 0.0 && def_ok, "{}", it.key);
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_text_has_its_spanish() {
+        let mut texts: Vec<&str> = Vec::new();
+        for p in 0..=u8::MAX {
+            texts.push(page_title(p));
+            for it in page_items(p) {
+                texts.extend([it.label, it.desc]);
+                if let Kind::Choice(list) = it.kind {
+                    texts.extend(list.iter().map(|c| c.0));
+                }
+            }
+        }
+        texts.retain(|e| spanish::of(e).is_none());
+        texts.sort_unstable();
+        texts.dedup();
+        assert!(texts.is_empty(), "no Spanish in spanish.rs for {texts:#?}");
     }
 
     #[test]

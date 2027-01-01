@@ -38,11 +38,11 @@ En la lista de la izquierda hay una página para cada parte del mod: Imagen, HUD
 1. Abre el juego. Primero lo verás en una pantalla plana grande.
 2. Cuando ya puedas moverte (sin menús ni escenas), pulsa **Num 0**. Desde ese momento la vista es tu cabeza.
 3. Ponte como vayas a jugar, mira al frente y pulsa **Num 5** para recentrar.
-4. La primera vez, calibra tu cuerpo: menú VR > **Body** > **Calibrate**.
+4. La primera vez, calibra tu cuerpo: menú VR > **Cuerpo** > **Calibrar**.
 
 <img src="guide/es/calibrate.svg" alt="Calibrar: de pie con los brazos en cruz, pulsa A y quédate quieto 4 segundos" width="900">
 
-En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrededor con la cabeza y cada plano nuevo empieza delante de ti. Si las prefieres en la pantalla plana, apaga **Picture** > **Scenes in 3D**. Las tiendas, las llamadas y las demás cámaras del juego se ven igual; para tenerlas en la pantalla plana, apaga «Tiendas y llamadas en 3D» en el lanzador. Los zooms y la cámara del móvil siguen en la pantalla plana, y después regresa la VR. En la lista de una tienda (la armería, por ejemplo), lo que eliges cuelga delante de ti: el stick izquierdo recorre la lista, el derecho gira el objeto y B, mantenido, la cierra.
+En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrededor con la cabeza y cada plano nuevo empieza delante de ti. Si las prefieres en la pantalla plana, apaga **Imagen** > **Escenas en 3D**. Las tiendas, las llamadas y las demás cámaras del juego se ven igual; para tenerlas en la pantalla plana, apaga «Tiendas y llamadas en 3D» en el lanzador. Los zooms y la cámara del móvil siguen en la pantalla plana, y después regresa la VR. En la lista de una tienda (la armería, por ejemplo), lo que eliges cuelga delante de ti: el stick izquierdo recorre la lista, el derecho gira el objeto y B, mantenido, la cierra.
 
 ## Los mandos a pie
 
@@ -51,12 +51,12 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 <img src="guide/es/combos.svg" alt="Combinaciones de botones: menú VR, cruceta, teléfono, mapa, rueda de armas, cubrirse, agarrar a alguien y pestañas" width="900">
 
 - Caminas hacia donde miras. De lado y hacia atrás andas sin girarte.
-- El giro puede ser suave o a saltos: menú VR > **Controllers** > **Turn**.
-- **Media vuelta:** tira del stick derecho hacia atrás y miras justo a tu espalda. Se apaga en menú VR > **Controllers** > **Look back**.
+- El giro puede ser suave o a saltos: menú VR > **Mandos** > **Giro**.
+- **Media vuelta:** tira del stick derecho hacia atrás y miras justo a tu espalda. Se apaga en menú VR > **Mandos** > **Mirar atrás**.
 - **B** es el tiempo bala. Ningún botón te agacha: agáchate de verdad.
 - **Cruceta:** se inclina el mismo stick derecho que aprietas. Con el izquierdo sigues andando.
 - **Marcadores:** con el stick derecho apretado, un toque hacia abajo enseña el radar. Mantenido hacia abajo salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, fija el destino con el gatillo derecho o ábrelo en el mapa con el botón de menú.
-- **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. En el cinturón el agarre coge un cargador, y en el lado izquierdo del pecho saca comida si subes la mano hacia la boca nada más cerrarlo. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Weapon wheel in 3D** en menú VR > **Controllers**.
+- **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. En el cinturón el agarre coge un cargador, y en el lado izquierdo del pecho saca comida si subes la mano hacia la boca nada más cerrarlo. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Rueda de armas 3D** en menú VR > **Mandos**.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
 
 ## Armas
@@ -65,7 +65,7 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 
 - **Sacar un arma:** lleva la mano a su sitio y, cuando vibre, aprieta el agarre.
 - **Guardarla:** llévala a su sitio, o a uno vacío, y aprieta el agarre.
-- **Punto de mira:** Ctrl + Num 0 enseña un punto donde dará la bala.
+- **Punto de impacto:** Ctrl + Num 0 enseña un punto donde dará la bala.
 
 <img src="guide/es/two-hands.svg" alt="Sujetar un arma con las dos manos" width="900">
 
@@ -75,9 +75,9 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 
 Baja la mano izquierda al cinturón y **cierra el agarre** para coger un cargador. Mantenlo cerrado y llévalo al arma. Si abres la mano por el camino, lo sueltas.
 
-Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (menú VR > **Game** > **Guide lights**). A pie el juego ya no recarga por ti. Si lo prefieres como antes, apaga menú VR > **Weapons** > **Reloading** > **Reload only by hand**. En un vehículo recarga el juego.
+Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (menú VR > **Juego** > **Luces de ayuda**). A pie el juego ya no recarga por ti. Si lo prefieres como antes, apaga menú VR > **Armas** > **Recargar** > **Recargar solo a mano**. En un vehículo recarga el juego.
 
-**Cada arma a su manera** (todo se puede apagar en menú VR > **Weapons** > **Reloading**):
+**Cada arma a su manera** (todo se puede apagar en menú VR > **Armas** > **Recargar**):
 
 - El cargador vacío cae solo. Para soltar uno a medias, pulsa **X** (mando izquierdo) y coge otro del cinturón.
 - **Pistola** cargada desde vacía: tira de la corredera hacia atrás con la mano izquierda.
@@ -86,15 +86,15 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 - **Escopetas y revólveres:** los cartuchos entran de uno en uno.
 - **Escopeta de dos cañones:** con la mano izquierda en los cañones, cierra el agarre y tira rápido hacia abajo para abrirla. Mete los cartuchos con ella abierta y sube los cañones desde abajo para cerrarla. Abierta no dispara. **X** también la abre y la cierra.
 
-**Cuchillos y bates:** mantén el gatillo derecho y da el golpe moviendo rápido el brazo. Se apaga en menú VR > **Weapons** > **Knives and bats**, y entonces ataca el gatillo.
+**Cuchillos y bates:** mantén el gatillo derecho y da el golpe moviendo rápido el brazo. Se apaga en menú VR > **Armas** > **Cuchillos y bates**, y entonces ataca el gatillo.
 
-**Si un arma queda mal en tu mano:** cógela, abre el menú y entra en **Weapons** > **Weapon in hand**. Puedes moverla, girarla e inclinarla, y ves cómo cambia. Cada arma guarda lo suyo, también al cerrar el juego. **Back to normal** la deja como estaba.
+**Si un arma queda mal en tu mano:** cógela, abre el menú y entra en **Armas** > **Arma en la mano**. Puedes moverla, girarla e inclinarla, y ves cómo cambia. Cada arma guarda lo suyo, también al cerrar el juego. **Como estaba** la deja como al principio.
 
-**Culata virtual:** un arma larga sujeta con las dos manos tiembla menos, como con la culata en el hombro. En menú VR > **Weapons** > **Virtual stock** eliges cuánto (de fábrica, **Medium**) o la apagas.
+**Culata virtual:** un arma larga sujeta con las dos manos tiembla menos, como con la culata en el hombro. En menú VR > **Armas** > **Culata virtual** eliges cuánto (de fábrica, **Media**) o la apagas.
 
-**Balas rectas:** las balas van justo a donde apunta el arma, sin dispersión. En menú VR > **Weapons** > **Straight bullets**, **Not shotguns** deja abrirse los perdigones de las escopetas y **Off** deja todo como en el juego.
+**Balas rectas:** las balas van justo a donde apunta el arma, sin dispersión. En menú VR > **Armas** > **Balas rectas**, **Menos escopetas** deja abrirse los perdigones de las escopetas y **No** deja todo como en el juego.
 
-**Mira telescópica:** con un rifle de francotirador, llévalo al ojo y mira a lo largo de él. Verás por la mira, y la bala va a donde está la cruz. Baja el rifle para salir. El aumento va de 2 a 10 en menú VR > **Weapons** > **Scope zoom**, y se apaga en **Rifle scope**.
+**Mira telescópica:** con un rifle de francotirador, llévalo al ojo y mira a lo largo de él. Verás por la mira, y la bala va a donde está la cruz. Baja el rifle para salir. El aumento va de 2 a 10 en menú VR > **Armas** > **Aumento de la mira**, y se apaga en **Mira telescópica**.
 
 ## Lanzar y coger cosas
 
@@ -106,7 +106,7 @@ Si sueltas el gatillo con la mano quieta, el juego lanza como siempre.
 
 ## Puertas
 
-Pon la mano vacía en la puerta, cierra el agarre cuando vibre el mando y tira o empuja: la puerta sigue a tu mano. También puedes empujarla con la mano abierta. Las cerradas con llave no se abren. Se apaga en menú VR > **Game** > **Doors by hand**.
+Pon la mano vacía en la puerta, cierra el agarre cuando vibre el mando y tira o empuja: la puerta sigue a tu mano. También puedes empujarla con la mano abierta. Las cerradas con llave no se abren. Se apaga en menú VR > **Juego** > **Puertas con la mano**.
 
 ## En coche y en moto
 
@@ -115,8 +115,8 @@ Pon la mano vacía en la puerta, cierra el agarre cuando vibre el mando y tira o
 <img src="guide/car-photo.jpg" alt="La vista desde el asiento del conductor" width="640">
 
 - Para subir y bajar se usa el botón de siempre del juego.
-- **Volante con las manos:** pon las manos donde está el volante y cierra los agarres. Gíralas como si giraras el volante. Con una basta, y puedes ir cambiando de mano: mientras una lo sujete, el volante sigue girado. Al soltarlo con las dos vuelves a girar con el stick izquierdo. Se apaga en menú VR > **Controllers** > **Steer by hand**.
-- **El agarre izquierdo** coge el volante si esa mano está en el volante, y la pistola en cualquier otro sitio, por ejemplo junto a la ventanilla o levantada para apuntar. La pistola se queda en la mano al soltar el agarre, y se guarda cuando esa mano coge el volante, si sueltas el agarre con la mano en el regazo o tras unos 15 a 20 segundos sin usarla (`veh_gun_stays = false` en `vivr.toml`: nada más soltar). Con esa mano en el volante, su gatillo no dispara. Si quieres el agarre izquierdo solo para la pistola: menú VR > **Controllers** > **Both hands on wheel**. En moto y en barco solo gira la mano derecha.
+- **Volante con las manos:** pon las manos donde está el volante y cierra los agarres. Gíralas como si giraras el volante. Con una basta, y puedes ir cambiando de mano: mientras una lo sujete, el volante sigue girado. Al soltarlo con las dos vuelves a girar con el stick izquierdo. Se apaga en menú VR > **Mandos** > **Volante con la mano**.
+- **El agarre izquierdo** coge el volante si esa mano está en el volante, y la pistola en cualquier otro sitio, por ejemplo junto a la ventanilla o levantada para apuntar. La pistola se queda en la mano al soltar el agarre, y se guarda cuando esa mano coge el volante, si sueltas el agarre con la mano en el regazo o tras unos 15 a 20 segundos sin usarla (`veh_gun_stays = false` en `vivr.toml`: nada más soltar). Con esa mano en el volante, su gatillo no dispara. Si quieres el agarre izquierdo solo para la pistola: menú VR > **Mandos** > **Volante a dos manos**. En moto y en barco solo gira la mano derecha.
 - **Tus propias manos:** dentro de un coche tus manos están donde tus mandos. La que coge el volante se queda sobre él y gira con él. Si conduces con el stick sin coger nada, las manos del personaje van en el volante. Para tener siempre esas, apaga «Tus manos en el coche» en el lanzador.
 - Con una mano en el volante el stick es para acelerar y frenar; solo gira si lo empujas bien hacia un lado.
 - **Mirar atrás:** mantén el stick derecho hacia atrás y ves lo que tienes detrás; al soltarlo vuelves a mirar al frente. Con el agarre izquierdo cerrado en la pistola no, porque entonces ese stick conduce.
@@ -146,7 +146,7 @@ Los demás botones, en cualquier vehículo de tierra o agua:
 
 <img src="guide/es/parachute.svg" alt="Qué hacen los mandos con el paracaídas" width="900">
 
-Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta el agarre derecho: una bala por apretón. La vista gira contigo. Se cambia en menú VR > **Game** > **Turn with the chute**.
+Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta el agarre derecho: una bala por apretón. La vista gira contigo. Se cambia en menú VR > **Juego** > **Girar en paracaídas**.
 
 ## Escaleras
 
@@ -156,8 +156,8 @@ Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta
 
 - **Teléfono:** aprieta el stick derecho e inclínalo hacia arriba. Después te mueves con el stick derecho, **A** elige y **B** vuelve atrás.
 - **Comer, beber y bucear:** agarre derecho, solo cuando el juego lo permite.
-- **Comida del pecho:** se enciende y se apaga en menú VR > **Game** > **Food from chest**. Cierra el agarre izquierdo en el lado izquierdo del pecho y sube la mano a la boca sin parar: la comida sale en la mano, el mando vibra y al llegar a la boca recuperas vida. Si dejas la mano quieta con el agarre cerrado, se abre la rueda de armas. Si la sueltas antes, vuelve a la bolsa.
-- **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar on wrist**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.
+- **Comida del pecho:** se enciende y se apaga en menú VR > **Juego** > **Comida del pecho**. Cierra el agarre izquierdo en el lado izquierdo del pecho y sube la mano a la boca sin parar: la comida sale en la mano, el mando vibra y al llegar a la boca recuperas vida. Si dejas la mano quieta con el agarre cerrado, se abre la rueda de armas. Si la sueltas antes, vuelve a la bolsa.
+- **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar en la muñeca**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.
 
 ## Tu cuerpo en la habitación
 
@@ -171,21 +171,21 @@ Las demás combinaciones de Ctrl o Mayús con el teclado numérico son pruebas d
 
 ## El menú VR
 
-Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierdo se mueve por el menú y cambia los valores, **A** elige y **B** vuelve. Los cambios se guardan solos. El menú está en inglés:
+Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierdo se mueve por el menú y cambia los valores, **A** elige y **B** vuelve. Los cambios se guardan solos. El menú sale en español si tu Windows está en español, y si no, en inglés. Se elige en el lanzador, en **Idioma del menú VR**:
 
 | Página | Qué se ajusta |
 |---|---|
-| VR on | Activar o apagar la VR |
-| Recenter | Recentrar la vista, como Num 5 |
-| Picture | Campo de visión, tamaño de imagen, 3D y pantalla plana |
+| VR encendida | Activar o apagar la VR |
+| Recentrar | Recentrar la vista, como Num 5 |
+| Imagen | Campo de visión, tamaño de imagen, 3D y pantalla plana |
 | HUD | Panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
-| Controllers | Vibración, zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
-| Game | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
-| Body | Calibrar, altura, largo de brazos y jugar sentado |
-| Weapons | Culata virtual, mira telescópica y su aumento, punto de mira, retroceso, balas rectas, cuchillos y bates |
-| Weapons > Reloading | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
-| Weapons > Holding them | Dos manos, dedos según el arma y arma larga a la espalda |
-| Weapons > Weapon in hand | Cómo queda en tu mano el arma que llevas |
+| Mandos | Vibración, zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
+| Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
+| Cuerpo | Calibrar, altura, largo de brazos y jugar sentado |
+| Armas | Culata virtual, mira telescópica y su aumento, punto de impacto, retroceso, balas rectas, cuchillos y bates |
+| Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
+| Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
+| Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
 
 ## Archivos de ajustes
 

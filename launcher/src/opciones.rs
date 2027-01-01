@@ -221,6 +221,10 @@ pub static PAGINAS: &[Pagina] = &[
                         (("Normal", "Normal"), 1.0, "1"), (("Grande", "Large"), 1.5, "1.5"), (("Doble", "Double"), 1.9, "2")]), 1.9,
                     ("Tamaño del menú VR", "VR menu size"),
                     ("El que se abre en el juego hundiendo las dos palancas.", "The one that opens in the game with both sticks held in.")),
+                op(&["menu_language"], M, Tipo::Lista(&[
+                        (("El de Windows", "As Windows"), 0.0, "auto"), (("Español", "Spanish"), 1.0, "es"), (("Inglés", "English"), 2.0, "en")]), 0.0,
+                    ("Idioma del menú VR", "VR menu language"),
+                    ("El de Windows: español si Windows está en español, y si no, inglés.", "As Windows: Spanish if Windows is in Spanish, otherwise English.")),
             ]},
         ],
     },
@@ -282,7 +286,7 @@ pub static PAGINAS: &[Pagina] = &[
             Grupo { nombre: ("Tus medidas", "Your measures"), opciones: &[
                 op(&["player_height"], M, Tipo::Numero(1.2, 2.3, 0.01, 2, "m"), 0.0,
                     ("Altura", "Height"),
-                    ("La mide el menú VR del juego en Body > Calibrate; aquí la ajustas.", "The game's VR menu measures it in Body > Calibrate; fine-tune it here.")),
+                    ("La mide el menú VR del juego en Cuerpo > Calibrar; aquí la ajustas.", "The game's VR menu measures it in Body > Calibrate; fine-tune it here.")),
                 op(&["arm_length"], M, Tipo::Numero(0.4, 0.9, 0.01, 2, "m"), 0.0,
                     ("Largo del brazo", "Arm length"),
                     ("Del hombro a la muñeca. Se mide igual.", "From shoulder to wrist. Measured the same way.")),
