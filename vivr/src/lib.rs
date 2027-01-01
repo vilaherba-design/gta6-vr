@@ -8387,7 +8387,8 @@ fn shot_start(shared: &Shared, kind: Shot) -> bool {
 /// (0.9.220) One timer run in such a shot: whether it goes on.
 fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
     let fov = viewport::game_fov();
-    if !(scene::shots() && scene::on()) || !shot_wide(fov) {
+    let shop = matches!(kind, Shot::Shop(_));
+    if !(scene::shots() && scene::on()) || !(shop || shot_wide(fov)) {
         return false;
     }
     if g.player()
@@ -8400,7 +8401,18 @@ fn shot_goes_on(g: &Game<'_>, shared: &Shared, kind: Shot) -> bool {
         if viper_rt::sys::now_us().saturating_sub(since) < SHOP_SETTLES_US {
             scene::restart();
         }
-        return !viewport::paused() && wheel::shop();
+        if viewport::paused() || !wheel::shop() {
+            return false;
+        }
+        // A close look at a part of a gun is a zoom: flat, and around the head again after it.
+        if scene::live() != shot_wide(fov) {
+            FRAME.with(|f| {
+                f.game.stopped();
+                scene::restart();
+                scene::set_live(shot_wide(fov));
+            });
+        }
+        return true;
     }
     let cam = shared.borrow().cam.filter(|c| c.exists());
     let ours = cam.is_some_and(|c| c.is_rendering());
