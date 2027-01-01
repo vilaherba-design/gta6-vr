@@ -36,9 +36,9 @@ pub fn set_on(on: bool) {
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
-/// The hands are needed: for loose things or for what food.rs puts in them.
+/// The hands are needed: for loose things, for what food.rs puts in them, for doors or for blows.
 pub fn live() -> bool {
-    on() || crate::food::on() || crate::door::on()
+    on() || crate::food::on() || crate::door::on() || crate::strike::on()
 }
 
 /// The game's script commands used here: their hash and their handler (1.0.2.1).
@@ -399,6 +399,22 @@ fn in_world(ped: Pose, k: usize, h: &Drawn) -> (Pose, Vec3) {
     (
         (qmul(ped.0, h.q), to(h.at)),
         to(h.at + h.along * 0.09 + palm * 0.03),
+    )
+}
+
+/// Home thread: when the hands were last drawn, and where each palm was then, in the world (with the
+/// ped as it stands now) and in the ped's axes (strike.rs).
+pub fn palms(ped: usize) -> (u64, [Option<(Vec3, Vec3)>; 2]) {
+    let drawn = DRAWN.with(|d| *d).unwrap_or([None; 2]);
+    let body = pose_of(ped);
+    let still: Pose = ([0.0, 0.0, 0.0, 1.0], Vec3::new(0.0, 0.0, 0.0));
+    (
+        DRAWN_US.load(Ordering::Acquire),
+        [0, 1].map(|k| {
+            let h = drawn[k]?;
+            let (world, own) = (in_world(body, k, &h).1, in_world(still, k, &h).1);
+            (world.is_finite() && own.is_finite()).then_some((world, own))
+        }),
     )
 }
 

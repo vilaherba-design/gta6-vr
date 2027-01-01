@@ -86,6 +86,8 @@ pub(crate) const GAME_SEAT_TOLD: u32 = 1 << 25;
 /// menu closed: the triggers make fists, a fast swing of a closed hand is a punch (RT).
 /// (0.5.111, vivr 0.9.204, blade.rs) Together with `GAME_NO_FIRE`: a knife or a bat in the right
 /// hand, which alone swings then.
+/// (0.5.130, vivr 0.9.220) With `GAME_AT_WHEEL` the mod itself hits with them (its `real_punches`);
+/// with `GAME_IN_VEHICLE` it is the horn (its `wheel_horn`).
 pub(crate) const GAME_FISTS: u32 = 1 << 9;
 /// VRG1 flag (mod 0.9.164): the player has the phone out: the controllers' right stick is the
 /// direction pad (what the phone is moved with) and B stays B (back).

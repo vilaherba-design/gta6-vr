@@ -140,6 +140,14 @@ steady_lamps = false
 # Being tested: the game does not draw the characters at the size of their skeletons (Lucia at 0.942,
 # Jason at 1.027), so the hands are 2 to 4 cm off your controllers; this puts them on them.
 drawn_size = false
+# Being tested: with empty hands a fist (trigger held) hurts whoever it touches, where it touches them
+# and as much as it is fast, an open hand pushes them, and both fists held before your face let little
+# of a blow through. It needs `fists = true`. false: a fast swing is the game's own punch.
+real_punches = false
+# Being tested: in the water, hands that push back swim the way you look.
+swim_arms = false
+# Being tested: an open hand pushed onto the middle of a car's steering wheel sounds the horn.
+wheel_horn = false
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true
 # Doors moved with your hand.

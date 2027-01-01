@@ -9374,6 +9374,7 @@ pub fn unload() {
     RECORD.release();
     crate::magazine::unload();
     crate::grab::unload();
+    crate::strike::unload();
     let page = STUB.load(Ordering::Acquire);
     let orig = ORIGINAL.load(Ordering::Acquire);
     if page != 0 && orig != 0 {

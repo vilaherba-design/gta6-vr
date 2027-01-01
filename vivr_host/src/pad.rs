@@ -617,6 +617,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                 merged = crate::padmap::drive(merged, hands, real, wheel.map(|(x, _)| x.push));
                 // (0.5.40) LB and RB asked for with the right stick pressed.
                 merged.buttons |= quest.chord;
+                // (0.5.130) A hand on the middle of the wheel: the game's horn is the left stick's click.
+                if crate::fist::horn() {
+                    merged.buttons |= crate::padmap::LEFT_THUMB;
+                }
                 // On a bike the mod sends the body's lean: the stick's ahead and back are free.
                 if let Some([_, lean]) = step {
                     if i32::from(lean).abs() > i32::from(merged.ly).abs() {

@@ -209,6 +209,12 @@ static TESTING: &[Item] = &[
         "Lamps at the edge of the view no longer go off and on by themselves. May cost some smoothness."),
     flag("Hands at real size", "drawn_size", M, false,
         "The game draws the characters a little larger or smaller than their skeletons. This puts the hands right on your controllers (2 to 4 cm)."),
+    flag("Real punches", "real_punches", M, false,
+        "A fist hurts whoever it touches, where it touches them; an open hand pushes them; both fists before your face stop blows."),
+    flag("Swim with your arms", "swim_arms", M, false,
+        "In the water, push back with your hands to swim the way you look. The stick works as ever."),
+    flag("Horn on the wheel", "wheel_horn", M, false,
+        "Push the middle of the steering wheel with an open hand to sound the horn."),
 ];
 
 static PICTURE: &[Item] = &[
@@ -1254,6 +1260,9 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "break_open" => b(crate::barrels::on()),
         "gun_fingers" => b(crate::fingers::gun_poses()),
         "climb_hands" => b(crate::climb::on()),
+        "real_punches" => b(crate::strike::on()),
+        "swim_arms" => b(crate::swim::on()),
+        "wheel_horn" => b(crate::horn::on()),
         "gun_rumble" => b(crate::kick::rumble()),
         "hand_throw" => b(crate::throw::on()),
         "hand_grab" => b(crate::grab::on()),
@@ -1369,6 +1378,12 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::barrels::set_on(on);
     } else if item.key == "seated" {
         crate::lead::set_seated(v != 0.0);
+    } else if item.key == "real_punches" {
+        crate::strike::set_on(on);
+    } else if item.key == "swim_arms" {
+        crate::swim::set_on(on);
+    } else if item.key == "wheel_horn" {
+        crate::horn::set_on(on);
     } else if item.key == "climb_hands" {
         crate::climb::set_on(on);
     } else if item.key == "gun_rumble" {
