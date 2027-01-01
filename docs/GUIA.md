@@ -5,8 +5,6 @@
 Cómo activar la VR, ajustarla y jugar con el mod. Para instalarlo, mira el
 [README](https://github.com/vilaherba-design/gta6-vr#install-players) (en inglés).
 
-**Esta guía es de la versión 0.9.255, que aún no se puede descargar.** La última publicada es la 0.9.210 y algunos controles son distintos (móvil, radar, cubrirse y mapa): si tienes esa, lee [su guía](https://github.com/vilaherba-design/gta6-vr/blob/v0.9.210/docs/GUIA.md).
-
 <img src="guide/es/start.svg" alt="Cuatro pasos: conecta las gafas, abre el juego con GTA6-VR.exe, activa la VR con Num 0 y recentra con Num 5" width="900">
 
 ## Antes de empezar

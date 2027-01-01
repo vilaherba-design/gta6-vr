@@ -5,9 +5,6 @@
 How to turn VR on, set it up and play. To install the mod, see the
 [README](https://github.com/vilaherba-design/gta6-vr#install-players) or `INSTALL.txt` in the release zip.
 
-**This guide is for version 0.9.255, which is not out to download yet.** The latest release is 0.9.210, and some of its
-controls are different (phone, radar, cover, map): if you have that one, read [its own guide](https://github.com/vilaherba-design/gta6-vr/blob/v0.9.210/docs/GUIDE.md).
-
 <img src="guide/start.svg" alt="Four steps: connect the headset with Virtual Desktop, start the game with GTA6-VR.exe, turn VR on with Numpad0, look ahead and recenter with Numpad5" width="900">
 
 **In this guide:** [Turning VR on](#turning-vr-on) · [Controls](#controls) · [Weapons](#weapons) ·

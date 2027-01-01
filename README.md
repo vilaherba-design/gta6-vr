@@ -51,9 +51,7 @@ the folder `<game>\mods\viper_vr\` to `vivr\` to keep the settings saved from th
 (calibration).
 
 **How to play**, with drawings (turning VR on, controls, weapons, car, VR menu):
-[play guide](docs/GUIDE.md) · [guía en español](docs/GUIA.md). They are for 0.9.255, not released yet; for 0.9.210:
-[play guide](https://github.com/vilaherba-design/gta6-vr/blob/v0.9.210/docs/GUIDE.md) ·
-[guía en español](https://github.com/vilaherba-design/gta6-vr/blob/v0.9.210/docs/GUIA.md).
+[play guide](docs/GUIDE.md) · [guía en español](docs/GUIA.md).
 
 [<img src="docs/guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="640">](docs/GUIDE.md#controls)
 
@@ -134,7 +132,7 @@ The other Ctrl/Shift+numpad keys are developer tests (see the table at the top o
 `vivr/src/lib.rs`).
 
 Controllers (with `controllers = true` in `vivr_host.toml`): sticks, triggers (LT/RT), grips
-(LB/RB), A B X Y, menu = Start; since 0.9.255 (not released yet), right stick up = phone, pressed = radar, pressed and
+(LB/RB), A B X Y, menu = Start; right stick up = phone, pressed = radar, pressed and
 tilted = d-pad; B held = take cover (`easy_controls`). The full map is in
 the example `vivr_host.toml`.
 
