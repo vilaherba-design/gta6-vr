@@ -183,13 +183,31 @@ fn visible(m: &impl Mem, base: usize, (entries, count): (usize, usize), hash: u3
     None
 }
 
-fn shown_in(m: &impl Mem, base: usize) -> Option<bool> {
+/// The HUD's table: where it is and how many components it has.
+fn table(m: &impl Mem, base: usize) -> Option<(usize, usize)> {
     let manager = m.ptr(base + HUD_MANAGER)?;
     let entries = m.ptr(manager + 0x20)?;
     let count = usize::from(u16::from_le_bytes(m.bytes(manager + 0x28)?));
-    if !(1..=MOST_COMPONENTS).contains(&count) {
-        return None;
+    (1..=MOST_COMPONENTS)
+        .contains(&count)
+        .then_some((entries, count))
+}
+
+/// (0.9.242) Whether a shop's list of goods is shown.
+fn shop_in(m: &impl Mem, base: usize) -> Option<bool> {
+    visible(m, base, table(m, base)?, SHOP_MENU)
+}
+
+/// (0.9.242) Whether the game shows a shop's list of goods now. For the timer.
+pub fn shop() -> bool {
+    match viper_rt::hooks::game_base() {
+        0 => false,
+        base => shop_in(&Game, base) == Some(true),
     }
+}
+
+fn shown_in(m: &impl Mem, base: usize) -> Option<bool> {
+    let (entries, count) = table(m, base)?;
     let is = |hash| visible(m, base, (entries, count), hash);
     let wheel = is(QUICK_SELECT)?;
     Some(wheel && is(PAUSE_MENU) != Some(true) && is(SHOP_MENU) != Some(true))
@@ -405,6 +423,15 @@ mod tests {
         // The pause menu over it.
         m.put(wheel + 0x38, &[0, 0, 2]);
         m.put(COMP + 0x34, &0u32.to_le_bytes());
+        assert_eq!(shown_in(&m, BASE), Some(false));
+    }
+
+    #[test]
+    fn a_shops_list_is_seen_in_the_hud() {
+        let mut m = hud();
+        assert_eq!(shop_in(&m, BASE), Some(false));
+        m.put(COMP + 0x200 + 0x34, &0u32.to_le_bytes());
+        assert_eq!(shop_in(&m, BASE), Some(true));
         assert_eq!(shown_in(&m, BASE), Some(false));
     }
 

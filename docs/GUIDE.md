@@ -78,6 +78,8 @@ your head, and every new shot starts in front of you. To see them on the flat sc
 off **Picture** > **Scenes in 3D**. Shops, phone calls and the game's other cameras are seen the same way
 (`shots_3d = false` in `vivr.toml`, or the launcher's "Shops and calls in 3D", puts them back on the flat
 screen). Its zooms and the phone's own camera stay flat, and VR goes on afterwards by itself.
+In a shop's list (guns, for one) what you choose hangs in front of you: the left stick goes through the
+list, the right stick turns the thing round, and B, held, closes the list.
 
 ## Controls
 
