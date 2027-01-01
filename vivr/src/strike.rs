@@ -58,9 +58,10 @@ const ON_LIMB: f32 = 0.5;
 const CLOSED: f32 = 0.35;
 /// How big a fist is (m).
 const FIST: f32 = 0.05;
-/// The same fist hits again once it was off them this long (one that only touched them may still hit),
-/// and no sooner than this; a push.
+/// The same fist hits again once it was off them this long or drawn back this far (m) from the
+/// deepest it went (one that only touched them may still hit), and no sooner than this; a push.
 const OFF_US: u64 = 60_000;
+const DRAWN_BACK: f32 = 0.10;
 const AGAIN_US: u64 = 220_000;
 const SHOVES_US: u64 = 700_000;
 /// A blow also pushes: with this much, and with that more for each m/s (N s). An open hand at least
@@ -222,8 +223,9 @@ struct Fist {
     /// When it was last on somebody, and when it last hit (us, 0: never).
     on: u64,
     hit: u64,
-    /// It has hit since it came on them.
-    spent: bool,
+    /// It has hit since it came on them: the deepest it went since (from the player's point), the way
+    /// of that blow, and whether it was drawn back.
+    spent: Option<(Vec3, Vec3, bool)>,
 }
 
 /// Why a hand that met somebody did nothing.
@@ -246,7 +248,7 @@ impl Fist {
         n: 0,
         on: 0,
         hit: 0,
-        spent: false,
+        spent: None,
     };
 
     /// Where it is now (world, and the character's axes), or that it may not hit. How fast and
@@ -319,11 +321,19 @@ impl Fist {
             .ok_or(Missed::Nobody)?;
         // (Until 0.9.231 a fist whose first touch was no blow, slow or not yet on its way in, rested
         // from then on and never hit.)
-        self.spent &= self.on != 0 && now.saturating_sub(self.on) < OFF_US;
+        let still_on = self.on != 0 && now.saturating_sub(self.on) < OFF_US;
+        self.spent = self.spent.filter(|_| still_on).map(|(at, way, back)| {
+            let out = (at - here).dot(way);
+            (
+                if out < 0.0 { here } else { at },
+                way,
+                back || out >= DRAWN_BACK,
+            )
+        });
         self.on = now;
         // An open hand may lie on them first and push then.
         let (rests, soon) = if closed {
-            (self.spent, AGAIN_US)
+            (self.spent.is_some_and(|s| !s.2), AGAIN_US)
         } else {
             (false, SHOVES_US)
         };
@@ -349,11 +359,13 @@ impl Fist {
             return Err(Missed::Nobody);
         };
         let middle = if part == TORSO { (a + b) * 0.5 } else { a };
-        if way.dot(middle - (at - way * 0.03)) <= 0.0 {
+        // (Nor is one that went through them, on its way back.)
+        let back = self.spent.is_some_and(|s| s.1.dot(way) <= 0.0);
+        if back || way.dot(middle - (at - way * 0.03)) <= 0.0 {
             return Err(Missed::Away);
         }
         self.hit = now;
-        self.spent = true;
+        self.spent = Some((here, way * (1.0 / speed.max(0.01)), false));
         Ok(Blow {
             who: body.who,
             part,
@@ -708,6 +720,44 @@ mod tests {
             let p = Vec3::new(0.02 * (i % 2) as f32, 1.0, 1.3);
             assert!(one(&mut f, T + 40_000 * i, p, p - FEET, FEET, true).is_none());
         }
+    }
+
+    #[test]
+    fn short_jabs_that_never_leave_them_all_hit() {
+        for ms in [11u64, 33, 45] {
+            let mut f = Fist::NEW;
+            // In at 3 m/s, there for a moment, and back by 17 cm: still on them. Three in 1.2 s.
+            let hits = (0..1200 / ms)
+                .filter_map(|i| {
+                    let t = ((i * ms) % 400) as f32 / 1000.0;
+                    let y = 0.80 + (3.0 * t).min(0.17) - (1.7 * (t - 0.2)).clamp(0.0, 0.17);
+                    let p = Vec3::new(0.0, y, 1.3);
+                    one(&mut f, T + ms * 1000 * i, p, p - FEET, FEET, true)
+                })
+                .count();
+            assert!((2..=3).contains(&hits), "{ms}: {hits}");
+        }
+    }
+
+    #[test]
+    fn a_fist_that_shakes_on_them_hits_no_more() {
+        let mut f = Fist::NEW;
+        assert_eq!(swing_to(&mut f, 0.9), 1);
+        let hits = (0..40u64).filter_map(|i| {
+            let p = Vec3::new(0.0, 0.9 - 0.08 * (i % 2) as f32, 1.3);
+            one(&mut f, T + 1_000_000 + 33_000 * i, p, p - FEET, FEET, true)
+        });
+        assert!(hits.count() <= 1);
+    }
+
+    /// A fist that goes in at 4 m/s and stays there until a second is over: how often it hit.
+    fn swing_to(f: &mut Fist, end: f32) -> usize {
+        (0..31u64)
+            .filter_map(|i| {
+                let p = Vec3::new(0.0, (0.3 + 0.132 * i as f32).min(end), 1.3);
+                one(f, T + 33_000 * i, p, p - FEET, FEET, true)
+            })
+            .count()
     }
 
     #[test]

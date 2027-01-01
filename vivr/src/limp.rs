@@ -9,7 +9,7 @@
 //! numbers, and when somebody is lost. Changes: rewritten for this mod; they are taken as the grip
 //! closes (no squeeze that searches, no lift from here, and nobody who stands); only who the street
 //! has, not a mission's; a hand over them counts only below the player's hips; the hand's speed is
-//! measured here; time is the game's own clock's.
+//! measured here; time is the game's own clock's; who does not move yet is learnt sooner.
 //!
 //! All of it runs from `grab::tick`, on the home thread, after the loose things and the doors.
 
@@ -52,6 +52,13 @@ const ACROSS: f32 = 0.05;
 /// than so many m), and the most a hand pulls with (N): enough for a whole person.
 const LEARNS: f32 = 500.0;
 const LEARNS_OF: f32 = 0.5;
+/// While they do not move (m/s) and the palm is away (m), three times as soon: a whole person is off the
+/// ground in half the time (0.9.234; in the game they were 0.22 m behind over the first 4 s).
+const LEARNS_STILL: f32 = 1500.0;
+const STILL: f32 = 0.1;
+const AWAY: f32 = 0.15;
+/// From here on they should hang at the palm (s), for the log.
+const LIFTED: f32 = 1.5;
 const STRONG: f32 = 1300.0;
 /// This far behind the palm (m) for this long, the hand has lost them.
 const FAR: f32 = 1.1;
@@ -93,7 +100,12 @@ fn cap(v: Vec3, most: f32) -> Vec3 {
 fn push(way: Vec3, speed: Vec3, hand: Vec3, load: Vec3, held: f32, dt: f32) -> (Vec3, Vec3) {
     let most = SLOW + (FAST - SLOW) * (held / EASES).min(1.0);
     let wants = cap(way * SOON.min(AT_MOST / dt) + hand, most);
-    let load = cap(load + cap(way, LEARNS_OF) * (LEARNS * dt), STRONG);
+    let learns = if speed.length() < STILL && way.length() > AWAY {
+        LEARNS_STILL
+    } else {
+        LEARNS
+    };
+    let load = cap(load + cap(way, LEARNS_OF) * (learns * dt), STRONG);
     let weight = load.length();
     let kg = weight / 9.81;
     let more = wants - speed;
@@ -128,8 +140,9 @@ struct Hold {
     hand: Vec3,
     load: Vec3,
     near_us: u64,
-    /// For the log: how far behind they were (the sum, m), in how many frames.
-    behind: (f32, u32),
+    /// For the log: how far behind they were (the sum, m), in how many frames; at first, and once
+    /// they should hang there.
+    behind: [(f32, u32); 2],
 }
 
 impl Hold {
@@ -152,7 +165,7 @@ impl Hold {
             hand: ZERO,
             load: ZERO,
             near_us: now,
-            behind: (0.0, 0),
+            behind: [(0.0, 0); 2],
         })
     }
 
@@ -224,7 +237,8 @@ impl Hold {
         if !people::push_part(self.who.ptr, self.part, at, give) {
             return Err("no push");
         }
-        self.behind = (self.behind.0 + far, self.behind.1 + 1);
+        let b = &mut self.behind[usize::from(held > LIFTED)];
+        *b = (b.0 + far, b.1 + 1);
         Ok(Some(far))
     }
 }
@@ -333,13 +347,16 @@ impl Hands {
                 // SAFETY: as above.
                 unsafe { engine::set_velocity(hold.who.ptr, v) };
             }
+            let mean = |i: usize| hold.behind[i].0 / hold.behind[i].1.max(1) as f32;
             if TAKEN.load(Ordering::Relaxed) <= 20 {
                 viper::log!(
-                    "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N, {:.2} m behind the hand on average in {} frames",
+                    "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N, {:.2} m behind the hand at first ({} frames) and {:.2} then ({})",
                     flies.map_or(0.0, |v| v.length()),
                     hold.load.length(),
-                    hold.behind.0 / hold.behind.1.max(1) as f32,
-                    hold.behind.1
+                    mean(0),
+                    hold.behind[0].1,
+                    mean(1),
+                    hold.behind[1].1
                 );
             }
             return Ok((false, false));
@@ -448,6 +465,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_whole_person_is_off_the_ground_within_a_second() {
+        let (mut at, mut v, mut load, dt) = (0.0f32, 0.0f32, ZERO, 1.0 / 28.0);
+        for i in 0..28 {
+            let up = |z: f32| Vec3::new(0.0, 0.0, z);
+            let (give, l) = push(up(0.7 - at), up(v), ZERO, load, i as f32 * dt, dt);
+            load = l;
+            let was = at;
+            at = (at + (v + give.z / 60.0 - 9.81 * dt) * dt).max(0.0);
+            v = (at - was) / dt;
+        }
+        assert!(at > 0.55, "{at}");
     }
 
     #[test]
