@@ -812,6 +812,16 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             if (c.y < 0 || c.y >= int(size.y)) continue;
             float3 went = by_itself(c);
             if (went.z <= 0) continue;
+            // (0.5.124) From far above or below, only what is as tall there as the rows that are not looked at:
+            // a foot would be found from some rows and not from the ones beside them, in bands. (No `continue`
+            // here: Windows' software card then makes another picture.)
+            bool tall_there = true;
+            [branch] if (i % 13 >= 5) {
+                int tall = abs(BY[i % 13]) / 4;
+                float2 ends = float2(by_itself(int2(c.x, max(c.y - tall, 0))).z,
+                                     by_itself(int2(c.x, min(c.y + tall, int(size.y) - 1))).z);
+                if (any(ends <= 0) || any(abs(ends - went.z) > 0.4 * went.z)) tall_there = false;
+            }
             float2 its = went.xy;
             float cz = went.z;
             // (0.5.121) Between two parts of somebody, a thigh and a shin, that went each its own way: between both.
@@ -831,7 +841,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             // (What is within reach has parts at other distances: they went by their own.)
             [branch] if (cz > near_plane / 1.5) {
                 float2 part = held_part(pf, its, cz);
-                if (part.x >= 0) {
+                if (part.x >= 0 && tall_there) {
                     result[p] = show(old_sharp(part), float3(0.6, 1, 0.2));
                     return;
                 }
@@ -979,7 +989,9 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                     bool held = near_z > near_plane / 1.5;
                     float step = apart < (held && d > near_plane / 1.5 ? 12 : 1.5) ? 0.5 : 0.8;
                     // (Past the frame's border: any part of the hand or of what it holds.)
-                    if (d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
+                    // (0.5.124: not when it was found above to be no part of it, nor another thing much nearer, as a
+                    // gun's stock that the forearm's way leads to in some rows: black stripes.)
+                    if (near_z > 0 && d < near_z * 2 && d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
                         result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                         return;
                     }
