@@ -1009,7 +1009,7 @@ impl GameLink {
             | if seated { GAME_IN_VEHICLE } else { 0 }
             | if on_foot { GAME_ON_FOOT } else { 0 }
             | if on_foot && fists { GAME_FISTS } else { 0 }
-            | if on_foot && fists && strike::on() {
+            | if on_foot && fists && strike::hits(now_us) {
                 car::GAME_AT_WHEEL
             } else {
                 0
@@ -1044,7 +1044,8 @@ impl GameLink {
             | twohand::flags(now_us)
             | ride::flags(now_us)
             | wheel::flags()
-            | car::flags(now_us);
+            // (Just out of a car the wheel's word may linger: with the fists it means another thing.)
+            | if on_foot { 0 } else { car::flags(now_us) };
         let strafe = strafe
             | if car::fading(viper_rt::sys::now_us()) {
                 GAME_FADE
@@ -4099,7 +4100,10 @@ impl Frame {
             let swims = swim::on() && !ladder && pedask::SWIMMING.yes(now_us);
             if swims && cfg.arms && !vrmenu::is_open() {
                 let push = hands.and_then(|(h, head)| self.swim.step(now_us, h, head));
-                self.game.step = push.map(|y| roomstep::to_xinput([0.0, y]));
+                swim::told(hands.is_some(), push.is_some());
+                if let Some(y) = push {
+                    self.game.step = Some(roomstep::to_xinput([0.0, y]));
+                }
             } else {
                 self.swim.leave();
             }
@@ -4271,6 +4275,11 @@ impl Frame {
             return;
         };
         action::set_on_foot(t.on_foot);
+        // Before the pause below: who swims flat counts as fallen there.
+        if swim::on() && pedask::SWIMMING.yes(now_us) {
+            let hands = self.hands.read(now_us / 1000);
+            self.swim_hands = hands.zip(pose).map(|(h, p)| (h.pos, p.orient));
+        }
         match arm_pause(
             t.on_foot,
             t.armed,
@@ -4314,7 +4323,6 @@ impl Frame {
             let h = hands.as_ref()?;
             Some((h.pos[k]?[1], h.buttons[k]?.grip))
         });
-        self.swim_hands = hands.as_ref().zip(pose).map(|(h, p)| (h.pos, p.orient));
         self.left_at_wheel(now_us, t, hands, pose);
         self.horn_hands(now_us, t, hands, pose);
         if core::mem::take(&mut self.hands.just_opened) {

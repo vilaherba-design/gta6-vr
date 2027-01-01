@@ -617,16 +617,17 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
                 merged = crate::padmap::drive(merged, hands, real, wheel.map(|(x, _)| x.push));
                 // (0.5.40) LB and RB asked for with the right stick pressed.
                 merged.buttons |= quest.chord;
-                // (0.5.130) A hand on the middle of the wheel: the game's horn is the left stick's click.
-                if crate::fist::horn() {
-                    merged.buttons |= crate::padmap::LEFT_THUMB;
-                }
                 // On a bike the mod sends the body's lean: the stick's ahead and back are free.
                 if let Some([_, lean]) = step {
                     if i32::from(lean).abs() > i32::from(merged.ly).abs() {
                         merged.ly = lean;
                     }
                 }
+            }
+            // (0.5.130) A hand on the middle of the wheel: the game's horn is the left stick's click
+            // (also without `stick_drive`).
+            if !on_foot && !menu_now && !paused && !flying && crate::fist::horn() {
+                merged.buttons |= crate::padmap::LEFT_THUMB;
             }
             // (0.5.23) Fists (the mod's `GAME_FISTS`, fist.rs): the controllers' triggers are the
             // fists; a real pad's stay its own. (0.5.24) A punch is X for the game.

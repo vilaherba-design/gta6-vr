@@ -8,7 +8,7 @@
 //! carries and how long it lasts. Changes: rewritten for this mod (`no_std`, this mod's own word
 //! for "swimming", pedask.rs); a pose the host sent before is not taken for a hand that stood still.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static ON: AtomicBool = AtomicBool::new(false);
 
@@ -18,6 +18,30 @@ pub fn set_on(on: bool) {
 
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+/// For the log: strokes, and calls in the water that pushed, that did not, and without the hands.
+static STROKES: AtomicU32 = AtomicU32::new(0);
+static CALLS: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+/// One call in the water: whether the hands were known, and whether they pushed.
+pub fn told(hands: bool, pushed: bool) {
+    let i = match (hands, pushed) {
+        (_, true) => 0,
+        (true, false) => 1,
+        (false, false) => 2,
+    };
+    CALLS[i].fetch_add(1, Ordering::Relaxed);
+}
+
+/// For the log.
+pub fn note() -> alloc::string::String {
+    let [pushed, still, none] = [0, 1, 2].map(|i| CALLS[i].load(Ordering::Relaxed));
+    alloc::format!(
+        " | swim_arms {}: {} strokes; calls in the water: {pushed} pushed, {still} hands still, {none} without hands",
+        if on() { "on" } else { "off" },
+        STROKES.load(Ordering::Relaxed)
+    )
 }
 
 type V = [f32; 3];
@@ -48,8 +72,8 @@ pub struct Swim {
     back: [f32; 2],
     strokes: [bool; 2],
     speed: f32,
-    /// Strokes, for the report.
-    pub n: u32,
+    /// Strokes so far.
+    n: u32,
 }
 
 /// Where the head looks, level, in the room (OpenXR: y up, ahead is -z). Nothing when it looks
@@ -127,7 +151,10 @@ impl Swim {
                 LEAST
             };
             let strokes = self.back[k] > least;
-            self.n += u32::from(strokes && !self.strokes[k]);
+            if strokes && !self.strokes[k] {
+                self.n += 1;
+                STROKES.fetch_add(1, Ordering::Relaxed);
+            }
             self.strokes[k] = strokes;
             if strokes {
                 self.speed = (self.speed + self.back[k] * dt * GAIN).min(1.0);

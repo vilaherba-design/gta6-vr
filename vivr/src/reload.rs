@@ -444,6 +444,7 @@ pub fn note() -> alloc::string::String {
         + &crate::grab::note()
         + &crate::strike::note()
         + &crate::horn::note()
+        + &crate::swim::note()
         + &crate::door::note()
         + &crate::guide::note()
         + &crate::food::note()

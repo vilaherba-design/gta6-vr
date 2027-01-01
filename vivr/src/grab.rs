@@ -405,11 +405,13 @@ fn in_world(ped: Pose, k: usize, h: &Drawn) -> (Pose, Vec3) {
 /// Home thread: when the hands were last drawn, and where each palm was then, in the world (with the
 /// ped as it stands now) and in the ped's axes (strike.rs).
 pub fn palms(ped: usize) -> (u64, [Option<(Vec3, Vec3)>; 2]) {
+    // (The time first: hands written in between are newer than it says, and looked at again.)
+    let drawn_us = DRAWN_US.load(Ordering::Acquire);
     let drawn = DRAWN.with(|d| *d).unwrap_or([None; 2]);
     let body = pose_of(ped);
     let still: Pose = ([0.0, 0.0, 0.0, 1.0], Vec3::new(0.0, 0.0, 0.0));
     (
-        DRAWN_US.load(Ordering::Acquire),
+        drawn_us,
         [0, 1].map(|k| {
             let h = drawn[k]?;
             let (world, own) = (in_world(body, k, &h).1, in_world(still, k, &h).1);

@@ -84,6 +84,8 @@ pub struct Body {
     pub who: Who,
     /// Knocked out, dying or dead.
     pub lies: bool,
+    /// A mission or another of the game's scripts has them, not the street.
+    pub story: bool,
     pub joints: [Option<Vec3>; JOINTS],
 }
 
@@ -111,7 +113,12 @@ impl Body {
         let low = !lies
             && matches!((joints[0], joints[2]), (Some(hips), Some(head))
                 if hips.z < player.z - 0.5 && head.z - hips.z < 0.35);
-        (!carried && !low).then_some(Self { who, lies, joints })
+        (!carried && !low).then_some(Self {
+            who,
+            lies,
+            story: false,
+            joints,
+        })
     }
 
     /// The part of them that something this thick at `p` is in. The head first: its neck goes
@@ -199,7 +206,7 @@ impl Names {
         }))
     }
 
-    /// Who is near the player (nobody in a vehicle).
+    /// Who is near the player, the nearest first (nobody in a vehicle).
     pub fn around(&mut self, game: &Game<'_>, player: usize, out: &mut Vec<Body>) -> Result<()> {
         out.clear();
         // SAFETY: the live player's ped.
@@ -222,7 +229,11 @@ impl Names {
                 }
                 let lies = engine::death_state(who.ptr) != g::death_state::ALIVE;
                 if let Some(j) = self.joints(who.ptr) {
-                    out.extend(Body::new(who, j, engine::position(who.ptr), feet, lies));
+                    let body = Body::new(who, j, engine::position(who.ptr), feet, lies);
+                    out.extend(body.map(|b| Body {
+                        story: !engine::is_ambient(who.ptr),
+                        ..b
+                    }));
                 }
             }
         }

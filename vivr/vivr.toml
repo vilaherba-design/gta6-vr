@@ -146,7 +146,8 @@ drawn_size = false
 real_punches = false
 # Being tested: in the water, hands that push back swim the way you look.
 swim_arms = false
-# Being tested: an open hand pushed onto the middle of a car's steering wheel sounds the horn.
+# Being tested: an open hand pushed onto the middle of a car's steering wheel sounds the horn
+# (it is the left stick's click: in a car that has nitrous, that).
 wheel_horn = false
 # Rings that show where to take the magazine, and doors and things in reach.
 guides = true

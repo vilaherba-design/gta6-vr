@@ -189,7 +189,8 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
             } else {
                 was
             }),
-            (_, found) => found,
+            // (The first time too: at speed the two places may be a metre apart.)
+            (_, found) => found.filter(|_| speed < SLOW),
         };
     });
     Ok(())
@@ -285,7 +286,11 @@ impl Horn {
     /// the driver's own point).
     pub fn hands(&mut self, now: u64, eyes: Vec3, hands: [Option<Hand>; 2]) {
         DRIVES_US.store(now, Ordering::Relaxed);
-        let Some(w) = WHEEL.with(|w| *w).flatten().filter(|w| sane(w, eyes)) else {
+        // (Being written just now: as it was a moment ago.)
+        let Some(w) = WHEEL.with(|w| *w) else {
+            return;
+        };
+        let Some(w) = w.filter(|w| sane(w, eyes)) else {
             self.at = [At::Away; 2];
             return;
         };

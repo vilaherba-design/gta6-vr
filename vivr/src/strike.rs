@@ -2,15 +2,19 @@
 //! closed hand (its trigger) hurts who it touches, where it touches them, as much as it is fast;
 //! an open one pushes them. Both fists held up before the face let little of a blow through. The
 //! game takes a blow as damage done by the player: what they do about it, and who saw it, is its
-//! own. Without the setting, or with a host older than 0.5.130, a fast swing stays what it was: the
-//! game's own punch (the host presses X, `vivr_host/src/fist.rs`).
+//! own. Without the setting, or while this cannot hit ([`hits`]), a fast swing is what it was: the
+//! game's own punch (the host presses X, `vivr_host/src/fist.rs`). (A host older than 0.5.130
+//! presses X all the same: both hit then.)
+//!
+//! Before somebody a mission has (an opponent, the partner) the game's own punch does it too, as
+//! ever: it knows who may fall.
 //!
 //! From ARVRgold's larp-vr (GPL-3.0-or-later, github.com/ARVRgold/larp-vr, 269f0a6),
 //! `crates/larp-hle/src/strike.rs`: the speeds, what they do and where, the share of the health a
 //! fist leaves, the times between blows, the way of a fist looked at in steps, and the guard.
 //! Changes: rewritten for this mod; a hand's speed is the lesser of its speed in the world and in
 //! the character's axes (turning with the stick, or the body coming round to the head, is no
-//! blow); who a mission put there is neither knocked out nor pushed; no blades or clubs here
+//! blow); who a mission put there is left to the game's own punch; no blades or clubs here
 //! (blade.rs), and the game's own block is not pressed.
 //!
 //! The hook ([`hands`]) says whether the hands may hit and which are closed; [`tick`] (the home
@@ -118,6 +122,16 @@ pub fn hands(
     }
     HANDS.store(w, Ordering::Release);
     HANDS_US.store(now_us, Ordering::Release);
+}
+
+/// When the home thread last could hit with the hands (they are drawn and free, and nobody of a
+/// mission's is the nearest).
+static READY: AtomicU64 = AtomicU64::new(0);
+
+/// This hits for the fists now: the host is to press nothing.
+pub fn hits(now_us: u64) -> bool {
+    let at = READY.load(Ordering::Acquire);
+    on() && at != 0 && now_us.saturating_sub(at) < FRESH_US
 }
 
 /// Blows were given a moment ago.
@@ -272,6 +286,7 @@ impl Fist {
             let p = feet + from + gone * (i as f32 / steps as f32);
             around
                 .iter()
+                .filter(|b| !b.story)
                 .find_map(|b| Some((b, b.touched(p, FIST)?, p)))
         })?;
         let was_on = self.on != 0 && now.saturating_sub(self.on) < OFF_US;
@@ -311,15 +326,11 @@ impl Fist {
     }
 }
 
-/// How much of a blow the game gets, and whether it knocks them out. `most`: their full health;
-/// `story`: a mission put them there, and they stay on their feet.
-fn share(health: i32, most: i32, hurts: i32, story: bool) -> (i32, bool) {
+/// How much of a blow the game gets, and whether it knocks them out. `most`: their full health.
+fn share(health: i32, most: i32, hurts: i32) -> (i32, bool) {
     let left = (most.clamp(1, 2000) as f32 * LEFT) as i32;
     let out = hurts > 0 && health > 0 && health - hurts <= left;
-    (
-        if out { (health - left).max(0) } else { hurts },
-        out && !story,
-    )
+    (if out { (health - left).max(0) } else { hurts }, out)
 }
 
 // --- The guard -------------------------------------------------------------------------------------
@@ -476,6 +487,11 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
         s.looked_us = now;
         s.names.around(game, me.ptr, &mut s.around)?;
     }
+    if s.around.iter().find(|b| !b.lies).is_some_and(|b| b.story) {
+        READY.store(0, Ordering::Release);
+        return Ok(());
+    }
+    READY.store(now, Ordering::Release);
     for k in 0..2 {
         let Some(m) = moved[k] else { continue };
         let closed = w & (4 << k) != 0 || fights(now);
@@ -501,10 +517,9 @@ fn hurt(me: Who, blow: &Blow) -> bool {
     // SAFETY: on the home thread, live peds, and each command with its own arguments.
     unsafe {
         let ask = |c| raw::call(c, Args::new().handle(handle(who.ptr)), 1).i32();
-        let story = !engine::is_ambient(who.ptr);
         let before = ask(&g::GET_ENTITY_HEALTH);
         let most = ask(&g::GET_PED_MAX_HEALTH);
-        let (hurts, out) = share(before, most, blow.hurts, story);
+        let (hurts, out) = share(before, most, blow.hurts);
         if hurts > 0 {
             let mut a = Args::new();
             // (whom, how much, the bone (any), who did it, a switch, with what)
@@ -526,7 +541,7 @@ fn hurt(me: Who, blow: &Blow) -> bool {
         }
         let speed = blow.way.length().min(FULL * 1.2);
         let give = blow.way * ((PUSHES[0] + PUSHES[1] * speed) / blow.way.length().max(0.01));
-        let pushed = !story && who.alive() && people::shove(who.ptr, blow.at, give);
+        let pushed = who.alive() && people::shove(who.ptr, blow.at, give);
         let n = if blow.hurts > 0 {
             BLOWS.fetch_add(1, Ordering::Relaxed)
         } else {
@@ -534,13 +549,12 @@ fn hurt(me: Who, blow: &Blow) -> bool {
         };
         if n < 20 {
             viper::log!(
-                "vr strike: {} at {:.1} m/s on part {}: {hurts} of {}, health {before} of {most} now {}, knocked out {out}, pushed {pushed}{}",
+                "vr strike: {} at {:.1} m/s on part {}: {hurts} of {}, health {before} of {most} now {}, knocked out {out}, pushed {pushed}",
                 if blow.hurts > 0 { "a fist" } else { "an open hand" },
                 blow.way.length(),
                 blow.part,
                 blow.hurts,
-                ask(&g::GET_ENTITY_HEALTH),
-                if story { " (a mission's: stays up)" } else { "" }
+                ask(&g::GET_ENTITY_HEALTH)
             );
         }
     }
@@ -664,14 +678,12 @@ mod tests {
 
     #[test]
     fn fists_knock_out_and_do_not_kill() {
-        assert_eq!(share(150, 150, 45, false), (45, false));
-        assert_eq!(share(80, 150, 45, false), (20, true));
-        assert_eq!(share(50, 150, 45, false), (0, true));
+        assert_eq!(share(150, 150, 45), (45, false));
+        assert_eq!(share(80, 150, 45), (20, true));
+        assert_eq!(share(50, 150, 45), (0, true));
         // Who is dead is not knocked out, and a push is no blow.
-        assert_eq!(share(0, 150, 45, false), (45, false));
-        assert_eq!(share(20, 150, 0, false), (0, false));
-        // A mission's own people stay up with what a fist leaves.
-        assert_eq!(share(80, 150, 45, true), (20, false));
+        assert_eq!(share(0, 150, 45), (45, false));
+        assert_eq!(share(20, 150, 0), (0, false));
     }
 
     #[test]

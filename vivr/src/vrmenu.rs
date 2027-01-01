@@ -214,7 +214,7 @@ static TESTING: &[Item] = &[
     flag("Swim with your arms", "swim_arms", M, false,
         "In the water, push back with your hands to swim the way you look. The stick works as ever."),
     flag("Horn on the wheel", "wheel_horn", M, false,
-        "Push the middle of the steering wheel with an open hand to sound the horn."),
+        "Push the middle of the steering wheel with an open hand to sound the horn (as the left stick's click: nitrous in a car that has it)."),
 ];
 
 static PICTURE: &[Item] = &[
