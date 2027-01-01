@@ -2,7 +2,6 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -10,43 +9,6 @@ use std::process::{Child, Command, Stdio};
 use crate::config::{Ajustes, FLUIDO};
 use crate::estado::{motor_en, JUEGO, MOTORES};
 use crate::sistema::SIN_VENTANA;
-
-/// A text only a vodka-continued with the Quest controllers' icons has (the name it gives to one of
-/// their looks).
-const ICONOS_QUEST: &[u8] = b"platform_ques";
-
-/// Whether the program `motor` has `marca` in it.
-fn lleva(motor: &Path, marca: &[u8]) -> bool {
-    let Ok(mut f) = File::open(motor) else {
-        return false;
-    };
-    let mut trozo = vec![0u8; 1 << 20];
-    // What is kept of the piece before, for a text cut in two.
-    let mut hay = 0;
-    loop {
-        match f.read(&mut trozo[hay..]) {
-            Ok(0) | Err(_) => return false,
-            Ok(n) => {
-                let fin = hay + n;
-                if trozo[..fin].windows(marca.len()).any(|w| w == marca) {
-                    return true;
-                }
-                hay = fin.min(marca.len() - 1);
-                trozo.copy_within(fin - hay..fin, 0);
-            }
-        }
-    }
-}
-
-/// The game's button icons (`LARP_PROMPTS`): the Quest controllers' where the program has them (one
-/// without them would take the word for none at all), or else an Xbox pad's.
-fn iconos(motor: Option<&Path>) -> &'static str {
-    if motor.is_some_and(|m| lleva(m, ICONOS_QUEST)) {
-        "quest"
-    } else {
-        "xbox"
-    }
-}
 
 /// The variables for VODKA (those of play_vr_vodka.cmd plus our own mods folder).
 pub fn entorno(a: &Ajustes, mods: &Path) -> Vec<(&'static str, OsString)> {
@@ -66,7 +28,9 @@ pub fn entorno(a: &Ajustes, mods: &Path) -> Vec<(&'static str, OsString)> {
     for (k, x) in [
         ("LARP_FRAME_RATE", "60"),
         ("LARP_DS_TRIGGERS", "1"),
-        ("LARP_PROMPTS", iconos(motor_en(&a.vodka).as_deref())),
+        // The Quest controllers' icons are the mod's (`quest_icons`), so that they are the player's choice
+        // with any version of the program: its own are left at the Xbox pad's.
+        ("LARP_PROMPTS", "xbox"),
         ("LARP_TRAINER", "1"),
         // The headset controllers come in through XInput: with SDL they do nothing.
         ("LARP_SDL", "0"),
@@ -113,32 +77,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn los_iconos_son_los_que_el_motor_lleva() {
-        let d = std::env::temp_dir().join(format!("gta6vr-iconos-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let motor = d.join(MOTORES[0]);
-        assert_eq!(iconos(None), "xbox");
-        assert_eq!(iconos(Some(&motor)), "xbox");
-        // Anywhere in the file, cut in two between two reads too.
-        let mut bytes = vec![b'p'; 3 << 20];
-        std::fs::write(&motor, &bytes).unwrap();
-        assert_eq!(iconos(Some(&motor)), "xbox");
-        for en in [0, (1 << 20) - 5, (3 << 20) - ICONOS_QUEST.len()] {
-            bytes.fill(b'p');
-            bytes[en..en + ICONOS_QUEST.len()].copy_from_slice(ICONOS_QUEST);
-            std::fs::write(&motor, &bytes).unwrap();
-            assert_eq!(iconos(Some(&motor)), "quest", "{en}");
-        }
-        let a = Ajustes {
-            vodka: d.clone(),
-            ..Ajustes::default()
-        };
-        let v = entorno(&a, Path::new("m"));
-        assert!(v.iter().any(|(n, x)| *n == "LARP_PROMPTS" && x == "quest"));
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
     fn el_entorno_lleva_los_mods_aparte() {
         let mut a = Ajustes {
             vodka: r"C:\V".into(),
@@ -158,6 +96,7 @@ mod tests {
         assert_eq!(de(&a, "LARP_UPSCALER_SCALE"), "0.67");
         assert_eq!(de(&a, "LARP_DATA_DIR"), r"C:\V\data");
         assert_eq!(de(&a, "LARP_SDL"), "0");
+        assert_eq!(de(&a, "LARP_PROMPTS"), "xbox");
         for (k, x) in FLUIDO {
             let hay = |a: &Ajustes| {
                 entorno(a, Path::new("m"))

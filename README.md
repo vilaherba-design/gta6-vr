@@ -146,8 +146,10 @@ Settings: the launcher's own pages, the in-game VR menu, or the files by hand: `
 Host hotkeys (game focused): Ctrl+Alt+PageUp/PageDown frame delay, Ctrl+Alt+Left/Right image
 scale, Ctrl+Alt+Home re-center the flat screen, Ctrl+Alt+End cycle mode.
 
-Known limits: Quest button icons in the game's prompts need a patched larp that is not published
-yet (the game shows Xbox icons). Some research features (camera search, bone
+The game's prompts show an Xbox pad's buttons; with `quest_icons = true` in `vivr_host.toml` (**Quest icons**
+in the launcher) they show the Quest controllers'. New, not tried in a headset yet.
+
+Known limits: some research features (camera search, bone
 dumps) write to a `vivr_pruebas\` folder in the game folder.
 
 ## Roadmap

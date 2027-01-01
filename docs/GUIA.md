@@ -22,6 +22,7 @@ Cómo activar la VR, ajustarla y jugar con el mod. Para instalarlo, mira el
 - **Perfil:** «Máximo detalle» deja la imagen como la tengas; «Fluido (más fps)» hace que esa partida en VR se dibuje a 2880x1920 en vez de a 3840x2160. Son unos fotogramas más por segundo a cambio de un poco menos de definición en las hojas y lo lejano. No cambia tu juego sin gafas.
 - **3D normal:** una imagen para los dos ojos, con la profundidad calculada a partir de ella.
 - **3D de ojos alternos (experimental):** el juego dibuja un ojo cada vez y la profundidad es más real. Va más fluido con el complemento de PureDark, que se descarga desde el propio lanzador.
+- **Iconos Quest** (apagado al principio): los avisos del propio juego enseñan los botones de tus mandos, y cambian según vayas a pie, conduciendo, volando o nadando. No cambia nada en el juego ni en VODKA. Se aplica la próxima vez que pulses Jugar.
 - **DLSS 5:** si lo tienes encendido en VODKA, el lanzador lo apaga solo para esa partida en VR. Vuelve a encender el ajuste en cuanto el juego lo ha leído, y si algo se cierra de golpe antes, lo hace al abrir otra vez el lanzador. Para dejarlo encendido también en VR, pon `"dlss5": true` en `gta6-vr.json` con el lanzador cerrado.
 
 ### Los ajustes en el lanzador

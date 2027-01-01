@@ -31,7 +31,7 @@ steps), `fingers.rs`, `twohand.rs`, `holster.rs`, `reload.rs`, `barrels.rs` (bre
 `postfx.rs` + `sharp.rs` (picture settings), `vrmenu.rs` (in-game VR menu, VIper's menu movie in
 `assets/`), `spanish.rs` (the menu's Spanish: every new menu text needs its line there); `force.rs`, `probe.rs`, `watch.rs`, `scan.rs`, `camfind.rs`, `viewport.rs` are research
 experiments behind developer keys.
-Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo), `eyedlss.rs` (a DLSS per eye), `center.rs` (DLSS on a box in the middle), `holster.rs`, `larpui.rs` (UI panel, needs a patched larp).
+Host: `hooks.rs`, `capture.rs`, `xr.rs`, `render.rs`, `xr_input.rs` + `padmap.rs` + `pad.rs`, `shm.rs`, `depth.rs` + `dump.rs` (stereo), `eyedlss.rs` (a DLSS per eye), `center.rs` (DLSS on a box in the middle), `holster.rs`, `larpui.rs` (UI panel, needs a patched larp), `icons/` (the Quest controllers' buttons in the game's prompts, `quest_icons`).
 
 ## Build and test
 

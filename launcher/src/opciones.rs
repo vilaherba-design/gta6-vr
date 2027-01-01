@@ -268,6 +268,9 @@ pub static PAGINAS: &[Pagina] = &[
                 op(&["easy_controls", "controles_faciles"], G, SI, ON,
                     ("Controles fáciles", "Easy controls"),
                     ("Móvil: palanca derecha arriba. Radar: apretarla. Cubrirse: mantener B. Apagado, como antes.", "Phone: right stick up. Radar: press it. Cover: hold B. Off, as before.")),
+                op(&["quest_icons", "iconos_quest"], G, SI, OFF,
+                    ("Iconos de las Quest", "Quest button icons"),
+                    ("El juego enseña los botones de tus mandos en lugar de los de Xbox.", "The game shows your controllers' buttons instead of an Xbox pad's.")).al_abrir(),
                 op(&["b_bullet_time", "b_tiempo_bala"], G, SI, ON,
                     ("Tiempo bala con B", "Bullet time on B"),
                     ("A pie, el botón B activa la habilidad.", "On foot, the B button sets it off.")),
@@ -762,6 +765,14 @@ impl Deshacer {
             _ => despues,
         }
     }
+}
+
+/// The Quest icons' switch, which is on the first page too.
+pub fn iconos_quest() -> &'static Opcion {
+    todas()
+        .map(|x| x.2)
+        .find(|o| o.clave() == "quest_icons")
+        .expect("a line of PAGINAS")
 }
 
 impl Archivos {

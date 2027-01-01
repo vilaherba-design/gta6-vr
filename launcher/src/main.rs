@@ -24,6 +24,7 @@ use std::time::Duration;
 use config::{Ajustes, CALIDADES, ORDEN};
 use estado::Nivel;
 use idioma::{es, t};
+use opciones::Archivos;
 use pagina::Paginas;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -97,6 +98,8 @@ fn pintar(v: &Ventana, app: &App) {
     let puesta = ORDEN.iter().position(|c| *c == app.ajustes.calidad);
     v.set_calidad(puesta.unwrap_or(0) as i32);
     v.set_mods_de_vodka(app.ajustes.mods_de_vodka);
+    let iconos = opciones::iconos_quest();
+    v.set_iconos_quest(Archivos::abrir(&app.mods(), None).valor(iconos) != 0.0);
     v.set_tresd(app.ajustes.ojos_alternos as i32);
     v.set_perfil(app.ajustes.fluido as i32);
     v.set_listo(!falta);
@@ -239,6 +242,38 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let c = cambiar.clone();
         v.on_elegir_mods(move |si| c(&|a| a.mods_de_vodka = si));
+    }
+    {
+        let (w, app) = (v.as_weak(), app.clone());
+        v.on_elegir_iconos(move |si| {
+            let Some(v) = w.upgrade() else { return };
+            let a = app.borrow();
+            let valor = if si { 1.0 } else { 0.0 };
+            let r = Archivos::abrir(&a.mods(), None).poner(&[(opciones::iconos_quest(), valor)]);
+            v.set_mensaje(
+                match r {
+                    Err(e) => format!(
+                        "{} {e}",
+                        t(
+                            "No he podido guardar el ajuste:",
+                            "Could not save the setting:"
+                        )
+                    ),
+                    Ok(_) if si => t(
+                        "La próxima vez que juegues verás los botones de las Quest.",
+                        "Next time you play you will see the Quest buttons.",
+                    )
+                    .into(),
+                    Ok(_) => t(
+                        "La próxima vez que juegues verás los botones de Xbox.",
+                        "Next time you play you will see the Xbox buttons.",
+                    )
+                    .into(),
+                }
+                .into(),
+            );
+            pintar(&v, &a);
+        });
     }
     {
         let (c, w) = (cambiar.clone(), v.as_weak());

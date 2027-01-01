@@ -57,6 +57,7 @@ SHA-256 pinned in `pd.cpp`.
 
 The host DLL runs inside the Xbox Series emulator [larp](https://github.com/larpcity/larp) (GPL-3.0),
 but does not link to it or include any of its code.
+| Drawing other button icons into the game's icon movie and handing it over, with the addresses, and the Scaleform movie and bytecode code it needs (`vivr_host/src/icons/`; changes listed at the top of each file; the Quest's looks are ours) | [vodka-continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.5, `crates/larp-game/src/prompts.rs`, `prompts/` and `crates/larp-formats/src/gfx.rs`, `abc.rs`: a modified version of VODKA by skuza, with work of larp and Darner (tyr0nsur) | GPL-3.0-or-later |
 
 ## Projects we learned from
 
