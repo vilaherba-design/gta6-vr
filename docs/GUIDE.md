@@ -84,7 +84,7 @@ headset goes back to the flat screen by itself, and returns to VR afterwards.
 
 <img src="guide/controllers.svg" alt="What each button of the two Quest controllers does on foot" width="900">
 
-<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; right stick plus menu button for the map; left grip held for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
+<img src="guide/combos.svg" alt="Button combinations: both sticks pressed for the VR menu; right stick pressed and tilted for the d-pad and the phone; the pause menu and A for the map; left grip held for the weapon wheel; right stick plus right grip for cover; left trigger plus right grip to grab someone; the grips for the tabs of the pause menu" width="900">
 
 | Controller | In the game |
 |------------|-------------|
@@ -96,10 +96,9 @@ headset goes back to the flat screen by itself, and returns to VR afterwards.
 | B | Bullet time (the game's L3+R3); `b_bullet_time = false` in `vivr_host.toml` turns it off. No button crouches: crouch yourself |
 | Left stick click | L3 |
 | Right stick click (press and let go) | R3 |
-| Menu button (left hand) | Start (pause menu) |
+| Menu button (left hand) | Start (pause menu). The map is in there: press A on it. No other button opens it |
 | Right stick pressed in and tilted | D-pad (up: phone). The left stick goes on walking |
-| Right stick pressed in + menu button | View / Back (map) |
-| Right stick pressed in and tilted down | A touch: the radar and the bars. Held: the game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination, the menu button shows it on the map |
+| Right stick pressed in and tilted down | A touch: the radar and the bars. Held: the game's markers in the world. Each is over its place. Look at one to read about it; the right trigger sets it as the destination |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |
 | Right stick pressed in + right grip | Take cover, leave cover (RB) |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |

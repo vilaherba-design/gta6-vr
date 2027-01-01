@@ -161,7 +161,7 @@ fps_lock = "off"
 #   Right stick quick click           = R3
 #   Menu button (left hand)           = Start
 #   Right stick pressed in and tilted = d-pad (up, down, left, right)
-#   Right stick pressed + menu button = View (Back)
+#   (The pad's View has no button: the game's map opens from the pause menu.)
 #   Left grip held on foot            = LB (weapon wheel; see grip_wheel)
 #   Right stick pressed + right grip  = RB (take cover)
 #   Left trigger + right grip, unarmed = grab the person in front of you
