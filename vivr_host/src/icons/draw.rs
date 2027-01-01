@@ -449,8 +449,6 @@ fn polygon(points: &[Twips], filled: bool) -> Contour<Twips> {
 }
 
 /// A circle of eight curves, clockwise when `filled`.
-
-/// A circle of eight curves, clockwise when `filled`.
 fn circle(middle: Twips, radius: f64, filled: bool) -> Contour<Twips> {
     const CURVES: u32 = 8;
     let step = TAU / f64::from(CURVES) * if filled { 1.0 } else { -1.0 };
