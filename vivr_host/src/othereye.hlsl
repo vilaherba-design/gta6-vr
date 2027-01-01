@@ -767,7 +767,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                         if (part.x >= 0) q = part;
                         // (0.5.122) Another thing at another distance, a knee that stands still under an arm
                         // that moves: the arm's way says nothing of it. Asked below.
-                        else another = d < rim_z * 0.7 || d > rim_z * 1.5;
+                        else another = hole && (d < rim_z * 0.7 || d > rim_z * 1.5);
                     }
                     if (!another) {
                         result[p] = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
