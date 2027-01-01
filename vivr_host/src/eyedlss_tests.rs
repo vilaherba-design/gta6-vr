@@ -229,6 +229,7 @@ fn the_joined_motion_leads_to_this_eyes_last_picture() {
         })
         .collect();
 
+    let _turn = crate::render::tests::one_software_device();
     // SAFETY: Direct3D 12 calls on objects made here.
     let joined_with = |sign: f64| unsafe {
         LoadLibraryW(w!("d3d12.dll")).unwrap();

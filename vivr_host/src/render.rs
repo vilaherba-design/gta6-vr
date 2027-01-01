@@ -1858,6 +1858,15 @@ pub(crate) mod tests {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::System::LibraryLoader::LoadLibraryW;
 
+    /// Held by each test that draws on Windows' software device (WARP): with several at once its
+    /// compiler sometimes ends the process in an access violation (in `d3d10warp!FeCleanup` and
+    /// `PixelJitProgram`, about 1 run in 130 of `cargo test`; none in 669 with one at a time).
+    pub(crate) fn one_software_device() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // (A test that failed while it held it is no reason for the others to fail.)
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) unsafe fn run(
         device: &ID3D12Device,
         queue: &ID3D12CommandQueue,
@@ -2189,6 +2198,7 @@ pub(crate) mod tests {
                 })
                 .collect()
         };
+        let _turn = one_software_device();
         // SAFETY: Direct3D 12 calls on objects made here.
         unsafe {
             LoadLibraryW(w!("d3d12.dll")).unwrap();

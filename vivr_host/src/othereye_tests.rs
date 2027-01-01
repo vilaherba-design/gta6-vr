@@ -191,6 +191,7 @@ fn the_made_eye_sees_what_it_should() {
         out
     };
 
+    let _turn = crate::render::tests::one_software_device();
     // SAFETY: Direct3D 12 calls on objects made here.
     unsafe {
         LoadLibraryW(w!("d3d12.dll")).unwrap();
