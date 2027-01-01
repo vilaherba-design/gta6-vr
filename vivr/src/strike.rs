@@ -135,6 +135,23 @@ pub fn hands(
 /// mission's is the nearest).
 static READY: AtomicU64 = AtomicU64::new(0);
 
+/// A controller where it really is: when, where (the headset's space, the game's axes), and where
+/// that space's axes point in the world. The arm drawn is no longer than the character's: with it
+/// out straight the fist drawn stays where it is, and a real one goes on, comes back and hits again.
+#[derive(Clone, Copy)]
+pub struct Real {
+    pub us: u64,
+    pub at: Vec3,
+    pub axes: [Vec3; 3],
+}
+
+static REAL: Cell<[Option<Real>; 2]> = Cell::new([None; 2]);
+
+/// The hook, before [`hands`]: the controllers themselves.
+pub fn real(h: [Option<Real>; 2]) {
+    REAL.with(|r| *r = h);
+}
+
 /// This hits for the fists now: the host is to press nothing.
 pub fn hits(now_us: u64) -> bool {
     let at = READY.load(Ordering::Acquire);
@@ -221,6 +238,11 @@ const KEEPS: usize = 12;
 #[derive(Clone, Copy)]
 struct Fist {
     path: [(u64, Vec3, Vec3); KEEPS],
+    /// The controller's own way, by its own times.
+    real: [(u64, Vec3); KEEPS],
+    reals: usize,
+    /// Since the last blow: its way for the controller, and the farthest along it.
+    went: Option<(Vec3, f32)>,
     n: usize,
     /// When it was last on somebody, and when it last hit (us, 0: never).
     on: u64,
@@ -247,15 +269,63 @@ enum Missed {
 impl Fist {
     const NEW: Self = Self {
         path: [(0, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0)); KEEPS],
+        real: [(0, Vec3::new(0.0, 0.0, 0.0)); KEEPS],
+        reals: 0,
+        went: None,
         n: 0,
         on: 0,
         hit: 0,
         spent: None,
     };
 
+    /// The controller's velocity over the last moments (its own space).
+    fn really(&mut self, real: Option<Real>) -> Option<Vec3> {
+        let Some(r) = real.filter(|r| r.at.is_finite()) else {
+            self.reals = 0;
+            return None;
+        };
+        if let Some(l) = self.reals.checked_sub(1).map(|i| self.real[i]) {
+            if r.us.saturating_sub(l.0) > GAP_US || (r.at - l.1).length() > JUMP {
+                self.reals = 0;
+                self.went = None;
+            }
+        }
+        if self.reals == 0 || self.real[self.reals - 1].0 < r.us {
+            if self.reals == KEEPS {
+                self.real.copy_within(1.., 0);
+                self.reals -= 1;
+            }
+            self.real[self.reals] = (r.us, r.at);
+            self.reals += 1;
+        }
+        let before = self.real[..self.reals]
+            .iter()
+            .rev()
+            .find(|p| r.us.saturating_sub(p.0) >= OVER_US)?;
+        let way = (r.at - before.1) * (1.0e6 / r.us.saturating_sub(before.0) as f32);
+        way.is_finite().then_some(way)
+    }
+
+    /// Whether the controller was drawn back since the last blow, whatever the arm drawn did.
+    fn really_back(&mut self) -> bool {
+        let (Some((way, far)), Some(i)) = (self.went, self.reals.checked_sub(1)) else {
+            return false;
+        };
+        let along = self.real[i].1.dot(way);
+        self.went = Some((way, far.max(along)));
+        far - along >= DRAWN_BACK
+    }
+
     /// Where it is now (world, and the character's axes), or that it may not hit. How fast and
     /// where to it goes, and where it came from in this step (from the player's point).
-    fn moved(&mut self, now: u64, palm: Option<(Vec3, Vec3)>, feet: Vec3) -> Option<(Vec3, Vec3)> {
+    fn moved(
+        &mut self,
+        now: u64,
+        palm: Option<(Vec3, Vec3)>,
+        feet: Vec3,
+        real: Option<Real>,
+    ) -> Option<(Vec3, Vec3)> {
+        let really = self.really(real.filter(|_| palm.is_some()));
         let Some((world, own)) = palm else {
             self.n = 0;
             return None;
@@ -297,6 +367,13 @@ impl Fist {
         } else {
             way
         };
+        // The controller knows of no stick and no walk: what is faster there is the fist all the same.
+        let way = match (really, real) {
+            (Some(v), Some(r)) if v.length() > way.length() => {
+                r.axes[0] * v.x + r.axes[1] * v.y + r.axes[2] * v.z
+            }
+            _ => way,
+        };
         way.is_finite().then_some((way, from))
     }
 
@@ -331,6 +408,9 @@ impl Fist {
             (at, way, back || (here - at).length() >= DRAWN_BACK)
         });
         self.on = now;
+        if self.really_back() {
+            self.spent.iter_mut().for_each(|s| s.2 = true);
+        }
         // An open hand may lie on them first and push then.
         let (rests, soon) = if closed {
             (self.spent.is_some_and(|s| !s.2), AGAIN_US)
@@ -369,6 +449,14 @@ impl Fist {
         // (A push by the open hand leaves the fist it closes to free: in the game no jab after one hit.)
         if closed {
             self.spent = Some((here, way * (1.0 / speed.max(0.01)), false));
+            self.went = self.reals.checked_sub(2).and_then(|i| {
+                let (was, is) = (self.real[i].1, self.real[i + 1].1);
+                let far = (is - was).length();
+                (far > 0.005).then(|| {
+                    let way = (is - was) * (1.0 / far);
+                    (way, is.dot(way))
+                })
+            });
         }
         Ok(Blow {
             who: body.who,
@@ -538,9 +626,11 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
     }
     // SAFETY: the live player's ped.
     let feet = unsafe { engine::position(me.ptr) };
+    let real = REAL.with(|r| *r).unwrap_or([None; 2]);
     let moved = [0, 1].map(|k| {
         let palm = palms[k].filter(|_| w & (1 << k) != 0);
-        s.fists[k].moved(drawn_us, palm, feet)
+        let real = real[k].filter(|r| now.saturating_sub(r.us) < FRESH_US);
+        s.fists[k].moved(drawn_us, palm, feet, real)
     });
     let fast = moved.iter().flatten().any(|m| m.0.length() >= FAST);
     if fast || now.saturating_sub(s.looked_us) >= LOOK_US {
@@ -668,7 +758,7 @@ mod tests {
 
     /// One step of a hand at `p` (world) with the character at `feet`, turned as the world is.
     fn one(f: &mut Fist, now: u64, p: Vec3, own: Vec3, feet: Vec3, closed: bool) -> Option<Blow> {
-        let m = f.moved(now, Some((p, own)), feet)?;
+        let m = f.moved(now, Some((p, own)), feet, None)?;
         f.step(now, m, feet, &[somebody()], closed).ok()
     }
 
@@ -757,6 +847,69 @@ mod tests {
             })
             .filter(|b| b.hurts > 0)
             .count()
+    }
+
+    /// The controller at `y` ahead while the arm drawn ends at 0.95: three jabs of 30 cm in 1.2 s.
+    fn past_the_arm(ms: u64, turned: f32, real: bool) -> usize {
+        let mut f = Fist::NEW;
+        let (s, c) = (libm::sinf(turned), libm::cosf(turned));
+        // The headset's space turned from the world's: its axes as the world sees them.
+        let axes = [
+            Vec3::new(c, s, 0.0),
+            Vec3::new(-s, c, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        (0..1200 / ms)
+            .filter_map(|i| {
+                let t = ((i * ms) % 400) as f32 / 1000.0;
+                let y = 0.88 + (3.3 * t).min(0.3) - (2.5 * (t - 0.18)).clamp(0.0, 0.3);
+                let p = Vec3::new(0.0, y.min(0.95), 1.3);
+                let now = T + ms * 1000 * i;
+                let r = Real {
+                    us: now,
+                    at: Vec3::new(y * s, y * c, 0.3),
+                    axes,
+                };
+                let m = f.moved(now, Some((p, p - FEET)), FEET, real.then_some(r))?;
+                f.step(now, m, FEET, &[somebody()], true).ok()
+            })
+            .count()
+    }
+
+    #[test]
+    fn jabs_past_the_end_of_the_arm_drawn_all_hit() {
+        for ms in [11, 22, 33] {
+            // As the arm is drawn alone: what was seen in the game.
+            assert!(past_the_arm(ms, 0.0, false) <= 1);
+            for turned in [0.0, 1.0, 2.8] {
+                let n = past_the_arm(ms, turned, true);
+                assert_eq!(n, 3, "{ms} {turned}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_controller_that_goes_on_or_shakes_past_the_arm_hits_once() {
+        let mut f = Fist::NEW;
+        let axes = [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        let hits = (0..60u64).filter_map(|i| {
+            // In at 3.5 m/s past the arm's end, and there it shakes by 7 cm.
+            let y = (0.3 + 0.077 * i as f32).min(1.3) - 0.07 * (i % 2) as f32 * f32::from(i > 15);
+            let p = Vec3::new(0.0, y.min(0.95), 1.3);
+            let now = T + 22_000 * i;
+            let r = Real {
+                us: now,
+                at: Vec3::new(0.0, y, 0.3),
+                axes,
+            };
+            let m = f.moved(now, Some((p, p - FEET)), FEET, Some(r))?;
+            f.step(now, m, FEET, &[somebody()], true).ok()
+        });
+        assert_eq!(hits.count(), 1);
     }
 
     #[test]

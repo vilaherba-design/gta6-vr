@@ -4578,6 +4578,15 @@ impl Frame {
             }
             if strike::on() {
                 let trigger = h.buttons.map(|b| b.map_or(0.0, |b| b.trigger));
+                let axes = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]].map(&world);
+                strike::real([0, 1].map(|k| {
+                    let at = xr_to_game(h.pos[k]?);
+                    Some(strike::Real {
+                        us: now_us,
+                        at,
+                        axes,
+                    })
+                }));
                 strike::hands(now_us, may_hit, trigger, from_eyes, self.look);
             }
             // The eye at a rifle's scope (scope.rs): only with a host that can show it.
