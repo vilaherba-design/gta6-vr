@@ -1,12 +1,12 @@
 //! Who is walked into staggers (`people_stagger`, being tested): a passer-by the player meets
-//! faster than at a stroll is pushed away, as much as both were fast, and the hands feel it. The
+//! faster than at a stroll is pushed away, as much as both were fast, and empty hands feel it. The
 //! game only stops the two there. Whether they catch themselves or fall is the game's.
 //!
 //! From ARVRgold's larp-vr (GPL-3.0-or-later, github.com/ARVRgold/larp-vr, 269f0a6),
 //! `crates/larp-hle/src/bump.rs`: how near is touching, that the fastest they came together in the
 //! last moments counts, from which speed on, how big the push is and where, and how long they are
 //! left alone after it. Changes: rewritten for this mod; who a mission has is left alone, and who
-//! sits in a vehicle; the hook says when the player is on foot with nothing else going on.
+//! sits in a vehicle; a hand that drags somebody does not stop it; the hook says when the player is on foot with nothing else going on.
 //!
 //! The hook ([`may`]) says whether it may be; [`tick`] (the home thread) does the rest.
 
@@ -60,11 +60,13 @@ const FRESH_US: u64 = 250_000;
 const MOST: usize = 8;
 const KEEPS: usize = 13;
 
-/// When the hook last said it may be.
+/// When the hook last said it may be, and whether the hands are empty.
 static MAY_US: AtomicU64 = AtomicU64::new(0);
+static EMPTY: AtomicBool = AtomicBool::new(false);
 
-/// The hook: whether the player is on foot with nothing else going on.
-pub fn may(now_us: u64, yes: bool) {
+/// The hook: whether the player is on foot with nothing else going on, and with empty hands.
+pub fn may(now_us: u64, yes: bool, empty: bool) {
+    EMPTY.store(empty, Ordering::Relaxed);
     MAY_US.store(if yes { now_us } else { 0 }, Ordering::Release);
 }
 
@@ -212,7 +214,10 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
         let pushed = unsafe { people::shove(who.ptr, at + Vec3::new(0.0, 0.0, CHEST), give) };
         if pushed {
             MOVED.fetch_add(1, Ordering::Relaxed);
-            crate::strike::felt(now);
+            // (The host keeps a grip that closes in that moment from the game: not with a gun out.)
+            if EMPTY.load(Ordering::Relaxed) {
+                crate::strike::felt(now);
+            }
         }
         if BUMPS.fetch_add(1, Ordering::Relaxed) < 20 {
             viper::log!(

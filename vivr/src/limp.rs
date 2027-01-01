@@ -9,7 +9,7 @@
 //! numbers, and when somebody is lost. Changes: rewritten for this mod; they are taken as the grip
 //! closes (no squeeze that searches, no lift from here, and nobody who stands); only who the street
 //! has, not a mission's; a hand over them counts only below the player's hips; the hand's speed is
-//! measured here.
+//! measured here; time is the game's own clock's.
 //!
 //! All of it runs from `grab::tick`, on the home thread, after the loose things and the doors.
 
@@ -63,7 +63,8 @@ const DT: [f32; 2] = [0.002, 0.05];
 /// How soon the hand's measured speed follows (s).
 const HAND_IN: f32 = 0.04;
 
-/// Let go of at least this fast (m/s) they fly, with this much of the hand's speed, at most that.
+/// Let go of where a loose thing would fly at least this fast (m/s; grab.rs, `flight`) they fly, with
+/// this much of that, at most so fast.
 const SWING: f32 = 1.8;
 const THROWN: f32 = 0.6;
 const MOST: f32 = 6.0;
@@ -107,9 +108,9 @@ fn push(way: Vec3, speed: Vec3, hand: Vec3, load: Vec3, held: f32, dt: f32) -> (
 }
 
 /// How somebody let go of flies on.
-fn thrown(hand: Vec3) -> Option<Vec3> {
-    let s = hand.length();
-    (s.is_finite() && s >= SWING).then(|| hand * ((s * THROWN).min(MOST) / s))
+fn thrown(flung: Vec3) -> Option<Vec3> {
+    let s = flung.length();
+    (s.is_finite() && s >= SWING).then(|| flung * ((s * THROWN).min(MOST) / s))
 }
 
 /// One hand's hold of somebody.
@@ -120,8 +121,9 @@ struct Hold {
     /// The part, and where on it (along its axes) the hand has it.
     part: u32,
     on: Vec3,
-    /// When it last moved, where that place was then, and the palm.
-    was: Option<(u64, Vec3, Vec3)>,
+    /// When it was last looked at (us, and the game's own clock, ms), where that place was then, and
+    /// the palm.
+    was: Option<(u64, u32, Vec3, Vec3)>,
     /// The hand's speed.
     hand: Vec3,
     load: Vec3,
@@ -151,6 +153,11 @@ impl Hold {
         })
     }
 
+    /// Nobody was near the palm for too long.
+    fn is_lost(&self, now: u64) -> bool {
+        now.saturating_sub(self.near_us) > LOST_US
+    }
+
     /// Once a frame. How far behind the palm they are, or why they are lost.
     ///
     /// # Safety
@@ -160,34 +167,52 @@ impl Hold {
         palm: Vec3,
         now: u64,
     ) -> core::result::Result<Option<f32>, &'static str> {
-        let lost = now.saturating_sub(self.near_us) > LOST_US;
+        // The body moves by the game's clock, which stands still in its menus and is slow with the
+        // weapon wheel open: a push for time that did not pass there would throw them.
+        let clock = match crate::synced::clock_ms() {
+            0 => (now / 1000) as u32,
+            ms => ms,
+        };
+        if self.was.is_some_and(|w| w.1 == clock) {
+            return Ok(None);
+        }
         // The game may have them come to rest in its own way for a moment.
         let Some(only_now) = people::go_limp(self.who.ptr) else {
             self.was = None;
-            return if lost { Err("not limp") } else { Ok(None) };
+            return if self.is_lost(now) {
+                Err("not limp")
+            } else {
+                Ok(None)
+            };
         };
+        if only_now {
+            RESTED.fetch_add(1, Ordering::Relaxed);
+        }
         let (place, axes) = people::part(self.who.ptr, self.part).ok_or("no such part")?;
         let at = place + axes[0] * self.on.x + axes[1] * self.on.y + axes[2] * self.on.z;
-        let Some((when, at_was, palm_was)) = self.was.filter(|_| !only_now) else {
-            self.was = Some((now, at, palm));
+        let Some((when, ms, at_was, palm_was)) = self
+            .was
+            .replace((now, clock, at, palm))
+            .filter(|_| !only_now)
+        else {
             return Ok(None);
         };
-        let dt = now.saturating_sub(when) as f32 / 1.0e6;
-        if dt < DT[0] {
+        let real = now.saturating_sub(when) as f32 / 1.0e6;
+        let dt = clock.wrapping_sub(ms) as f32 / 1000.0;
+        if !(DT[0]..1.0).contains(&dt) || real < DT[0] {
             return Ok(None);
         }
-        self.was = Some((now, at, palm));
-        // (What it did over the whole time; the push is for the next frame, no longer than that.)
+        // (What they did over the whole time; the push is for the next frame, no longer than that.)
         let speed = (at - at_was) * (1.0 / dt);
-        let hand = cap((palm - palm_was) * (1.0 / dt), FAST);
-        self.hand = self.hand + (hand - self.hand) * (dt / (dt + HAND_IN));
+        let hand = cap((palm - palm_was) * (1.0 / real), FAST);
+        self.hand = self.hand + (hand - self.hand) * (real / (real + HAND_IN));
         let dt = dt.min(DT[1]);
         let way = palm - at;
         let far = way.length();
         if far < FAR {
             self.near_us = now;
         }
-        if !far.is_finite() || lost {
+        if !far.is_finite() || self.is_lost(now) {
             return Err("too far away");
         }
         let held = now.saturating_sub(self.since_us) as f32 / 1.0e6;
@@ -198,6 +223,17 @@ impl Hold {
         }
         Ok(Some(far))
     }
+}
+
+/// What a hand does now: whether it is free for this at all, its grip (closed, and closed just
+/// now), where its palm is if it is drawn, and how a loose thing would fly as it last opened.
+#[derive(Clone, Copy)]
+pub struct Does {
+    pub can: bool,
+    pub closed: bool,
+    pub pressed: bool,
+    pub palm: Option<Vec3>,
+    pub flung: Vec3,
 }
 
 pub struct Hands {
@@ -214,6 +250,8 @@ static TAKEN: AtomicU32 = AtomicU32::new(0);
 static FLOWN: AtomicU32 = AtomicU32::new(0);
 static LOST: AtomicU32 = AtomicU32::new(0);
 static REFUSED: AtomicU32 = AtomicU32::new(0);
+/// How often the game had laid them to rest and they were made limp again.
+static RESTED: AtomicU32 = AtomicU32::new(0);
 /// How far behind the hands they were: the sum (mm) and how many frames, and the most (mm).
 static BEHIND: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 
@@ -238,66 +276,71 @@ impl Hands {
         self.near = [false; 2];
     }
 
-    /// A hand, once a frame. `palm`: where it is, if it is free for this; `closed`, `pressed`: its
-    /// grip; `swung`: how fast it went as that last opened. Whether somebody is in reach of it, and
-    /// whether it has them.
-    #[allow(clippy::too_many_arguments)]
+    /// A hand, once a frame. Whether somebody is in reach of it, and whether it has them.
     pub fn step(
         &mut self,
         game: &Game<'_>,
         k: usize,
         now: u64,
         me: usize,
-        palm: Option<Vec3>,
-        (closed, pressed): (bool, bool),
-        swung: Vec3,
+        h: Does,
     ) -> Result<(bool, bool)> {
         if let Some(mut hold) = self.hold[k] {
             self.near[k] = false;
             self.had_us[k] = now;
             // SAFETY: asked only of a live ped, on the home thread.
             let lies = hold.who.alive() && unsafe { people::is_out(hold.who.ptr) };
-            match palm.filter(|_| on() && lies) {
-                Some(palm) if closed => {
+            let may = on() && lies && h.can;
+            if may && h.closed {
+                let went = match h.palm {
                     // SAFETY: as above.
-                    match unsafe { hold.step(palm, now) } {
-                        Ok(far) => {
-                            if let Some(far) = far {
-                                let mm = (far * 1000.0) as u32;
-                                BEHIND[0].fetch_add(mm, Ordering::Relaxed);
-                                BEHIND[1].fetch_add(1, Ordering::Relaxed);
-                                BEHIND[2].fetch_max(mm, Ordering::Relaxed);
-                            }
-                            self.hold[k] = Some(hold);
+                    Some(palm) => unsafe { hold.step(palm, now) },
+                    // The controller is out of sight for a moment.
+                    None => {
+                        hold.was = None;
+                        if hold.is_lost(now) {
+                            Err("the hand is gone")
+                        } else {
+                            Ok(None)
                         }
-                        Err(why) => {
-                            self.hold[k] = None;
-                            if LOST.fetch_add(1, Ordering::Relaxed) < 20 {
-                                viper::log!("vr limp: hand {k} lost them: {why}");
-                            }
+                    }
+                };
+                self.hold[k] = went.is_ok().then_some(hold);
+                match went {
+                    Ok(Some(far)) => {
+                        let mm = (far * 1000.0) as u32;
+                        BEHIND[0].fetch_add(mm, Ordering::Relaxed);
+                        BEHIND[1].fetch_add(1, Ordering::Relaxed);
+                        BEHIND[2].fetch_max(mm, Ordering::Relaxed);
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        if LOST.fetch_add(1, Ordering::Relaxed) < 20 {
+                            viper::log!("vr limp: hand {k} lost them: {why}");
                         }
                     }
                 }
-                free => {
-                    self.hold[k] = None;
-                    let flies = free.and(thrown(swung));
-                    if let Some(v) = flies {
-                        FLOWN.fetch_add(1, Ordering::Relaxed);
-                        // SAFETY: as above.
-                        unsafe { engine::set_velocity(hold.who.ptr, v) };
-                    }
-                    if TAKEN.load(Ordering::Relaxed) <= 20 {
-                        viper::log!(
-                            "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N",
-                            flies.map_or(0.0, |v| v.length()),
-                            hold.load.length()
-                        );
-                    }
-                }
+                return Ok((false, self.hold[k].is_some()));
             }
-            return Ok((false, self.hold[k].is_some()));
+            self.hold[k] = None;
+            let flies = thrown(h.flung).filter(|_| may);
+            if let Some(v) = flies {
+                FLOWN.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: as above.
+                unsafe { engine::set_velocity(hold.who.ptr, v) };
+            }
+            if TAKEN.load(Ordering::Relaxed) <= 20 {
+                viper::log!(
+                    "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N",
+                    flies.map_or(0.0, |v| v.length()),
+                    hold.load.length()
+                );
+            }
+            return Ok((false, false));
         }
-        let Some(palm) = palm.filter(|_| on()) else {
+        let (closed, pressed) = (h.closed, h.pressed);
+        // (Asked last: it looks at the game's code.)
+        let Some(palm) = h.palm.filter(|_| on() && h.can && people::can_limp()) else {
             self.near[k] = false;
             return Ok((false, false));
         };
@@ -335,12 +378,15 @@ impl Hands {
         if pressed {
             // SAFETY: a live ped, on the home thread.
             self.hold[k] = unsafe { Hold::new(who, at, now) };
-            let n = TAKEN.fetch_add(1, Ordering::Relaxed);
-            if n < 20 {
-                viper::log!(
-                    "vr limp: hand {k} takes somebody, {far:.2} m from the palm: part {:?}",
-                    self.hold[k].map(|h| h.part)
-                );
+            if let Some(h) = &self.hold[k] {
+                if TAKEN.fetch_add(1, Ordering::Relaxed) < 20 {
+                    viper::log!(
+                        "vr limp: hand {k} takes somebody, {far:.2} m from the palm, by part {}",
+                        h.part
+                    );
+                }
+            } else if REFUSED.fetch_add(1, Ordering::Relaxed) < 6 {
+                viper::log!("vr limp: hand {k} on somebody the game does not let go limp");
             }
         }
         Ok((self.near[k], self.hold[k].is_some()))
@@ -351,11 +397,12 @@ impl Hands {
 pub fn note() -> String {
     let [sum, n, most] = [0, 1, 2].map(|i| BEHIND[i].load(Ordering::Relaxed));
     alloc::format!(
-        " | hand_people {}: {} taken, {} let go in a swing, {} lost, {:.2} m behind the hand on average and {:.2} at most ({n} frames)",
+        " | hand_people {}: {} taken, {} let go in a swing, {} lost, {} times limp again, {:.2} m behind the hand on average and {:.2} at most ({n} frames)",
         if on() { "on" } else { "off" },
         TAKEN.load(Ordering::Relaxed),
         FLOWN.load(Ordering::Relaxed),
         LOST.load(Ordering::Relaxed),
+        RESTED.load(Ordering::Relaxed),
         sum as f32 / 1000.0 / n.max(1) as f32,
         most as f32 / 1000.0
     )

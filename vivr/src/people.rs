@@ -12,6 +12,7 @@
 //! mission put there is told apart.
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use viper::{EntityKind, Game, Result};
 use viper_rt::command::{self as raw, Args};
@@ -317,6 +318,19 @@ fn there(f: (usize, [u8; 8])) -> Option<usize> {
     let at = viper_rt::link::game_base() + f.0;
     // SAFETY: only read, where it can be.
     (unsafe { get::<[u8; 8]>(at) } == Some(f.1)).then_some(at)
+}
+
+/// The functions that make somebody limp are where they were (looked at once).
+pub fn can_limp() -> bool {
+    static KNOWN: AtomicU32 = AtomicU32::new(0);
+    if KNOWN.load(Ordering::Relaxed) == 0 {
+        let ok = there(LIMP_OF).is_some() && there(GO_LIMP).is_some();
+        KNOWN.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+        if !ok {
+            viper::log!("vr people: the game's limp bodies are not where they were: none is moved");
+        }
+    }
+    KNOWN.load(Ordering::Relaxed) == 1
 }
 
 /// Makes sure somebody's body is limp: what they do about it is the game's (they find their feet

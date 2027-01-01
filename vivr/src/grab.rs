@@ -567,12 +567,13 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
             Hand::Pushed(t, at, from, was_frozen) if alive(t) => {
                 let here = pose_of(t.ptr).1;
                 if (here - from).length() > MOVED {
+                    // What stood on it does not stay in the air, whether the hand has it or not.
+                    if let Some(room) = was_frozen {
+                        let _ = topple(g, s, t, room);
+                    }
                     match hand.filter(|_| closed) {
                         Some((bone, (h, palm))) => {
                             let sits = take(s, ped, t, bone, h, palm);
-                            if let (Some(room), Some(_)) = (was_frozen, sits) {
-                                topple(g, s, t, room)?;
-                            }
                             sits.map_or(Hand::Empty, |sits| Hand::Held(t, sits))
                         }
                         None => Hand::Empty,
@@ -611,7 +612,12 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
         if !matches!(s.hand[k], Hand::Held(..)) {
             s.mine[k] = None;
         }
-        if on() && matches!(s.hand[k], Hand::Empty) {
+        // (Somebody in it: limp.rs.)
+        let has_one = s.limp.holds(k);
+        if has_one {
+            s.near[k] = None;
+        }
+        if on() && matches!(s.hand[k], Hand::Empty) && !has_one {
             // What is in reach, looked for about ten times a second (the timer runs once a frame), a hand at a time.
             if (s.n as usize + 2 * k) % 4 == 0 || (pressed && s.near[k].is_none()) {
                 s.near[k] = match hand.filter(|_| can && !closed || pressed) {
@@ -629,10 +635,16 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
                 if was_frozen.is_some() {
                     freeze(t, false);
                     if FREED.fetch_add(1, Ordering::Relaxed) < 20 {
-                        // SAFETY: a live object.
-                        let street = unsafe { engine::is_ambient(t.ptr) };
+                        // SAFETY: a live entity; the function gives the script that owns it, or 0.
+                        let script = unsafe {
+                            let of: extern "C" fn(usize) -> usize =
+                                core::mem::transmute(viper_rt::link::game_addr(
+                                    viper_rt::layout::game::ENTITY_SCRIPT_OWNER.rva,
+                                ));
+                            of(t.ptr) != 0
+                        };
                         viper::log!(
-                            "vr grab: {model:#018x} was frozen: freed (no script's own: {street})"
+                            "vr grab: {model:#018x} was frozen: freed (a script's own: {script})"
                         );
                     }
                 }
@@ -660,14 +672,23 @@ fn step(g: &Game<'_>, s: &mut Store) -> Result<()> {
         // A door, if there is nothing loose to take.
         let empty = matches!(s.hand[k], Hand::Empty) && s.near[k].is_none();
         let palm = hand.filter(|_| can && empty).map(|h| (h.1).1);
-        let at_door = palm.filter(|_| !s.limp.holds(k));
+        let at_door = palm.filter(|_| !has_one);
         let door = crate::door::step(g, s, k, now, at_door, closed, pressed)?;
-        // And somebody who lies there, if there is neither.
-        let palm = palm.filter(|_| !(door.0 || door.1));
-        let swung = SWUNG.with(|v| v[k]).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
-        let limp = s
-            .limp
-            .step(g, k, now, ped, palm, (closed, pressed), swung)?;
+        // And somebody who lies there, if there is neither. With a gun in the right hand the left one
+        // is for its magazines: it takes nobody then.
+        let gun = k == 0 && f32::from_bits(GRIP[1].load(Ordering::Acquire)) < 0.0;
+        let does = crate::limp::Does {
+            can,
+            closed,
+            pressed,
+            palm: if has_one {
+                hand.map(|h| (h.1).1)
+            } else {
+                palm.filter(|_| !(door.0 || door.1 || gun))
+            },
+            flung: flight(SWUNG.with(|v| v[k]).unwrap_or(Vec3::new(0.0, 0.0, 0.0))),
+        };
+        let limp = s.limp.step(g, k, now, ped, does)?;
         state |= u32::from(limp.0) << k | u32::from(limp.1) << (k + 2);
         state |= u32::from(door.0) << k | u32::from(door.1) << (k + 2);
         state |= u32::from(can && s.near[k].is_some()) << k;

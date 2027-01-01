@@ -150,7 +150,7 @@ hand_people = false
 # Being tested: a passer-by you walk or run into is pushed away, as much as you were fast.
 people_stagger = false
 # Being tested: hands also take the small things a shop keeps fixed on its shelves, and what stands
-# on them comes down. It needs `hand_grab = true`.
+# on them comes down. It needs `hand_grab = true`. Small things a mission keeps fixed count too.
 shelf_goods = false
 # Being tested: in the water, hands that push back swim the way you look.
 swim_arms = false

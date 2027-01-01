@@ -4114,7 +4114,7 @@ impl Frame {
                 let fallen = self.follower.fallen(ARMS_FALL_STREAK);
                 let free = t.on_foot && !fallen && !ladder && !swims && !scene::live();
                 let free = free && pedask::ROAMING.yes(now_us) && !vrmenu::is_open();
-                bump::may(now_us, free);
+                bump::may(now_us, free, !t.armed);
             }
         }
         let seated = self
