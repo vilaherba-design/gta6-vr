@@ -128,6 +128,8 @@ struct Hold {
     hand: Vec3,
     load: Vec3,
     near_us: u64,
+    /// For the log: how far behind they were (the sum, m), in how many frames.
+    behind: (f32, u32),
 }
 
 impl Hold {
@@ -150,6 +152,7 @@ impl Hold {
             hand: ZERO,
             load: ZERO,
             near_us: now,
+            behind: (0.0, 0),
         })
     }
 
@@ -221,6 +224,7 @@ impl Hold {
         if !people::push_part(self.who.ptr, self.part, at, give) {
             return Err("no push");
         }
+        self.behind = (self.behind.0 + far, self.behind.1 + 1);
         Ok(Some(far))
     }
 }
@@ -331,9 +335,11 @@ impl Hands {
             }
             if TAKEN.load(Ordering::Relaxed) <= 20 {
                 viper::log!(
-                    "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N",
+                    "vr limp: hand {k} lets go of them (still out {lies}), at {:.1} m/s, a load of {:.0} N, {:.2} m behind the hand on average in {} frames",
                     flies.map_or(0.0, |v| v.length()),
-                    hold.load.length()
+                    hold.load.length(),
+                    hold.behind.0 / hold.behind.1.max(1) as f32,
+                    hold.behind.1
                 );
             }
             return Ok((false, false));

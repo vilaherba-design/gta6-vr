@@ -58,7 +58,8 @@ const ON_LIMB: f32 = 0.5;
 const CLOSED: f32 = 0.35;
 /// How big a fist is (m).
 const FIST: f32 = 0.05;
-/// The same fist hits again once it was off them this long, and no sooner than this; a push.
+/// The same fist hits again once it was off them this long (one that only touched them may still hit),
+/// and no sooner than this; a push.
 const OFF_US: u64 = 60_000;
 const AGAIN_US: u64 = 220_000;
 const SHOVES_US: u64 = 700_000;
@@ -103,6 +104,8 @@ static HANDS_US: AtomicU64 = AtomicU64::new(0);
 /// When each hand last felt something, and the last blow.
 static FELT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static LAST: AtomicU64 = AtomicU64::new(0);
+/// The triggers as last seen (f32 bits), for the log.
+static TRIGGER: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
 /// The hook, each call with the hands: which may hit, their triggers, and where they are from the
 /// eyes (world) with the way the eyes look.
@@ -115,6 +118,7 @@ pub fn hands(
 ) {
     let mut w = 0;
     for k in 0..2 {
+        TRIGGER[k].store(trigger[k].to_bits(), Ordering::Relaxed);
         w |= u32::from(may[k]) << k | u32::from(trigger[k] > CLOSED) << (k + 2);
     }
     if may == [true; 2] && covered(look, from_eyes) {
@@ -218,6 +222,22 @@ struct Fist {
     /// When it was last on somebody, and when it last hit (us, 0: never).
     on: u64,
     hit: u64,
+    /// It has hit since it came on them.
+    spent: bool,
+}
+
+/// Why a hand that met somebody did nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Missed {
+    /// It met nobody.
+    Nobody,
+    /// It has hit them and is still on them.
+    Rests,
+    Soon,
+    Slow,
+    /// An open hand on a limb or a head.
+    NotBody,
+    Away,
 }
 
 impl Fist {
@@ -226,6 +246,7 @@ impl Fist {
         n: 0,
         on: 0,
         hit: 0,
+        spent: false,
     };
 
     /// Where it is now (world, and the character's axes), or that it may not hit. How fast and
@@ -283,44 +304,57 @@ impl Fist {
         feet: Vec3,
         around: &[Body],
         closed: bool,
-    ) -> Option<Blow> {
-        let here = self.path[self.n.checked_sub(1)?].1;
+    ) -> core::result::Result<Blow, Missed> {
+        let here = self.path[self.n.checked_sub(1).ok_or(Missed::Nobody)?].1;
         let gone = here - from;
         let steps = (libm::ceilf(gone.length() / STEP) as usize).clamp(1, STEPS);
-        let (body, part, at) = (1..=steps).find_map(|i| {
-            let p = feet + from + gone * (i as f32 / steps as f32);
-            around
-                .iter()
-                .filter(|b| !b.story)
-                .find_map(|b| Some((b, b.touched(p, FIST)?, p)))
-        })?;
-        let was_on = self.on != 0 && now.saturating_sub(self.on) < OFF_US;
+        let (body, part, at) = (1..=steps)
+            .find_map(|i| {
+                let p = feet + from + gone * (i as f32 / steps as f32);
+                around
+                    .iter()
+                    .filter(|b| !b.story)
+                    .find_map(|b| Some((b, b.touched(p, FIST)?, p)))
+            })
+            .ok_or(Missed::Nobody)?;
+        // (Until 0.9.231 a fist whose first touch was no blow, slow or not yet on its way in, rested
+        // from then on and never hit.)
+        self.spent &= self.on != 0 && now.saturating_sub(self.on) < OFF_US;
         self.on = now;
         // An open hand may lie on them first and push then.
         let (rests, soon) = if closed {
-            (was_on, AGAIN_US)
+            (self.spent, AGAIN_US)
         } else {
             (false, SHOVES_US)
         };
-        if rests || self.hit != 0 && now.saturating_sub(self.hit) < soon {
-            return None;
+        if rests {
+            return Err(Missed::Rests);
+        }
+        if self.hit != 0 && now.saturating_sub(self.hit) < soon {
+            return Err(Missed::Soon);
         }
         let speed = way.length();
         let hurts = if closed {
-            strength(speed, part)?
-        } else if speed >= SHOVE && part == TORSO {
-            0
+            strength(speed, part).ok_or(Missed::Slow)?
+        } else if speed < SHOVE {
+            return Err(Missed::Slow);
+        } else if part != TORSO {
+            return Err(Missed::NotBody);
         } else {
-            return None;
+            0
         };
         // Away from them is no blow.
-        let (a, b) = (body.joints[PARTS[part].0]?, body.joints[PARTS[part].1]?);
+        let ends = (body.joints[PARTS[part].0], body.joints[PARTS[part].1]);
+        let (Some(a), Some(b)) = ends else {
+            return Err(Missed::Nobody);
+        };
         let middle = if part == TORSO { (a + b) * 0.5 } else { a };
         if way.dot(middle - (at - way * 0.03)) <= 0.0 {
-            return None;
+            return Err(Missed::Away);
         }
         self.hit = now;
-        Some(Blow {
+        self.spent = true;
+        Ok(Blow {
             who: body.who,
             part,
             at,
@@ -437,6 +471,7 @@ static BLOWS: AtomicU32 = AtomicU32::new(0);
 static OUT: AtomicU32 = AtomicU32::new(0);
 static PUSHED: AtomicU32 = AtomicU32::new(0);
 static GUARDS: AtomicU32 = AtomicU32::new(0);
+static MISSED: AtomicU32 = AtomicU32::new(0);
 /// A guard is up (to take down once the setting is off).
 static GUARDED: AtomicBool = AtomicBool::new(false);
 
@@ -500,10 +535,24 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
     for k in 0..2 {
         let Some(m) = moved[k] else { continue };
         let closed = w & (4 << k) != 0 || fights(now);
-        let Some(blow) = s.fists[k].step(drawn_us, m, feet, &s.around, closed) else {
-            continue;
+        let blow = match s.fists[k].step(drawn_us, m, feet, &s.around, closed) {
+            Ok(blow) => blow,
+            Err(why) => {
+                // A fast hand on somebody that did nothing: for the tests.
+                if why != Missed::Nobody
+                    && m.0.length() >= FAST
+                    && MISSED.fetch_add(1, Ordering::Relaxed) < 20
+                {
+                    viper::log!(
+                        "vr strike: hand {k} (closed {closed}, trigger {:.2}) on somebody at {:.1} m/s, no blow: {why:?}",
+                        f32::from_bits(TRIGGER[k].load(Ordering::Relaxed)),
+                        m.0.length()
+                    );
+                }
+                continue;
+            }
         };
-        if hurt(me, &blow) {
+        if hurt(me, k, &blow) {
             FELT[k].store(now, Ordering::Relaxed);
             if closed {
                 LAST.store(now, Ordering::Relaxed);
@@ -514,7 +563,7 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
 }
 
 /// The game is told of a blow. Whether there was one.
-fn hurt(me: Who, blow: &Blow) -> bool {
+fn hurt(me: Who, k: usize, blow: &Blow) -> bool {
     let who = blow.who;
     if !who.alive() || !me.alive() {
         return false;
@@ -554,8 +603,9 @@ fn hurt(me: Who, blow: &Blow) -> bool {
         };
         if n < 20 {
             viper::log!(
-                "vr strike: {} at {:.1} m/s on part {}: {hurts} of {}, health {before} of {most} now {}, knocked out {out}, pushed {pushed}",
+                "vr strike: {} (hand {k}, trigger {:.2}) at {:.1} m/s on part {}: {hurts} of {}, health {before} of {most} now {}, knocked out {out}, pushed {pushed}",
                 if blow.hurts > 0 { "a fist" } else { "an open hand" },
+                f32::from_bits(TRIGGER[k].load(Ordering::Relaxed)),
                 blow.way.length(),
                 blow.part,
                 blow.hurts,
@@ -599,7 +649,7 @@ mod tests {
     /// One step of a hand at `p` (world) with the character at `feet`, turned as the world is.
     fn one(f: &mut Fist, now: u64, p: Vec3, own: Vec3, feet: Vec3, closed: bool) -> Option<Blow> {
         let m = f.moved(now, Some((p, own)), feet)?;
-        f.step(now, m, feet, &[somebody()], closed)
+        f.step(now, m, feet, &[somebody()], closed).ok()
     }
 
     /// A hand that goes ahead at this speed (m/s) and height, a step each `ms`, there and back.
@@ -639,6 +689,25 @@ mod tests {
         let mut f = Fist::NEW;
         assert_eq!(swing(&mut f, T, 11, 4.0, 1.3, true).len(), 1);
         assert_eq!(swing(&mut f, T + 500_000, 11, 4.0, 1.3, true).len(), 1);
+    }
+
+    #[test]
+    fn a_fist_that_lay_on_them_first_still_hits_once() {
+        let mut f = Fist::NEW;
+        // It comes up slowly, touches them, and then goes in at 3 m/s, a picture each 40 ms.
+        let mut y = 0.60;
+        let mut hits = Vec::new();
+        for i in 0..14u64 {
+            y += if i < 10 { 0.02 } else { 0.12 };
+            let p = Vec3::new(0.0, f32::min(y, 1.0), 1.3);
+            hits.extend(one(&mut f, T + 40_000 * i, p, p - FEET, FEET, true));
+        }
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        // Still on them, pushed on: nothing more.
+        for i in 14..30u64 {
+            let p = Vec3::new(0.02 * (i % 2) as f32, 1.0, 1.3);
+            assert!(one(&mut f, T + 40_000 * i, p, p - FEET, FEET, true).is_none());
+        }
     }
 
     #[test]
