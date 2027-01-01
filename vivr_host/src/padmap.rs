@@ -472,7 +472,7 @@ impl Mapper {
         let (lx, ly) = stick(t.left_stick, dead_zone);
         let (mut rx, mut ry) = stick(t.right_stick, dead_zone);
         let (tilt_x, tilt_y) = stick(t.right_stick, 0.0);
-        // (0.5.158) With down held the grips go through the game's markers (LB, RB): no weapon wheel.
+        // (0.5.159) With down held the grips go through the game's markers (LB, RB): no weapon wheel.
         let wheel = self.taken[0] && !(t.right_click && self.dpad == DPAD_DOWN);
 
         if t.right_click {
