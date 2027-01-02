@@ -180,6 +180,14 @@ menu > Controllers > "Weapon wheel in 3D".
 - **Rifle scopes:** with a sniper rifle, bring it up to your eye and look along it: you see
   through the scope, and the bullet goes where the cross is. Lower the rifle to leave it.
   Weapons > "Scope zoom" goes from 2 to 10 times; "Rifle scope" turns it off.
+- **Binoculars:** bring them to your eyes, or hold the left trigger, and you look through them where your
+  head points. The right stick up or down zooms, from 2 to 10 times.
+- **Flashlight:** the left trigger raises it, and the right one is the game's.
+- **Fishing rod:** hold the left trigger to hold it out; hold the right one and let go to cast. Then turn the
+  right stick round slowly to move the lure, pull the right trigger to hook the fish, fight it with the left
+  stick and turn the right one fast to reel in. **B** cuts the line. While the line is out the right stick does
+  not turn your view: press **B** or walk away to have it back.
+  Weapons > Holding them > "Tools in the hand" turns the three off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
@@ -351,7 +359,7 @@ chooses by hand).
 | Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated, climb by hand |
 | Weapons | Virtual stock, rifle scope and its zoom, aim dot, kick, straight bullets, knives and bats |
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one, open the barrels |
-| Weapons > Holding them | Two-handed weapons, fingers on each gun, long gun on the back |
+| Weapons > Holding them | Two-handed weapons, fingers on each gun, tools in the hand, long gun on the back |
 | Weapons > Weapon in hand | The weapon you hold: where it sits in your hand and how it is turned |
 | Being tested | New things, not sure yet. On at first: real punches, drag people by hand, goods off shelves and the horn on the wheel. Off: steady lamps, hands at real size, people stagger and swim with your arms |
 | Exit game | Closes the game without taking the headset off: save first, then press **A** twice |

@@ -119,6 +119,14 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 **Mira telescópica:** con un rifle de francotirador, llévalo al ojo y mira a lo largo de él. Verás por la mira, y la bala va a donde está la cruz. Baja el rifle para salir. El aumento va de 2 a 10 en menú VR > **Armas** > **Aumento de la mira**, y se apaga en **Mira telescópica**.
 
+**Prismáticos:** acércalos a los ojos, o mantén el gatillo izquierdo, y miras por ellos hacia donde apunta tu cabeza. La palanca derecha arriba o abajo cambia el aumento, de 2 a 10.
+
+**Linterna:** el gatillo izquierdo la levanta, y el derecho es el del juego.
+
+**Caña de pescar:** mantén el gatillo izquierdo para sacarla hacia delante; mantén el derecho y suéltalo para lanzar. Luego gira despacio la palanca derecha en círculos para mover el señuelo, aprieta el gatillo derecho para enganchar el pez, pelea con la palanca izquierda y gira rápido la derecha para recoger. **B** corta el sedal. Con el sedal fuera la palanca derecha no gira la vista: pulsa **B** o aléjate andando para recuperarla.
+
+Las tres se apagan en menú VR > **Armas** > **Sujetarlas** > **Útiles en la mano**.
+
 ## Lanzar y coger cosas
 
 <img src="guide/es/throw.svg" alt="Lanzar con el brazo" width="900">
@@ -218,7 +226,7 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | Cuerpo | Calibrar, altura, largo de brazos, jugar sentado y trepar con las manos |
 | Armas | Culata virtual, mira telescópica y su aumento, punto de impacto, retroceso, balas rectas, cuchillos y bates |
 | Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
-| Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
+| Armas > Sujetarlas | Dos manos, dedos según el arma, útiles en la mano y arma larga a la espalda |
 | Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
 | En pruebas | Novedades aún sin confirmar. Vienen encendidas: puñetazos de verdad, arrastrar a gente, coger de estantes y claxon en el volante. Apagadas: lámparas fijas, manos a tamaño real, gente se tambalea y nadar con los brazos |
 | Salir del juego | Cierra el juego sin quitarte las gafas: guarda antes y pulsa **A** dos veces |

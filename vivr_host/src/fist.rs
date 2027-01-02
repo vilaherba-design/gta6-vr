@@ -221,6 +221,12 @@ pub(crate) fn no_b() -> bool {
     told(shm::GAME_NO_B)
 }
 
+/// (0.5.177) Whether the line of the fishing rod is in the water (vivr 0.9.269, tool.rs): the flags of
+/// using something and of no B together. The buttons are the game's own, B with them.
+pub(crate) fn fishing() -> bool {
+    told(shm::GAME_USING | shm::GAME_NO_B)
+}
+
 /// Whether the mod says the player is using something (a cash machine...).
 pub(crate) fn using() -> bool {
     told(shm::GAME_USING)
