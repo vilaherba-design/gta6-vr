@@ -193,7 +193,9 @@ menu > Controllers > "Weapon wheel in 3D".
   again with your hand still and it is the game's (the first tap is lost, two with somebody beside you); B and
   the right grip are too, until a few seconds after you stop, and the right stick for a moment. With "Real punches"
   on and nobody near, holding it does the same.
-  Weapons > Holding them > "Minigame trigger" turns it off.
+  The slim jim, safes and drills are known by themselves: the right stick, the triggers, B and the right grip
+  are theirs from the start, and the stick does not turn your view meanwhile.
+  Weapons > Holding them > "Minigame trigger" turns all of it off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.

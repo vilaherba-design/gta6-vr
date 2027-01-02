@@ -190,6 +190,11 @@ pub fn start(g: &Game<'_>) {
         let _ = crate::gauges::tick(g);
         Ok(Flow::Continue)
     });
+    let mut inputs = crate::inputs::Watch::NEW;
+    g.every(100, move |_| {
+        inputs.tick(viper_rt::sys::now_us());
+        Ok(Flow::Continue)
+    });
     g.every(200, |g| {
         let _ = crate::ground::tick(g);
         Ok(Flow::Continue)
