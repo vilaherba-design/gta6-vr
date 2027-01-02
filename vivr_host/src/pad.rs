@@ -634,8 +634,10 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // (0.5.33) But RB dives in the water and eats what is in the hand, and (0.5.34) while
             // the player uses something the buttons are the game's own.
             // (0.5.177) Fishing, that grip holds the rod.
-            let using = crate::fist::using() && !crate::fist::fishing();
-            if !crate::config::get().right_grip && !using && !crate::fist::wants_rb() {
+            // (0.5.181) Only that: B cuts the line, and was bullet time there too.
+            let using = crate::fist::using();
+            let rb = using && !crate::fist::fishing();
+            if !crate::config::get().right_grip && !rb && !crate::fist::wants_rb() {
                 keep |= crate::padmap::RIGHT_SHOULDER;
             }
             // `left_grip = false`: the left grip is LB (weapon) for no one but the mod.

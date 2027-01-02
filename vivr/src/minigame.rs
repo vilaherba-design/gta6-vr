@@ -11,6 +11,9 @@
 //! weapon drawn. Tapped it does not: a lock with two sides may want the left one held meanwhile.
 //! (In free play RT with empty hands takes hold of whoever is in reach, and does nothing alone.)
 //!
+//! (0.9.274) The slim jim at a car's door, a safe and a drill are told for sure, by what the game has
+//! tied to the right stick and the triggers (inputs.rs): the stick turned the view there.
+//!
 //! Each time the log names the tasks the player has then and has not at ease: with the lock-pick gun's
 //! among them, the minigame can be asked for by its own number, as in pedask.rs.
 
@@ -19,6 +22,8 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use viper_rt::math::Vec3;
+
+use crate::inputs::Takes;
 
 static ON: AtomicBool = AtomicBool::new(true);
 /// When the trigger was last the game's, and the right stick with it (tapped, not only held).
@@ -39,14 +44,47 @@ fn said(at: &AtomicU64, now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < SAID_US
 }
 
+/// When the player was last on foot with nothing of the mod's going on (the wheel, the phone, a menu,
+/// a scene), and when with empty hands besides.
+static FREE_US: AtomicU64 = AtomicU64::new(0);
+static EMPTY_US: AtomicU64 = AtomicU64::new(0);
+
+/// The hook, each call: `free` and `empty` as above.
+pub fn may(now_us: u64, free: bool, empty: bool) {
+    for (yes, at) in [(free, &FREE_US), (free && empty, &EMPTY_US)] {
+        at.store(if yes { now_us.max(1) } else { 0 }, Ordering::Relaxed);
+    }
+}
+
+/// What the game's own inputs say (inputs.rs): a minigame has the right stick, or both triggers. A
+/// stick that only has no look counts with empty hands: with a gun it may be some aim not known here.
+fn told(t: Takes, free: bool, empty: bool) -> (bool, bool) {
+    (free && t.stick || empty && t.maybe, free && t.triggers)
+}
+
+fn told_now(now_us: u64) -> (bool, bool) {
+    if !on() {
+        return (false, false);
+    }
+    let (free, empty) = (said(&FREE_US, now_us), said(&EMPTY_US, now_us));
+    told(crate::inputs::takes(now_us), free, empty)
+}
+
+/// Told by the game's inputs: the hands are at work, no fists.
+pub fn busy(now_us: u64) -> bool {
+    let (stick, triggers) = told_now(now_us);
+    stick || triggers
+}
+
 /// The triggers, B and the right grip are the game's now.
 pub fn plays(now_us: u64) -> bool {
-    said(&PLAYS_US, now_us)
+    busy(now_us) || said(&PLAYS_US, now_us)
 }
 
 /// The right stick too: it turns no view.
 pub fn has_stick(now_us: u64) -> bool {
-    said(&STICK_US, now_us)
+    // (Both triggers alone, as in a workout, leave the view to it.)
+    told_now(now_us).0 || said(&STICK_US, now_us)
 }
 
 const PULLED: f32 = 0.5;
@@ -372,6 +410,21 @@ mod tests {
             last = t.step(at * MS, Some(seen(0.0)));
         }
         last
+    }
+
+    #[test]
+    fn the_games_inputs_count_on_foot_and_a_guess_only_with_empty_hands() {
+        let t = |stick, maybe, triggers| Takes {
+            stick,
+            maybe,
+            triggers,
+        };
+        assert_eq!(told(t(true, false, false), true, false), (true, false));
+        assert_eq!(told(t(false, true, false), true, false), (false, false));
+        assert_eq!(told(t(false, true, false), true, true), (true, false));
+        assert_eq!(told(t(false, false, true), true, true), (false, true));
+        // Driving, in the wheel or a menu: nothing of it.
+        assert_eq!(told(t(true, true, true), false, false), (false, false));
     }
 
     #[test]
