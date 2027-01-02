@@ -249,15 +249,66 @@ fn ped_place(handle: u32) -> Option<(u32, u32)> {
 struct Line {
     shown: bool,
     who: [u32; 2],
+    /// Where its text is, and how many bytes.
     text: usize,
-    /// How many bytes the text has.
     len: u32,
 }
 
-/// The mark's kind also says that the words are wide (bit 20): from so many bytes on. (64 took 1028 of
-/// the interface's 1920 columns; 966 are free beside the radar's icons.)
+/// The mark's kind also says that the words are wide (bit 20): from so many letters in a row on. (61
+/// took 1028 of the interface's 1920 columns; 966 are free beside the radar's icons.)
 pub const WIDE: u32 = 1 << 20;
-const WIDE_BYTES: u32 = 52;
+const WIDE_LETTERS: u32 = 54;
+/// A text longer than this is not measured: it is wide.
+const MOST_BYTES: usize = 400;
+
+/// The letters in the longest row of a line's text (UTF-8). What is not shown does not count: the
+/// marks that colour a word or break a row (`<...>`, `~...~`).
+fn widest(text: &[u8]) -> u32 {
+    let (mut most, mut row, mut i) = (0, 0, 0);
+    while i < text.len() {
+        let end = match text[i] {
+            b'<' => Some(b'>'),
+            b'~' => Some(b'~'),
+            _ => None,
+        };
+        let mark = end.and_then(|e| {
+            let rest = &text[i + 1..];
+            let n = rest.iter().take(80).position(|&c| c == e)?;
+            // (A lone one is a letter: `~` marks have no spaces.)
+            (e == b'>' || !rest[..n].contains(&b' ')).then(|| &rest[..n])
+        });
+        if let Some(mark) = mark {
+            if matches!(mark, b"n" | b"br" | b"br/" | b"br /") {
+                row = 0;
+            }
+            i += mark.len() + 2;
+            continue;
+        }
+        match text[i] {
+            b'\n' | b'\r' => row = 0,
+            c if c & 0xC0 != 0x80 => row += 1,
+            _ => {}
+        }
+        most = most.max(row);
+        i += 1;
+    }
+    most
+}
+
+/// How many letters wide a line is.
+///
+/// # Safety
+/// Only reads, once asked about; on the home thread, with a line just found.
+unsafe fn letters(l: &Line) -> u32 {
+    let n = l.len as usize;
+    if n < WIDE_LETTERS as usize {
+        return l.len;
+    }
+    if n > MOST_BYTES || !engine::plausible(l.text & !7) || !readable(l.text, n) {
+        return u32::MAX;
+    }
+    widest(core::slice::from_raw_parts(l.text as *const u8, n))
+}
 
 /// The lines in the table at `m` (the manager), up to `out`'s length. `can`: whether so many bytes at
 /// a place can be read.
@@ -292,11 +343,17 @@ unsafe fn lines(
             let r = at + B_PLACES + k * P_SIZE + P_RECORD;
             let flags = engine::rd::<u32>(r + g::subtitle::FLAGS);
             let short = engine::rd::<u8>(r + R_TEXT + S_SHORT);
+            // (In its place: the bytes themselves.)
+            let here = short & 0x80 != 0;
             *out.next()? = Some(Line {
                 shown: flags & R_SHOWN != 0,
                 who: engine::rd::<[u32; 2]>(r + R_WHO),
-                text: engine::rd::<usize>(r + R_TEXT),
-                len: if short & 0x80 != 0 {
+                text: if here {
+                    r + R_TEXT
+                } else {
+                    engine::rd::<usize>(r + R_TEXT)
+                },
+                len: if here {
                     u32::from(short & 0x7F)
                 } else {
                     u32::from(engine::rd::<u16>(r + R_TEXT + S_LEN))
@@ -338,7 +395,7 @@ fn whose<T: PartialEq + Copy>(
     lines: &[Option<Line>],
     of: impl Fn(u32) -> Option<T>,
     player: T,
-) -> Option<(T, u32)> {
+) -> Option<(T, Line)> {
     let only = |shown: bool| {
         let mut all = lines.iter().flatten().filter(|l| l.shown == shown);
         match (all.next(), all.next()) {
@@ -357,7 +414,7 @@ fn whose<T: PartialEq + Copy>(
         [voice, _] if voice & H_INDEX != H_INDEX => of(voice)?,
         [_, with] => of(with)?,
     };
-    (who != player).then_some((who, line.len))
+    (who != player).then_some((who, *line))
 }
 
 /// Where the speaker's head is (world) and when it was seen there.
@@ -397,7 +454,7 @@ pub fn listen() {
         }
     };
     note_lines(&found, player);
-    let Some((who, len)) = who else {
+    let Some((who, line)) = who else {
         // Another line is on the screen, of the player or of nobody there: its place is the panel.
         if found.iter().flatten().any(|l| l.shown) {
             HEAD_US.store(0, Ordering::Release);
@@ -414,7 +471,9 @@ pub fn listen() {
     for (to, v) in HEAD.iter().zip([at.x, at.y, at.z]) {
         to.store(v.to_bits(), Ordering::Relaxed);
     }
-    HEAD_WIDE.store(if len >= WIDE_BYTES { WIDE } else { 0 }, Ordering::Relaxed);
+    // SAFETY: the line was just read from the game's table, on the home thread.
+    let wide = unsafe { letters(&line) } >= WIDE_LETTERS;
+    HEAD_WIDE.store(if wide { WIDE } else { 0 }, Ordering::Relaxed);
     HEAD_US.store(viper_rt::sys::now_us(), Ordering::Release);
     SPOKEN.fetch_add(1, Ordering::Relaxed);
 }
@@ -431,8 +490,8 @@ pub fn speaker(now_us: u64) -> Option<(Vec3, u32)> {
     })
 }
 
-/// The first lines of each kind of a session go to the log, each once: who is in them, not what they
-/// say.
+/// The first lines of each kind of a session go to the log, each once: who is in them and how wide
+/// they are, not what they say.
 fn note_lines(found: &[Option<Line>], player: usize) {
     static LAST: AtomicUsize = AtomicUsize::new(0);
     static SEEN: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
@@ -440,7 +499,8 @@ fn note_lines(found: &[Option<Line>], player: usize) {
     let Some(l) = found.iter().flatten().find(|l| l.shown) else {
         return;
     };
-    if LAST.swap(l.text, Ordering::Relaxed) == l.text {
+    let id = l.text ^ (l.len as usize) << 48;
+    if LAST.swap(id, Ordering::Relaxed) == id {
         return;
     }
     let [voice, with] = l.who.map(|h| match ped_of(h) {
@@ -449,16 +509,19 @@ fn note_lines(found: &[Option<Line>], player: usize) {
         None if h & H_INDEX != H_INDEX => 2,
         None => 3,
     });
-    if SEEN[voice * 4 + with].fetch_add(1, Ordering::Relaxed) >= 4 {
+    if SEEN[voice * 4 + with].fetch_add(1, Ordering::Relaxed) >= 12 {
         return;
     }
     viper::log!(
-        "vr subtitles: the voice of {}, the sound with {} ({:#x}, {:#x}; {} live)",
+        "vr subtitles: the voice of {}, the sound with {} ({:#x}, {:#x}; {} live); {} letters wide, {} bytes",
         WORDS[voice],
         WORDS[with],
         l.who[0],
         l.who[1],
-        found.iter().flatten().count()
+        found.iter().flatten().count(),
+        // SAFETY: a line just read from the game's table, on the home thread.
+        unsafe { letters(l) } as i32,
+        l.len
     );
 }
 
@@ -520,6 +583,18 @@ mod tests {
     }
 
     /// A table as the game has it, made here.
+    #[test]
+    fn a_line_is_as_wide_as_its_longest_row_of_letters() {
+        let w = |t: &str| widest(t.as_bytes());
+        assert_eq!(w("Sí, mañana."), 11);
+        assert_eq!(w("Uno.\nDos y tres."), 11);
+        assert_eq!(w("Uno.~n~Dos y tres.<br>Y."), 11);
+        assert_eq!(w("<font color='#808080'>Adiós</font>, ~s~hombre."), 14);
+        // What opens and does not close is shown.
+        assert_eq!(w("a < b ~ c ~"), 11);
+        assert_eq!(w(""), 0);
+    }
+
     #[test]
     fn the_lines_are_read_from_the_games_table() {
         let mut block = alloc::vec![0u64; B_SIZE * 2 / 8];
