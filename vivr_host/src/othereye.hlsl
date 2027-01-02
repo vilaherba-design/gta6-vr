@@ -524,7 +524,13 @@ float3 frame_at(int2 p) {
     return clamp(c, min(min(c0, c1), min(d0, d1)), max(max(c0, c1), max(d0, d1)));
 }
 
-float4 show(float3 c, float3 mark) { return float4((flags & 4) ? lerp(c, mark, 0.7) : c, 1); }
+// (0.5.170) What a small hole beside something far off can be filled with (see `fill_cs`).
+static float3 least_of = -1e6, most_of = 1e6;
+
+float4 show(float3 c, float3 mark) {
+    c = clamp(c, least_of, most_of);
+    return float4((flags & 4) ? lerp(c, mark, 0.7) : c, 1);
+}
 
 // A part of what is held near, that moved as another part of it at `cz` did by itself (`its`): each part goes
 // by its own distance, and how far this one was, only the last picture knows. The place there (below 0: none).
@@ -670,6 +676,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     // The made eye sees more of this side of near things than the frame does: they are looked
     // for the other way.
     int dir = shift > 0 ? 1 : -1;
+    float3 beside_it = 0;
     int toward = p.x, away = p.x;
     int far_x = -1, other_x = -1;
     float far_z = z;
@@ -687,6 +694,29 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
         // A crack in one thing: what is at both sides of it (below, if it is not a near thing's side).
         crack = other_x >= 0 && abs(toward - away) <= 4
              && abs(made_z(int2(other_x, p.y)) - far_z) <= 0.1 * far_z + 1e-5;
+        // (0.5.170) A few pixels beside something far off, a leaf or a twig in the wind: it is not to the pixel
+        // where the motion leads in the last picture, and bits of leaves were found where only sky can be,
+        // as dark specks that went from one eye to the other. So what is found there is kept within the
+        // colours of what is behind, just beside the hole.
+        [branch] if (!crack && other_x >= 0 && abs(toward - away) * 160 <= width
+                     && abs(shift) * made_z(int2(other_x, p.y)) * 160 < width) {
+            int off = far_x > p.x ? 1 : -1;
+            least_of = 1e6;
+            most_of = -1e6;
+            float n = 0;
+            [loop] for (int i = 0; i < 12; i++) {
+                int2 c = int2(far_x + off * (i % 4), p.y + i / 4 - 1);
+                if (any(c < 0) || any(c >= int2(size))) continue;
+                float cz = made_z(c);
+                if (cz < 0 || cz > far_z * 1.1 + 1e-5) continue;
+                float3 there = frame_px(int2(int(landed.Load(int3(c, 0)) & 4095u), c.y));
+                least_of = min(least_of, there);
+                most_of = max(most_of, there);
+                beside_it += there;
+                n++;
+            }
+            if (n > 0) beside_it /= n; else beside_it = -1;
+        }
     }
 
     // What is at both sides of the hole moved as one (all of it stood still, or it is one thing):
@@ -1208,6 +1238,16 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 }
             }
             if (in_old(q) && abs(old_wide(q).y - z) < 0.12 * z + 1e-5) {
+                // (0.5.170) Far off, where both eyes see it nearly the same, no colour that the frame has not there.
+                [branch] if (abs(shift) * z * 160 < width) {
+                    least_of = 1e6;
+                    most_of = -1e6;
+                    [loop] for (int i = 0; i < 9; i++) {
+                        float3 there = frame_px(inside(int2(s + i % 3 - 1, p.y + i / 3 - 1)));
+                        least_of = min(least_of, there);
+                        most_of = max(most_of, there);
+                    }
+                }
                 result[p] = show(old_sharp(q), float3(1, 0, 1));
                 return;
             }
@@ -1479,5 +1519,5 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     if (m < 0 || m >= width || made_z(int2(m, p.y)) < 0 || abs(made_z(int2(m, p.y)) - far_z) > 0.1 * far_z) {
         m = far_x;
     }
-    result[p] = show(frame_at(int2(m, p.y)), float3(1, 0, 0));
+    result[p] = show(any(beside_it > 0) ? beside_it : frame_at(int2(m, p.y)), float3(1, 0, 0));
 }
