@@ -699,6 +699,25 @@ float can_shine(int2 p, float z, float3 c) {
     return 1 - smoothstep(0.02, 0.07, max(out_by.r, max(out_by.g, out_by.b)));
 }
 
+// (0.5.180) How much what landed at a point stirs, 0 to 1: leaves and twigs in the wind move each its own way
+// since the last picture; a post or a wall stands, and the parts of a car that goes by move alike.
+float stirs(int2 p, float z) {
+    static const int2 BESIDE[8] = {int2(0, 6), int2(0, -6), int2(6, 0), int2(-6, 0), int2(0, 12), int2(0, -12), int2(12, 0), int2(-12, 0)};
+    float to_4k = 3840 / float(size.x);
+    float2 off = moved(p) - with_head(float2(p), z);
+    float by = smoothstep(0.15, 0.4, length(off) * to_4k);
+    [branch] if (by <= 0) return 0;
+    int alike = 0;
+    [loop] for (int i = 0; i < 8; i++) {
+        int2 c = inside(p + int2(float2(BESIDE[i]) / to_4k));
+        float cz = made_z(c);
+        if (abs(cz - z) > 0.03 * z) continue;
+        float2 d = moved(c) - with_head(float2(c), cz) - off;
+        alike += length(d) * to_4k < 0.1 + 0.02 * length(off) * to_4k ? 1 : 0;
+    }
+    return alike >= 3 ? 0 : by;
+}
+
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
 // something did are not slowed down by what only the others need. (The whole of it in the pass itself,
 // not in a function they share: the Windows compiler loses a `return` out of two loops there.)
@@ -759,7 +778,11 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 beside_it += there;
                 n++;
             }
-            if (n > 0) beside_it /= n; else beside_it = -1;
+            int2 near = int2(other_x, p.y);
+            float still = 1 - stirs(near, made_z(near));
+            least_of -= still;
+            most_of += still;
+            if (n > 0 && still < 0.5) beside_it /= n; else beside_it = -1;
         }
     }
 
@@ -1291,6 +1314,9 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                         least_of = min(least_of, there);
                         most_of = max(most_of, there);
                     }
+                    float still = 1 - stirs(p, z);
+                    least_of -= still;
+                    most_of += still;
                 }
                 result[p] = show(old_sharp(q), float3(1, 0, 1));
                 return;

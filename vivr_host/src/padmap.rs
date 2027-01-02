@@ -174,6 +174,8 @@ pub struct Touch {
     pub left_free: bool,
     /// That hand is, or was a moment ago, at the belt a magazine is taken from.
     pub at_belt: bool,
+    /// Something the game's LB, tapped, picks up lies near (pad.rs).
+    pub pickup: bool,
     /// What the easy layout may take now (pad.rs).
     pub easy: Easy,
     /// Per hand (left, right) the VRH1 buttons' bits (see shm.rs `BTN_*`): pressed and touched.
@@ -198,6 +200,8 @@ pub struct Pad {
     pub b_over: bool,
     /// LB / RB pressed as a grip with the right stick held: the game's, never the mod's.
     pub chord: u16,
+    /// (0.5.179) That LB is a tap to pick something up, not the weapon wheel.
+    pub pick_up: bool,
     /// (0.5.164) The radio's menu is held open: the right stick and the grips are its.
     pub radio: bool,
 }
@@ -315,6 +319,7 @@ impl Pad {
             focus: self.focus || other.focus,
             b_over: self.b_over || other.b_over,
             chord: self.chord | other.chord,
+            pick_up: self.pick_up || other.pick_up,
             radio: self.radio || other.radio,
         }
     }
@@ -394,6 +399,8 @@ pub struct Mapper {
     taken: [bool; 2],
     /// Since when the left grip is closed by a hand that was free all the time (milliseconds).
     held_since: Option<u64>,
+    /// (0.5.179) That hand opened again before the wheel, next to something to pick up: LB until then.
+    pick_up_until: u64,
     /// The direction the right stick gives while pressed.
     dpad: u16,
     /// The right stick gave a direction and has not come back to the middle yet: it turns nothing.
@@ -450,6 +457,11 @@ pub struct Mapper {
 }
 
 impl Mapper {
+    /// A tap of the left grip is LB for the game now.
+    pub fn picks_up(&self, now_ms: u64) -> bool {
+        now_ms < self.pick_up_until
+    }
+
     /// The pad for what the controllers say at `now_ms` (any clock that only goes forward).
     pub fn map(&mut self, t: &Touch, now_ms: u64, dead_zone: f32) -> Pad {
         let mut buttons = 0u16;
@@ -500,6 +512,13 @@ impl Mapper {
             }
         }
         // (0.5.48) The left grip held on with a free hand: the weapon wheel, as LB on a pad.
+        // (0.5.179) And let go before that, next to something to pick up: a tap of LB.
+        let short = |since| now_ms.saturating_sub(since) < WHEEL_MS;
+        let opened = !self.lb && t.left_free && t.pickup && self.held_since.is_some_and(short);
+        if opened {
+            self.pick_up_until = now_ms + PULSE_MS;
+        }
+        let pick_up = self.picks_up(now_ms);
         self.held_since = match self.held_since {
             _ if !self.lb || !t.left_free || self.taken[0] || self.radio_grips[0] => None,
             None if !was[0] => Some(now_ms),
@@ -511,7 +530,10 @@ impl Mapper {
             (self.taken[0], self.held_since) = (true, None);
         }
         let mut chorded = self.taken != [false; 2];
-        set(self.lb && (radio || !self.radio_grips[0]), LEFT_SHOULDER);
+        set(
+            self.lb && (radio || !self.radio_grips[0]) || pick_up,
+            LEFT_SHOULDER,
+        );
         set(self.rb && (radio || !self.radio_grips[1]), RIGHT_SHOULDER);
 
         let (lx, ly) = stick(t.left_stick, dead_zone);
@@ -627,7 +649,7 @@ impl Mapper {
             ry,
             focus: t.b && !t.right_click,
             b_over: t.b && t.right_click,
-            chord: if self.taken[0] || radio && self.radio_grips[0] {
+            chord: if self.taken[0] || radio && self.radio_grips[0] || pick_up {
                 LEFT_SHOULDER
             } else {
                 0
@@ -636,6 +658,7 @@ impl Mapper {
             } else {
                 0
             },
+            pick_up,
             radio,
         }
     }
@@ -1085,6 +1108,79 @@ mod tests {
         m.map(&belt, 4100, DEAD);
         assert_eq!(m.map(&belt, 4800, DEAD).chord, 0);
         assert_eq!(m.map(&belt, 4950, DEAD).chord, LEFT_SHOULDER);
+    }
+
+    #[test]
+    fn a_tap_of_the_left_grip_picks_up_what_lies_near() {
+        let hand = Touch {
+            left_free: true,
+            pickup: true,
+            ..Touch::default()
+        };
+        let closed = Touch {
+            left_grip: 1.0,
+            ..hand
+        };
+        let mut m = Mapper::default();
+        m.map(&closed, 0, DEAD);
+        assert_eq!(m.map(&closed, 100, DEAD).chord, 0);
+        let p = m.map(&hand, 120, DEAD);
+        assert!(p.pick_up);
+        assert_eq!((p.chord, p.buttons), (LEFT_SHOULDER, LEFT_SHOULDER));
+        // (Picked up: nothing lies there any more.)
+        let p = m.map(&Touch::default(), 120 + PULSE_MS - 1, DEAD);
+        assert_eq!((p.chord, p.buttons), (LEFT_SHOULDER, LEFT_SHOULDER));
+        let p = m.map(&hand, 120 + PULSE_MS, DEAD);
+        assert_eq!((p.chord, p.buttons), (0, 0));
+        // Held on it is the wheel, and letting go of that is no tap.
+        m.map(&closed, 1000, DEAD);
+        let p = m.map(&closed, 1000 + WHEEL_MS, DEAD);
+        assert_eq!((p.chord, p.pick_up), (LEFT_SHOULDER, false));
+        assert_eq!(m.map(&hand, 1400, DEAD).chord, 0);
+        // Nothing near, a hand that took something, or the right stick pressed in: none.
+        let no = [
+            Touch {
+                pickup: false,
+                ..hand
+            },
+            Touch {
+                left_free: false,
+                ..hand
+            },
+        ];
+        for (k, open) in no.into_iter().enumerate() {
+            let at = 2000 + 1000 * k as u64;
+            m.map(
+                &Touch {
+                    left_grip: 1.0,
+                    ..open
+                },
+                at,
+                DEAD,
+            );
+            assert_eq!(m.map(&open, at + 100, DEAD).chord, 0);
+        }
+        m.map(&closed, 5000, DEAD);
+        m.map(
+            &Touch {
+                left_free: false,
+                ..closed
+            },
+            5050,
+            DEAD,
+        );
+        assert_eq!(m.map(&hand, 5100, DEAD).chord, 0);
+        // Nor after a long press at the belt, where the wheel waits for a magazine.
+        let belt = |t: Touch| Touch { at_belt: true, ..t };
+        m.map(&belt(closed), 5500, DEAD);
+        m.map(&belt(closed), 5800, DEAD);
+        assert_eq!(m.map(&belt(hand), 5810, DEAD).chord, 0);
+        let pressed = Touch {
+            right_click: true,
+            ..closed
+        };
+        assert_eq!(m.map(&pressed, 6000, DEAD).chord, LEFT_SHOULDER);
+        assert_eq!(m.map(&hand, 6100, DEAD).chord, 0);
     }
 
     #[test]
@@ -1721,6 +1817,7 @@ mod tests {
             focus: false,
             b_over: false,
             chord: 0,
+            pick_up: false,
             radio: false,
         };
         let b = Pad {
@@ -1734,6 +1831,7 @@ mod tests {
             focus: true,
             b_over: false,
             chord: 0,
+            pick_up: false,
             radio: false,
         };
         let m = a.merged(b);

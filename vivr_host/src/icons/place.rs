@@ -35,12 +35,15 @@ fn place_of(flags: u32, paused: bool, radio: bool) -> Place {
     let told = |flag| flags & flag != 0;
     if paused || told(GAME_PHONE | GAME_USING | GAME_CHUTE) {
         Place::Anywhere
-    } else if told(GAME_FLYING) || told(GAME_ON_FOOT) && told(GAME_RB) {
-        Place::Grips
     } else if told(GAME_ON_FOOT) {
-        // (With the vehicle's flag too: a hand lets go of something thrown.)
-        Place::OnFoot
-    } else if told(GAME_IN_VEHICLE) && radio {
+        // (With the vehicle's flag too: a hand lets go of something thrown. With the aircraft's:
+        // something to pick up lies near.)
+        if told(GAME_RB) {
+            Place::Grips
+        } else {
+            Place::OnFoot
+        }
+    } else if told(GAME_FLYING) || told(GAME_IN_VEHICLE) && radio {
         Place::Grips
     } else if told(GAME_IN_VEHICLE) {
         Place::Driving
@@ -85,6 +88,7 @@ mod tests {
             (0, Place::Anywhere),
             (GAME_ON_FOOT, Place::OnFoot),
             (GAME_ON_FOOT | GAME_IN_VEHICLE, Place::OnFoot),
+            (GAME_ON_FOOT | GAME_FLYING, Place::OnFoot),
             (GAME_ON_FOOT | GAME_RB, Place::Grips),
             (GAME_ON_FOOT | GAME_PHONE, Place::Anywhere),
             (GAME_ON_FOOT | GAME_USING | GAME_RB, Place::Anywhere),

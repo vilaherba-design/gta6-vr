@@ -107,6 +107,9 @@ pub(crate) struct Config {
     /// (0.5.178) The second eye made by us (`own_other_eye`): what shines in puddles, wet streets and windows
     /// that stand still is taken from that eye's own last picture (othereye.hlsl), read live.
     pub own_shine: bool,
+    /// (0.5.180) The prompts that hang on things in the world keep still on the panel: shown from one eye only
+    /// (render.rs, `held_there`), read live.
+    pub ui_steady: bool,
     /// (0.5.18) Sharpening (CAS), 0 (off) to 1. render.rs. (0.5.166) Read live.
     pub sharpen: f32,
     /// (0.5.166) The look of the game's picture in the headset (render.rs, `look`), read live. 0: as
@@ -152,6 +155,7 @@ pub(crate) struct Config {
     /// else it takes the gun (needs `wheel_hand` and the mod 0.9.192).
     pub wheel_two_hands: bool,
     /// (0.5.48) On foot the left grip held on, with nothing to take, opens the weapon wheel.
+    /// (0.5.179) And tapped next to something the game lets the player pick up, it is LB.
     pub grip_wheel: bool,
     /// (0.5.151) The right controller points at the game's own menus with a laser.
     pub menu_laser: bool,
@@ -305,6 +309,7 @@ impl Config {
         stereo_depth_nearest: true,
         fine_filter: true,
         own_shine: true,
+        ui_steady: true,
         sharpen: 0.3,
         contrast: 0.0,
         colour: 0.0,
@@ -535,6 +540,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 parse_bool(v).map(|x| c.stereo_depth_nearest = x).is_some()
             }
             "fine_filter" | "filtro_fino" => parse_bool(v).map(|x| c.fine_filter = x).is_some(),
+            "ui_steady" => parse_bool(v).map(|x| c.ui_steady = x).is_some(),
             "own_shine" => parse_bool(v).map(|x| c.own_shine = x).is_some(),
             "contrast" | "contraste" => parse_f32(v, -0.5, 1.0).map(|x| c.contrast = x).is_some(),
             "colour" | "color" => parse_f32(v, -1.0, 1.0).map(|x| c.colour = x).is_some(),

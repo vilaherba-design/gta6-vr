@@ -283,6 +283,15 @@ pub(crate) fn left_free() -> bool {
     s.told(GAME_ON_FOOT) && !s.told(busy)
 }
 
+/// (0.5.179) On foot next to something the game lets the player pick up, with a tap of LB. Not with
+/// `left_grip`: there every press of that grip is LB already.
+pub(crate) fn pickup_near() -> bool {
+    let s = shared();
+    !crate::config::get().left_grip
+        && s.told(crate::shm::GAME_ON_FOOT)
+        && s.told(crate::shm::GAME_FLYING)
+}
+
 /// (0.5.155) What the easy layout (`easy_controls`) may take of the controllers now.
 pub(crate) fn easy() -> Easy {
     if !crate::config::get().easy_controls {
@@ -369,6 +378,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
         focus: false,
         b_over: false,
         chord: 0,
+        pick_up: false,
         radio: false,
     },
     last: None,
@@ -479,6 +489,7 @@ fn to_pad(g: &Gamepad) -> Pad {
         focus: false,
         b_over: false,
         chord: 0,
+        pick_up: false,
         radio: false,
     }
 }
@@ -648,7 +659,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // With the parachute open too the right grip shoots; the triggers are its two brakes.
             let chute = on_foot && !menu_now && !paused && s.told(crate::shm::GAME_CHUTE);
             // In the weapon wheel it is RB, which changes to the items.
-            let wheel = quest.chord & crate::padmap::LEFT_SHOULDER != 0;
+            let wheel = quest.chord & crate::padmap::LEFT_SHOULDER != 0 && !quest.pick_up;
             if flying || chute || wheel {
                 keep &= !crate::padmap::RIGHT_SHOULDER;
             }

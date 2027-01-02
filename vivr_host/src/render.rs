@@ -6,6 +6,7 @@
 
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::time::{Duration, Instant};
 
 use windows::core::{s, w, Interface, HRESULT, PCSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT, WAIT_OBJECT_0};
@@ -438,7 +439,18 @@ bool on_wrist(float2 uv) {
     return false;
 }
 
+// (0.5.180) The game draws its interface anew for each eye's picture, and the prompts that hang on things in the
+// world (a door, a car) are where that eye sees the thing: on the one panel for both eyes they jumped from
+// side to side. With `edge` on, this is the other eye's interface, and what is shown is the last one drawn
+// for the first eye (t2, as it was drawn on the panel), but for the radar, which hangs on nothing and turns.
+bool held_there(float2 uv) {
+    if (edge <= 0.0) return false;
+    float v = uv.y < 0.5 ? uv.y / fill : 1.0 - (1.0 - uv.y) / fill;
+    return uv.y < 0.5 || uv.x * 1920.0 > 481.0 || v * 1080.0 < 789.0;
+}
+
 float4 ps_ui(V i) : SV_Target {
+    if (steps == 0 && held_there(i.uv)) return hsrc.Load(int3(int2(i.pos.xy), 0));
     float there = 1.0;
     float behind = 0.0;
     if (steps == 1) {
@@ -763,6 +775,8 @@ pub(crate) struct Renderer {
     /// (0.5.95) The markers seen around while they are open.
     memory: Option<Memory>,
     memory_failed: bool,
+    held: Option<Held>,
+    held_failed: bool,
     /// (0.5.19) PureDark AFW, and the read fence's value after the last list it was recorded in
     /// (the plugin reuses its textures and descriptors: one list at a time on the card).
     afw: crate::afw::Afw,
@@ -781,6 +795,16 @@ struct Memory {
     /// Where the camera was when it was last emptied; `None`: the markers are closed.
     place: Option<[f32; 3]>,
 }
+
+/// (0.5.180) The panel as it was last drawn from the first eye's interface (`ui_steady`, `held_there`).
+struct Held {
+    image: Targets,
+    /// When it was drawn; `None`: not to be shown.
+    at: Option<Instant>,
+}
+
+/// What is held is shown for this long: two pictures at the lowest rates. (The tests' software card is slow.)
+const HELD_FOR: Duration = Duration::from_millis(if cfg!(test) { 3000 } else { 200 });
 
 const MEMORY_SIZE: (u32, u32) = (4096, 1365);
 const MEMORY_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -814,6 +838,8 @@ pub(crate) struct UiLook {
     /// the panel (`math::OFF_*`).
     pub wrist: bool,
     pub off: u32,
+    /// (0.5.180) The prompts that hang on things in the world are shown from one eye only (`Held`).
+    pub steady: bool,
     /// (0.5.95) The camera the interface was drawn for, and the tangents of its view (to a side,
     /// up); None: not known, and the markers behind what is written are not shown.
     pub view: Option<(crate::cam::Cam, (f32, f32))>,
@@ -1191,6 +1217,8 @@ impl Renderer {
             ui_room: 0,
             memory: None,
             memory_failed: false,
+            held: None,
+            held_failed: false,
             afw: crate::afw::Afw::new(),
             afw_busy: 0,
             own: Default::default(),
@@ -1377,8 +1405,13 @@ impl Renderer {
 
     pub(crate) fn clear_ui_targets(&mut self) {
         if self.ui.is_some() {
-            self.wait_idle(500);
+            let idle = self.wait_idle(500);
             self.ui = None;
+            let held = self.held.take();
+            if !idle {
+                // Rather leaked than freed under the card.
+                std::mem::forget(held);
+            }
         }
     }
 
@@ -1631,9 +1664,13 @@ impl Renderer {
         Ok(())
     }
 
-    /// Makes the markers' memory, empty.
-    unsafe fn make_memory(&self) -> Result<Memory, String> {
-        let (width, height) = MEMORY_SIZE;
+    /// A picture of our own to draw into and read, empty.
+    unsafe fn make_own(
+        &self,
+        format: DXGI_FORMAT,
+        (width, height): (u32, u32),
+        ps: &[u8],
+    ) -> Result<Targets, String> {
         let mut tex: Option<ID3D12Resource> = None;
         self.device
             .CreateCommittedResource(
@@ -1649,7 +1686,7 @@ impl Renderer {
                     Height: height,
                     DepthOrArraySize: 1,
                     MipLevels: 1,
-                    Format: MEMORY_FORMAT,
+                    Format: format,
                     SampleDesc: DXGI_SAMPLE_DESC {
                         Count: 1,
                         Quality: 0,
@@ -1659,23 +1696,54 @@ impl Renderer {
                 },
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 Some(&D3D12_CLEAR_VALUE {
-                    Format: MEMORY_FORMAT,
+                    Format: format,
                     Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
                 }),
                 &mut tex,
             )
             .map_err(|e| format!("CreateCommittedResource: {e}"))?;
         let tex = tex.ok_or("CreateCommittedResource gave nothing")?;
+        self.make_targets(&[tex.as_raw()], format, width, height, ps)
+    }
+
+    /// Makes the markers' memory, empty.
+    unsafe fn make_memory(&self) -> Result<Memory, String> {
         Ok(Memory {
-            image: self.make_targets(
-                &[tex.as_raw()],
-                MEMORY_FORMAT,
-                width,
-                height,
-                &self.ps_remember,
-            )?,
+            image: self.make_own(MEMORY_FORMAT, MEMORY_SIZE, &self.ps_remember)?,
             place: None,
         })
+    }
+
+    /// Whether this frame's interface is to be held for the other eye's (first), or what is held is to be
+    /// shown instead of it (second).
+    unsafe fn use_held(&mut self, look: &UiLook, eye: u8) -> (bool, bool) {
+        let size = self.ui.as_ref().map(|t| (t.format, (t.width, t.height)));
+        let (true, 1 | 2, Some((format, size))) = (look.steady && !look.markers, eye, size) else {
+            if let Some(h) = self.held.as_mut() {
+                h.at = None;
+            }
+            return (false, false);
+        };
+        if self.held.is_none() && !self.held_failed {
+            match self.make_own(format, size, &self.ps_ui) {
+                Ok(image) => {
+                    log!("headset: the prompts in the world are shown from one eye only, they keep still (ui_steady)");
+                    self.held = Some(Held { image, at: None });
+                }
+                Err(e) => {
+                    self.held_failed = true;
+                    log!("headset: the prompts in the world may jump between the eyes: {e}");
+                }
+            }
+        }
+        let Some(h) = self.held.as_mut() else {
+            return (false, false);
+        };
+        if eye == 1 {
+            h.at = Some(Instant::now());
+            return (true, false);
+        }
+        (false, h.at.is_some_and(|t| t.elapsed() < HELD_FOR))
     }
 
     /// Whether the markers are remembered now, seen from `view`; and whether the memory is to be
@@ -1723,7 +1791,12 @@ impl Renderer {
             Some((_, look)) if frame.ui.is_some() && self.ui_room > 0 => self.use_memory(&look),
             _ => (false, false),
         };
+        let (hold, show_held) = match ui {
+            Some((_, look)) if frame.ui.is_some() => self.use_held(&look, frame.eye),
+            _ => (false, false),
+        };
         let memory = self.memory.as_ref().filter(|_| remember);
+        let held = self.held.as_ref().filter(|_| hold || show_held);
         let (Some((index, look)), Some(src), Some(t)) = (ui, frame.ui.as_ref(), self.ui.as_ref())
         else {
             return Ok(());
@@ -1736,11 +1809,16 @@ impl Renderer {
             + (a * VIEWS + TABLE) * self.srv_size;
         let desc = srv_desc(src.format);
         let memory_desc = srv_desc(MEMORY_FORMAT);
+        let held_desc = srv_desc(t.format);
         for k in 0..TABLE {
             // (0.5.95) The markers' memory is t2.
             let (tex, desc) = match memory {
                 Some(m) if k == 2 => (&m.image.images[0], &memory_desc),
-                _ => (&src.tex, &desc),
+                _ => match held {
+                    // (Never with the markers. Not while it is drawn into.)
+                    Some(h) if k == 2 && show_held => (&h.image.images[0], &held_desc),
+                    _ => (&src.tex, &desc),
+                },
             };
             self.device.CreateShaderResourceView(
                 tex,
@@ -1778,7 +1856,21 @@ impl Renderer {
         let off = if room { look.off } else { 0 };
         constants[4] = (off as f32).to_bits();
         let own = [0, 0, t.width as i32, t.height as i32];
+        constants[7] = f32::from(u8::from(show_held)).to_bits();
         self.fill_part(t, index, &constants, own);
+        constants[7] = 0;
+        if let Some(h) = held.filter(|_| hold) {
+            let tex = &h.image.images[0];
+            let (read, write) = (
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+            );
+            self.list
+                .ResourceBarrier(&[crate::capture::transition(tex, read, write)]);
+            self.fill_part(&h.image, 0, &constants, own);
+            self.list
+                .ResourceBarrier(&[crate::capture::transition(tex, write, read)]);
+        }
         constants[4] = 0;
         if self.ui_room == 0 {
             return Ok(());
@@ -2095,6 +2187,7 @@ impl Drop for Renderer {
                 std::mem::forget(t);
             }
             std::mem::forget(self.memory.take());
+            std::mem::forget(self.held.take());
             std::mem::forget(std::mem::take(&mut self.own));
             std::mem::forget(std::mem::replace(&mut self.afw, crate::afw::Afw::new()));
         }
@@ -2534,6 +2627,7 @@ pub(crate) mod tests {
                     markers: false,
                     wrist: false,
                     off: 0,
+                    steady: false,
                     view: None,
                 };
                 let stereo = Stereo {
@@ -2832,6 +2926,7 @@ pub(crate) mod tests {
             let mut view = None;
             let no_bars = std::cell::Cell::new(false);
             let off = std::cell::Cell::new(0);
+            let of_eye = std::cell::Cell::new(0);
             let mut draw = |data: &[u8], markers: bool, view| -> Vec<u8> {
                 let tex = upload(&device, &queue, W as u32, H as u32, rgba, data);
                 let frame = Frame {
@@ -2853,7 +2948,7 @@ pub(crate) mod tests {
                     }),
                     fov_deg: 99.0,
                     depth: None,
-                    eye: 0,
+                    eye: of_eye.get(),
                     stamp: 0,
                     cam: None,
                     aspect: 1.411,
@@ -2868,6 +2963,7 @@ pub(crate) mod tests {
                     markers,
                     wrist: off.get() != 0,
                     off: off.get(),
+                    steady: of_eye.get() != 0,
                     view,
                 };
                 value += 1;
@@ -3036,6 +3132,41 @@ pub(crate) mod tests {
             // Without bars nothing changes.
             assert_eq!(draw(&made(true), false, None)[..W * H * 4], made(true)[..]);
             no_bars.set(false);
+
+            // (0.5.180) A prompt on a thing in the world, which each eye sees in another place, and the radar: the
+            // prompt stays where the first eye has it, the radar is the newest.
+            let eyes = |at: usize, turned: u8| -> Vec<u8> {
+                (0..W * H)
+                    .flat_map(|i| match (i % W, i / W) {
+                        (x, y) if (at..at + 120).contains(&x) && (500..530).contains(&y) => {
+                            [240; 4]
+                        }
+                        (40..440, 830..1040) => [turned, 90, 60, 255],
+                        _ => [0; 4],
+                    })
+                    .collect()
+            };
+            let shown = |p: &[u8]| {
+                let at = (0..W).find(|x| p[(515 * W + x) * 4] == 240);
+                (at, p[(900 * W + 200) * 4])
+            };
+            for (eye, at, turned, wait, want) in [
+                (2, 900, 10, 0, (Some(900), 10)),
+                (1, 860, 20, 0, (Some(860), 20)),
+                (2, 900, 30, 0, (Some(860), 30)),
+                (1, 864, 40, 0, (Some(864), 40)),
+                (2, 904, 50, 0, (Some(864), 50)),
+                // The first eye's is too old; then pictures of no eye, whose prompt is theirs.
+                (2, 908, 60, 3100, (Some(908), 60)),
+                (0, 880, 70, 0, (Some(880), 70)),
+                (2, 912, 80, 0, (Some(912), 80)),
+            ] {
+                of_eye.set(eye);
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                let p = draw(&eyes(at, turned), false, None);
+                assert_eq!(shown(&p), want, "eye {eye} at {at}");
+            }
+            of_eye.set(0);
 
             // (0.5.176) Without what is on the wrist: a picture with round icons (36 or 25 wide), bars and boxes
             // where the game has them, each with its colour.

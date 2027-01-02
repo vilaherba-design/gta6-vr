@@ -59,6 +59,7 @@ En las escenas estás dentro, en 3D: las ves desde donde se graban, miras alrede
 - **Radar y marcadores:** aprieta el stick derecho y sale el radar. Si lo mantienes apretado salen los marcadores del juego, cada uno encima de su sitio: mira uno para ver sus datos, fija el destino con el gatillo derecho y pasa de uno a otro con los agarres.
 - **Mapa:** se abre solo desde el menú de pausa. Aprieta el botón de menú (mano izquierda) y pulsa **A** en el mapa.
 - **Los controles de antes** siguen valiendo: el stick derecho apretado e inclinado arriba (móvil) o abajo (radar), o con el agarre derecho (cubrirse). Si prefieres solo esos, apaga **Controles fáciles** en la página Mandos del lanzador.
+- **Arma del suelo:** acércate y, cuando salga el aviso con la L, da un toque corto al agarre izquierdo con esa mano libre y lejos del cinturón (ahí coge un cargador). Si lo mantienes, se abre la rueda de armas.
 - **Rueda de armas:** mantén cerrado el agarre izquierdo y señala lo que quieras con el stick derecho. En el cinturón el agarre coge un cargador, y en el lado izquierdo del pecho saca comida si subes la mano hacia la boca nada más cerrarlo. El agarre derecho cambia entre armas y artículos. Al abrir la mano izquierda te lo quedas. La rueda se abre sobre la vista en 3D, en el panel del juego; si prefieres verla en pantalla plana, apaga **Rueda de armas 3D** en menú VR > **Mandos**.
 - **Agarrar a alguien:** sin arma y con la persona delante. Suelta los dos botones para dejarla ir.
 
@@ -126,6 +127,8 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 **Caña de pescar:** mantén el gatillo izquierdo para sacarla hacia delante; mantén el derecho y suéltalo para lanzar. Luego gira despacio la palanca derecha en círculos para mover el señuelo, aprieta el gatillo derecho para enganchar el pez, pelea con la palanca izquierda y gira rápido la derecha para recoger. **B** corta el sedal. Con el sedal fuera la palanca derecha no gira la vista: pulsa **B** o aléjate andando para recuperarla.
 
 Las tres se apagan en menú VR > **Armas** > **Sujetarlas** > **Útiles en la mano**.
+
+**Pistola ganzúa y otros minijuegos:** con las manos vacías, el gatillo derecho cierra el puño. Púlsalo varias veces sin mover la mano y pasa a ser del juego (la primera pulsación se pierde; dos si hay alguien al lado). B y el agarre derecho también, hasta unos segundos después de parar, y la palanca derecha un momento. Con los puñetazos reales puestos y nadie cerca, mantenerlo hace lo mismo. Se apaga en menú VR > **Armas** > **Sujetarlas** > **Gatillo minijuegos**.
 
 ## Lanzar y coger cosas
 

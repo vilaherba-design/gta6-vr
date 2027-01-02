@@ -108,6 +108,7 @@ list, the right stick turns the thing round, and B, held, closes the list.
 | Both sticks pressed in for a moment and let go | Bullet time, as the game's own prompt shows it (L3+R3) |
 | **Both sticks held in for half a second** | **VR menu** |
 | Right stick pressed in and tilted | D-pad: left, radio; right, partner menu. The left stick goes on walking |
+| Left grip tapped, next to a weapon on the ground | Pick it up (LB). Keep that hand away from the belt, where it takes a magazine |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
 | Grips, in the pause menu | Previous / next tab |
@@ -188,6 +189,11 @@ menu > Controllers > "Weapon wheel in 3D".
   stick and turn the right one fast to reel in. **B** cuts the line. While the line is out the right stick does
   not turn your view: press **B** or walk away to have it back.
   Weapons > Holding them > "Tools in the hand" turns the three off.
+- **Lock-pick gun and other minigames:** with empty hands the right trigger makes a fist. Tap it again and
+  again with your hand still and it is the game's (the first tap is lost, two with somebody beside you); B and
+  the right grip are too, until a few seconds after you stop, and the right stick for a moment. With "Real punches"
+  on and nobody near, holding it does the same.
+  Weapons > Holding them > "Minigame trigger" turns it off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.

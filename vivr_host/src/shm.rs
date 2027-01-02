@@ -102,6 +102,8 @@ pub(crate) const GAME_USING: u32 = 1 << 12;
 pub(crate) const GAME_NO_B: u32 = 1 << 13;
 /// (0.5.40, vivr 0.9.177, ride.rs) In an aircraft; the parachute is open; the game itself has the
 /// player crouched (B stands up; no button crouches).
+/// (0.5.179, vivr 0.9.271, ground.rs) With `GAME_ON_FOOT`, which never goes with it otherwise:
+/// something the game lets the player pick up lies near.
 pub(crate) const GAME_FLYING: u32 = 1 << 14;
 pub(crate) const GAME_CHUTE: u32 = 1 << 15;
 pub(crate) const GAME_DUCKED: u32 = 1 << 24;

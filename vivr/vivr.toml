@@ -128,6 +128,10 @@ mag_drops = true
 # Binoculars, fishing rod and flashlight: the triggers work them, and the binoculars at your eyes (or
 # the left trigger) show what they see; right stick up or down zooms (false: as before 0.9.269).
 hand_tools = true
+# Empty hands on foot: the right trigger tapped again and again without moving the hand (or held,
+# with real_punches and nobody near) is the game's, for minigames such as the lock-pick gun (false:
+# always a fist).
+minigame_trigger = true
 # A sniper rifle at your eye shows its scope; how many times it brings things closer (2 to 10).
 scope = true
 scope_zoom = 4.0
