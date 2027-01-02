@@ -672,6 +672,8 @@ struct Session<'a> {
     /// (0.5.176) What is left out of the panel now, being on the wrist (`math::OFF_*`).
     ui_off: u32,
     ui_off_said: bool,
+    /// The last picture was seen through a scope.
+    scoped: bool,
     ui_markers: bool,
     markers: math::Markers,
     /// (0.5.95) The picture whose interface is in its last image: the game's next one may come
@@ -928,6 +930,7 @@ impl<'a> Session<'a> {
             ui_room: 0,
             ui_off: 0,
             ui_off_said: false,
+            scoped: false,
             ui_markers: false,
             markers: math::Markers::default(),
             ui_of: None,
@@ -1835,8 +1838,11 @@ impl<'a> Session<'a> {
             as u32;
         let (w, h) = math::fit(pixels, h, self.max_size.0, self.max_size.1);
         // (0.5.86) Below it, room for the markers' parts.
-        let room = math::markers_room(h);
-        let room = if h + room <= self.max_size.1 { room } else { 0 };
+        // (0.5.176) And under them, if it fits, for the wrist's.
+        let room = [math::markers_room(h), math::markers_room_alone(h)]
+            .into_iter()
+            .find(|room| h + room <= self.max_size.1)
+            .unwrap_or(0);
         if self
             .ui_chain
             .as_ref()
@@ -1866,20 +1872,33 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// The panel's images have room for the wrist's parts.
+    fn wrist_room(&self) -> bool {
+        self.ui_chain
+            .as_ref()
+            .is_some_and(|c| self.ui_room >= math::markers_room(c.height))
+    }
+
     /// (0.5.176) What to leave out of the panel because the left wrist shows it (`math::OFF_*`): only with
-    /// that hand there, and not in the game's menus nor with the weapon wheel open, which put other things
-    /// in those places.
+    /// that hand there, and not in the game's menus and scenes, in the mod's menu, at a scope nor with the
+    /// weapon wheel open, which put other things in those places or show nothing on the wrist.
     fn off_panel(&mut self, cfg: &config::Config, markers: bool) -> u32 {
         const HERE: Duration = Duration::from_secs(5);
         let here = self.wrist_seen.is_some_and(|t| t.elapsed() < HERE);
-        let plain = markers || !crate::pad::weapon_wheel();
-        let off = if cfg.ui_wrist_only && here && plain && self.ui_room > 0 && !shm::game_paused() {
+        let plain = (markers || !crate::pad::weapon_wheel())
+            && !crate::pad::mod_menu()
+            && !shm::game_paused()
+            && !shm::scene()
+            && !self.scoped;
+        let off = if cfg.ui_wrist_only && here && plain && self.wrist_room() {
+            let low = if self.watch.calm() { math::OFF_LOW } else { 0 };
             let parts = if cfg.ui_wrist {
-                math::OFF_RADAR | math::OFF_CORNER
+                math::OFF_RADAR | math::OFF_CORNER | low
             } else {
                 0
             };
-            let health = cfg.ui_watch && self.watch.face(false).is_some();
+            let drawn = cfg.ui_watch && !self.sheets_failed;
+            let health = drawn && self.watch.face(false).is_some();
             parts | if health { math::OFF_HEALTH } else { 0 }
         } else {
             0
@@ -2690,7 +2709,8 @@ impl<'a> Session<'a> {
         let off = self.off_panel(cfg, markers);
         let look = UiLook {
             markers,
-            wrist: cfg.ui_wrist,
+            // (Not in a scene, whose cinema bars would be in them.)
+            wrist: cfg.ui_wrist && !shm::scene(),
             off,
             view,
             alpha: cfg.ui_alpha,
@@ -3492,7 +3512,7 @@ impl<'a> Session<'a> {
                         face
                     };
                     // (0.5.176) Drawn apart below the panel's own picture, which may be without them.
-                    let drawn = self.ui_room > 0;
+                    let drawn = self.wrist_room();
                     let places = math::wrist_at(chain.width, chain.height, aspect);
                     // Its pixels are as wide as they are high only in a picture of its shape.
                     let tall = aspect * chain.width as f32 / chain.height.max(1) as f32;
@@ -3530,7 +3550,7 @@ impl<'a> Session<'a> {
                         })
                     };
                     // (Without stars the gun is higher up: no empty rows between it and the radar.)
-                    if !self.watch.wanted() {
+                    if self.watch.calm() {
                         let p = math::WRIST_PARTS[1];
                         let share = (math::CORNER_LOW - p[1]) / (p[3] - p[1]);
                         corner[3] = ((corner[3] as f32 * share) as i32).max(1);
@@ -3581,6 +3601,7 @@ impl<'a> Session<'a> {
             );
         }
         self.wrist_shown = on_wrist.is_some();
+        self.scoped = in_scope;
         // (A runtime takes sixteen at least; with the game's own things there are never so many.)
         layers.truncate(16);
         let end = xr::FrameEndInfo {

@@ -35,7 +35,7 @@ const OLD: u32 = 40;
 pub(crate) const DOT: u32 = 3;
 
 /// (0.5.167) The rounds in the gun, beside it (vivr 0.9.258, gauges.rs): above the kind's byte how many
-/// (12 bits), whether they are few and (vivr 0.9.270, from bit 21) how many are kept for it and one
+/// (12 bits), whether they are few and (vivr 0.9.268, from bit 21) how many are kept for it and one
 /// more, 0 if it is not said; and the head of who says the line on the screen, whose words may
 /// be wide (the same bit).
 const ROUNDS: u32 = 4;

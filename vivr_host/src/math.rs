@@ -470,10 +470,17 @@ pub(crate) const CORNER_LOW: f32 = 0.110;
 pub(crate) const OFF_RADAR: u32 = 1;
 pub(crate) const OFF_CORNER: u32 = 2;
 pub(crate) const OFF_HEALTH: u32 = 4;
+/// No stars: that corner goes no further down than `CORNER_LOW`.
+pub(crate) const OFF_LOW: u32 = 8;
 
 /// The first row of the wrist's parts, under the markers'.
 fn wrist_row(height: u32) -> u32 {
     height + height + (height as f32 * (CARD[3] - CARD[1])).ceil() as u32 + 3 * PARTS_GAP
+}
+
+/// As `markers_room`, without room for the wrist's parts.
+pub(crate) fn markers_room_alone(height: u32) -> u32 {
+    wrist_row(height) - height
 }
 
 /// Where the wrist's parts are in the panel's images, as `markers_at`.

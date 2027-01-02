@@ -390,7 +390,19 @@ float money_from() {
 // The health's bar is there: its round icon is in rows 23 to 48. Without it the other bars move up, and the
 // first one's is in rows 32 to 57.
 bool health_there() {
-    return filled(44.5, 26.0) && filled(36.0, 35.5) && filled(53.0, 35.5);
+    return filled(44.5, 26.0) && filled(36.0, 35.5) && filled(53.0, 35.5)
+        && !filled(33.0, 24.0) && !filled(56.0, 24.0) && !filled(33.0, 47.0) && !filled(56.0, 47.0);
+}
+
+// The widest subtitles reach over the radar's right edge (column 448): at that row something goes on to the
+// right of where the radar's icons end.
+bool words_at(float y) {
+    if (y < 850.0 || y > 1010.0) return false;
+    float a = 0.0;
+    [unroll] for (int n = 0; n < 24; n++) {
+        a = max(a, cover(484.0 + 6.0 * (n % 8), y + 11.0 * (n / 8 - 1)));
+    }
+    return a > 0.02;
 }
 
 bool on_wrist(float2 uv) {
@@ -398,9 +410,13 @@ bool on_wrist(float2 uv) {
     if (off == 0) return false;
     float v = uv.y < 0.5 ? uv.y / fill : 1.0 - (1.0 - uv.y) / fill;
     float2 p = float2(uv.x * 1920.0, v * 1080.0);
-    if ((off & 1) != 0 && p.x < 481.0 && p.y > 789.0) return p.y > radar_from() && radar() > 0.0;
-    if ((off & 2) != 0 && p.x > 1640.0 && p.y < 200.0) return p.y < money_from() - 1.5;
-    if ((off & 4) != 0 && p.x > 28.0 && p.x < 292.0 && p.y > 20.5 && p.y < 50.5) return health_there();
+    bool low = uv.y > 0.5;
+    if ((off & 1) != 0 && low && p.x < 481.0 && p.y > 789.0) {
+        return p.y > radar_from() && radar() > 0.0 && (p.x < 448.5 || !words_at(p.y));
+    }
+    float foot = (off & 8) != 0 ? CORNER_LOW * 1080.0 : 200.0;
+    if ((off & 2) != 0 && !low && p.x > 1640.0 && p.y < foot) return p.y < money_from() - 1.5;
+    if ((off & 4) != 0 && !low && p.x > 28.0 && p.x < 292.0 && p.y > 20.5 && p.y < 50.5) return health_there();
     return false;
 }
 
@@ -1077,13 +1093,14 @@ impl Renderer {
         // (0.5.17) The edge fade goes in as a #define (the shaders are made once a session).
         let cfg = crate::config::get();
         let source = format!(
-            "#define EDGE_FADE {:.4}\n#define DEPTH_NEAREST {}\n#define FINE_FILTER {}\n#define SHARPEN {:.4}\n#define RADAR_WIDE {:.4}\n#define RADAR_OVER {:.4}\n{SHADER}",
+            "#define EDGE_FADE {:.4}\n#define DEPTH_NEAREST {}\n#define FINE_FILTER {}\n#define SHARPEN {:.4}\n#define RADAR_WIDE {:.4}\n#define RADAR_OVER {:.4}\n#define CORNER_LOW {:.4}\n{SHADER}",
             cfg.edge_fade,
             u32::from(cfg.stereo_depth_nearest),
             u32::from(cfg.fine_filter),
             cfg.sharpen,
             crate::math::RADAR_WIDE,
-            crate::math::RADAR_OVER
+            crate::math::RADAR_OVER,
+            crate::math::CORNER_LOW
         );
         let vs = compile(&source, s!("vs"), s!("vs_5_0"))?;
         let ps = compile(&source, s!("ps"), s!("ps_5_0"))?;
@@ -1731,7 +1748,8 @@ impl Renderer {
         }
         constants[12] = ((card[3] - card[1]) / (whole[3] - whole[1])).to_bits();
         // (Its parts are below: without room there, all of it stays.)
-        let off = if self.ui_room > 0 { look.off } else { 0 };
+        let room = self.ui_room >= crate::math::markers_room(t.height);
+        let off = if room { look.off } else { 0 };
         constants[4] = (off as f32).to_bits();
         let own = [0, 0, t.width as i32, t.height as i32];
         self.fill_part(t, index, &constants, own);
@@ -1751,7 +1769,7 @@ impl Renderer {
         };
         self.list
             .ClearRenderTargetView(rtv, &[0.0; 4], Some(&[below]));
-        if look.wrist {
+        if look.wrist && self.ui_room >= crate::math::markers_room(t.height) {
             let parts = crate::math::wrist_at(t.width, t.height, src.shape);
             for (n, (at, part)) in parts.into_iter().zip(crate::math::WRIST_PARTS).enumerate() {
                 let part = crate::math::part_in(part, src.shape);
@@ -2928,6 +2946,20 @@ pub(crate) mod tests {
                 off.set(0);
                 assert_eq!(draw(&p, false, None)[..W * H * 4], p[..], "{what}");
             }
+            // The widest words go over the radar's edge: whole. And a menu over the bars is no health.
+            let mut p = hud(true, 27, true, false);
+            for (y, x) in (870..1000).flat_map(|y| (449..1475).map(move |x| (y, x))) {
+                p[(y * W + x) * 4..][..4].copy_from_slice(&[250; 4]);
+            }
+            for (y, x) in (10..120).flat_map(|y| (10..400).map(move |x| (y, x))) {
+                p[(y * W + x) * 4..][..4].copy_from_slice(&NAME);
+            }
+            off.set(7);
+            let d = draw(&p, false, None);
+            assert_eq!(has(&d, [250; 4]), has(&p, [250; 4]));
+            assert_eq!(has(&d, NAME), has(&p, NAME));
+            assert_eq!(has(&d, MAP), 0);
+            off.set(0);
 
             for e in std::env::var("VR_UI")
                 .into_iter()
