@@ -4405,7 +4405,13 @@ impl Frame {
                 .fold(0.0_f32, |most, b| most.max(b.trigger))
         });
         // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped right now.
-        unsafe { airfire::frame(now_us, t.ped, t.on_foot && t.armed, pulled) };
+        unsafe {
+            let free = !pedask::SWIMMING.yes(now_us)
+                && !pedask::LADDER.yes(now_us)
+                && !ride::flying(now_us)
+                && !ride::chute(now_us);
+            airfire::frame(now_us, t.ped, t.on_foot && t.armed && free, pulled)
+        };
         // Before the pause below: who swims flat counts as fallen there.
         if swim::on() && pedask::SWIMMING.yes(now_us) {
             let hands = self.hands.read(now_us / 1000);
@@ -7038,7 +7044,7 @@ fn register(m: &mut Mod) {
     recoil::set_early(bool_setting(m, "shake_early", true));
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
     airfire::set_on(bool_setting(m, "air_fire", true));
-    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 127.0) as u32);
+    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 255.0) as u32);
     airfire::set_trace(bool_setting(m, "air_fire_trace", false));
     airfire::set_ab(f32_setting(m, "air_fire_ab", 0.0, 0.0, 4.0) as u32);
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
