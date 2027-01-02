@@ -259,6 +259,8 @@ const WANTED_US: u64 = 1_000_000;
 const FRESH_US: u64 = 500_000;
 /// Times in the air told in the log.
 const TOLD_MAX: u32 = 60;
+/// And with the trace on.
+const TOLD_TRACED: u32 = 400;
 
 static ON: AtomicBool = AtomicBool::new(true);
 static PARTS: AtomicU32 = AtomicU32::new(ALL);
@@ -298,9 +300,11 @@ static GUN_OVER: AtomicBool = AtomicBool::new(false);
 /// gun state in this time in the air.
 static DRAWN: AtomicU32 = AtomicU32::new(0);
 static HOLDS: AtomicU32 = AtomicU32::new(0);
-/// For the trace: how far the gun's hand is from where it should be, and the eyes' height (cm).
+/// For the trace: how far the gun's hand is from where it should be, and the eyes' height and
+/// distance from the body's place (cm).
 static SHORT: AtomicU32 = AtomicU32::new(0);
 static EYES: AtomicU32 = AtomicU32::new(0);
+static AHEAD: AtomicU32 = AtomicU32::new(0);
 /// The last choice kept for the trace.
 static CHOICE: AtomicU32 = AtomicU32::new(0);
 /// `air_fire_trace` (for tests): what happened, by turns; each the time (us, 40 bits), what (8
@@ -359,9 +363,11 @@ pub fn hand_short(m: f32) {
     sample(&SHORT, b'h', m);
 }
 
-/// For the trace, in the air: the eyes' height over the body's place (m).
-pub fn eyes(m: f32) {
-    sample(&EYES, b'e', m);
+/// For the trace, in the air: where the eyes are from the body's place (m): how high, and how far
+/// to a side or ahead.
+pub fn eyes(off: viper_rt::math::Vec3) {
+    sample(&EYES, b'e', off.z);
+    sample(&AHEAD, b'x', libm::sqrtf(off.x * off.x + off.y * off.y));
 }
 
 /// Keeps `m` in cm when it changed by 2 or more.
@@ -1035,11 +1041,16 @@ pub fn tick(now_us: u64) {
     if PULLS.load(Ordering::Relaxed) != 0 {
         TURN.fetch_add(1, Ordering::Relaxed);
     }
+    let most = if TRACE.load(Ordering::Relaxed) {
+        TOLD_TRACED
+    } else {
+        TOLD_MAX
+    };
     // (The gun gone for most of it still counts: it is what this is about.)
     if !on()
         || GUN_US.load(Ordering::Relaxed) + 1_000_000 < from
         || last.saturating_sub(from) < 100_000
-        || SAID.fetch_add(1, Ordering::Relaxed) >= TOLD_MAX
+        || SAID.fetch_add(1, Ordering::Relaxed) >= most
     {
         return;
     }

@@ -4486,7 +4486,7 @@ impl Frame {
             // Where the picture is: the eye point, the headset's movement and the camera on the
             // eyes (eyes.rs), so the hands stay where the controllers are in the view.
             let eyes = eyes + self.lean_ped + self.eye_shift + self.wall_ped;
-            airfire::eyes(eyes.z);
+            airfire::eyes(eyes);
             let arm_scale = self.scales().1;
             // SAFETY: as above.
             let axes = unsafe { viper_rt::engine::basis(t.ped) };
