@@ -174,11 +174,6 @@ pub fn alone(now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < FRESH_US
 }
 
-/// The fists are up before the face.
-pub fn guards() -> bool {
-    HANDS.load(Ordering::Acquire) & 16 != 0
-}
-
 /// Both hands feel something else now (bump.rs).
 pub fn felt(now_us: u64) {
     FELT.iter().for_each(|f| f.store(now_us, Ordering::Relaxed));
@@ -650,7 +645,11 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
     let fast = moved.iter().flatten().any(|m| m.0.length() >= FAST);
     if fast || now.saturating_sub(s.looked_us) >= LOOK_US {
         s.looked_us = now;
-        s.names.around(game, me.ptr, &[], &mut s.around)?;
+        ALONE_US.store(0, Ordering::Relaxed);
+        if let Err(e) = s.names.around(game, me.ptr, &[], &mut s.around) {
+            s.looked_us = 0;
+            return Err(e);
+        }
     }
     let near = s.around.iter().filter(|b| !b.lies).any(|b| {
         let hips = b.joints.iter().flatten().next();

@@ -1,4 +1,4 @@
-//! The right trigger in the game's minigames (`minigame_trigger`, 0.9.271). With empty hands on foot
+//! The right trigger in the game's minigames (`minigame_trigger`, 0.9.272). With empty hands on foot
 //! the triggers make fists, and the game never gets its RT (`vivr_host/src/fist.rs`). While the player
 //! uses something (`pedask::ROAMING` says no) they are its own; but at a locked door with the lock-pick
 //! gun, which wants RT tapped again and again, the game goes on saying that the player moves about as
@@ -6,7 +6,9 @@
 //!
 //! So it is told by the hand: the trigger tapped again with the hand where it was, or held with nobody
 //! near, is no blow. Then the host hears `GAME_USING`, and both triggers, B and the grips are the
-//! game's, until a moment after the last pull, a walk, a swing or the guard. The first tap is lost.
+//! game's, until a moment after the last pull, a walk or a swing. The first tap is lost.
+//! Only held, a pull of the left trigger ends it: the two together are the guard, and for the game a
+//! weapon drawn. Tapped it does not: a lock with two sides may want the left one held meanwhile.
 //! (In free play RT with empty hands takes hold of whoever is in reach, and does nothing alone.)
 //!
 //! Each time the log names the tasks the player has then and has not at ease: with the lock-pick gun's
@@ -58,6 +60,8 @@ const TAPS: [u32; 2] = [2, 3];
 const HELD_US: u64 = 600_000;
 /// It is over this long (us) after the trigger was last down: once tapped, and once only held.
 const KEPT_US: [u64; 2] = [5_000_000, 1_000_000];
+/// The right stick is its own only this long (us) after the trigger was last down: it turns the view.
+const STICK_KEPT_US: u64 = 1_500_000;
 /// Or when the player is this far (m) from where it began, or the closed hand from where it closed.
 const WALKED_M: f32 = 1.0;
 const SWUNG_M: f32 = 0.20;
@@ -72,7 +76,7 @@ pub struct Seen {
     pub at: Vec3,
     /// Somebody is in reach, or it is not known.
     pub near: bool,
-    /// Blows were given a moment ago, or the fists are up.
+    /// Blows were given a moment ago.
     pub fights: bool,
 }
 
@@ -92,6 +96,8 @@ pub struct Taps {
     down_us: u64,
     hand: Vec3,
     at: Vec3,
+    /// The call before this one.
+    last_us: u64,
 }
 
 const ZERO: Vec3 = Vec3 {
@@ -109,14 +115,25 @@ impl Taps {
         down_us: 0,
         hand: ZERO,
         at: ZERO,
+        last_us: 0,
     };
 
     /// Each call; `None`: the hands are not free. Whether the trigger is the game's, and why.
     pub fn step(&mut self, now_us: u64, seen: Option<Seen>) -> Option<How> {
+        // In a vehicle, in a fall or without the controllers nobody asks: what was is over.
+        let gone = now_us.saturating_sub(self.last_us) > SAID_US;
+        if gone {
+            *self = Taps {
+                down: seen.is_some_and(|s| s.right > LET_GO),
+                ..Taps::NEW
+            };
+        }
+        self.last_us = now_us;
         let Some(s) = seen.filter(|s| !s.fights && s.hand.is_finite() && s.at.is_finite()) else {
             *self = Taps {
                 // Closed from before, it is no new tap.
                 down: seen.is_some_and(|s| s.right > LET_GO),
+                last_us: now_us,
                 ..Taps::NEW
             };
             return None;
@@ -142,9 +159,14 @@ impl Taps {
             // A blow. (The next pull begins anew.)
             *self = Taps {
                 down: true,
+                last_us: now_us,
                 ..Taps::NEW
             };
             return None;
+        }
+        if self.how == Some(How::Held) && s.left > LET_GO {
+            self.how = None;
+            self.taps = 0;
         }
         if self.down {
             self.down_us = now_us;
@@ -181,7 +203,8 @@ impl Taps {
             at.store(if yes { now_us.max(1) } else { 0 }, Ordering::Relaxed);
         };
         say(&PLAYS_US, how.is_some());
-        say(&STICK_US, how == Some(How::Tapped));
+        let lately = now_us.saturating_sub(self.down_us) < STICK_KEPT_US;
+        say(&STICK_US, how == Some(How::Tapped) && lately);
         how.filter(|_| how != was)
     }
 }
@@ -199,21 +222,26 @@ type Set = [u32; TASKS / 32];
 pub struct Learn {
     ease: Option<Set>,
     ease_us: u64,
+    last_us: u64,
     now: Set,
     /// The next one to ask for; none: not asking.
     next: Option<usize>,
     why: Option<How>,
     lines: u32,
+    /// Once told that there is none.
+    nothing: bool,
 }
 
 impl Learn {
     pub const NEW: Learn = Learn {
         ease: None,
         ease_us: 0,
+        last_us: 0,
         now: [0; TASKS / 32],
         next: None,
         why: None,
         lines: 0,
+        nothing: false,
     };
 
     fn ask(&mut self, why: Option<How>) {
@@ -231,7 +259,14 @@ impl Learn {
         idle: bool,
         has: impl Fn(i32) -> Option<bool>,
     ) -> Option<String> {
-        if !idle {
+        // The hands were at something else in between: an unfinished list is of two moments.
+        let gone = now_us.saturating_sub(self.last_us) > SAID_US;
+        self.last_us = now_us;
+        if gone {
+            self.next = None;
+            self.why = None;
+        }
+        if !idle || gone {
             self.ease_us = now_us;
         }
         if began.is_some() && self.lines < LINES {
@@ -261,7 +296,12 @@ impl Learn {
             self.ease = Some(self.now);
             return Some(line("at ease, the tasks", &self.now, None));
         };
-        self.lines += 1;
+        let none = (0..self.now.len()).all(|i| self.now[i] & !self.ease.map_or(0, |e| e[i]) == 0);
+        if none && self.nothing {
+            return None;
+        }
+        self.nothing |= none;
+        self.lines += u32::from(!none);
         let what = match why {
             How::Tapped => "the right trigger tapped with the hand still: it, B, the grips and the right stick are the game's. Tasks",
             How::Held => "the right trigger held with the hand still: it, B and the grips are the game's. Tasks",
@@ -309,7 +349,7 @@ mod tests {
         }
     }
 
-    /// Taps of 100 ms every `every` ms from `from`, 30 calls a second; what it says after the last.
+    /// Taps of 100 ms every `every` ms from `from`, 40 calls a second; what it says after the last.
     fn tap(
         t: &mut Taps,
         from: u64,
@@ -318,11 +358,18 @@ mod tests {
         with: impl Fn(Seen) -> Seen,
     ) -> Option<How> {
         let mut last = None;
-        for k in 0..n {
-            let at = from + k * every;
-            t.step(at * MS, Some(with(seen(1.0))));
-            t.step((at + 66) * MS, Some(with(seen(1.0))));
-            last = t.step((at + 100) * MS, Some(with(seen(0.0))));
+        for at in (from - 50..from + n * every - every + 101).step_by(25) {
+            let pulled = at >= from && (at - from) % every < 100;
+            last = t.step(at * MS, Some(with(seen(if pulled { 1.0 } else { 0.0 }))));
+        }
+        last
+    }
+
+    /// The trigger open from one moment to the other (ms).
+    fn rest(t: &mut Taps, from: u64, to: u64) -> Option<How> {
+        let mut last = None;
+        for at in (from..=to).step_by(50) {
+            last = t.step(at * MS, Some(seen(0.0)));
         }
         last
     }
@@ -333,8 +380,15 @@ mod tests {
         assert_eq!(tap(&mut t, 1_000, 1, 200, |s| s), None);
         assert_eq!(tap(&mut t, 1_200, 1, 200, |s| s), Some(How::Tapped));
         // It goes on between taps, and ends by itself.
-        assert_eq!(t.step(5_000 * MS, Some(seen(0.0))), Some(How::Tapped));
-        assert_eq!(t.step(6_400 * MS, Some(seen(0.0))), None);
+        assert_eq!(rest(&mut t, 1_300, 5_000), Some(How::Tapped));
+        assert_eq!(rest(&mut t, 5_000, 6_400), None);
+        // After a gap in the calls it is over, closed or not.
+        let mut t = Taps::NEW;
+        tap(&mut t, 1_000, 2, 200, |s| s);
+        assert_eq!(t.step(3_000 * MS, Some(seen(1.0))), None);
+        // With the left one held too.
+        let left = |s| Seen { left: 1.0, ..s };
+        assert_eq!(tap(&mut Taps::NEW, 1_000, 2, 200, left), Some(How::Tapped));
         // Two far apart are two fists.
         let mut t = Taps::NEW;
         assert_eq!(tap(&mut t, 1_000, 4, 1_500, |s| s), None);
@@ -347,6 +401,7 @@ mod tests {
         assert_eq!(tap(&mut t, 1_000, 2, 200, near), None);
         assert_eq!(tap(&mut t, 1_400, 1, 200, near), Some(How::Tapped));
         let mut t = Taps::NEW;
+        rest(&mut t, 900, 950);
         for k in 0..60 {
             assert_eq!(t.step((1_000 + k * 33) * MS, Some(near(seen(1.0)))), None);
         }
@@ -356,6 +411,7 @@ mod tests {
     fn held_still_alone_it_is_the_games_until_let_go() {
         let mut t = Taps::NEW;
         let mut began = 0;
+        rest(&mut t, 900, 950);
         for k in 0..60 {
             let ms = 1_000 + k * 33;
             if t.step(ms * MS, Some(seen(1.0))).is_some() && began == 0 {
@@ -363,10 +419,17 @@ mod tests {
             }
         }
         assert!((1_600..1_680).contains(&began), "{began}");
-        assert_eq!(t.step(3_500 * MS, Some(seen(0.0))), Some(How::Held));
-        assert_eq!(t.step(4_100 * MS, Some(seen(0.0))), None);
+        // The left one ends it: never the two at once.
+        let both = Seen {
+            left: 1.0,
+            ..seen(1.0)
+        };
+        assert_eq!(t.clone().step(2_980 * MS, Some(both)), None);
+        assert_eq!(rest(&mut t, 2_980, 3_500), Some(How::Held));
+        assert_eq!(rest(&mut t, 3_500, 4_100), None);
         // Both closed are the guard, not that.
         let mut t = Taps::NEW;
+        rest(&mut t, 900, 950);
         for k in 0..60 {
             let s = Seen {
                 left: 1.0,
@@ -408,6 +471,7 @@ mod tests {
     #[test]
     fn fast_taps_with_a_moving_hand_are_blows() {
         let mut t = Taps::NEW;
+        rest(&mut t, 900, 950);
         for k in 0..8u64 {
             let hand = Vec3::new(0.2, if k % 2 == 0 { 0.3 } else { 0.6 }, -0.2);
             let s = |right| Seen {

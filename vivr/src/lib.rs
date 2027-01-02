@@ -1069,7 +1069,7 @@ impl GameLink {
                 0
             }
             // (0.9.269) Fishing, the sticks and buttons are the game's (tool.rs).
-            // (0.9.271) The triggers and buttons in a minigame that the game does not tell (minigame.rs).
+            // (0.9.272) The triggers and buttons in a minigame that the game does not tell (minigame.rs).
             | if on_foot
                 && (pedask::ROAMING.no(now_us)
                     || pedask::LADDER.yes(now_us)
@@ -4462,7 +4462,7 @@ impl Frame {
             hand: Vec3::new(o[0] - head[0], o[1] - head[1], o[2] - head[2]),
             at,
             near: !strike::alone(now_us),
-            fights: strike::fights(now_us) || strike::guards(),
+            fights: strike::fights(now_us),
         });
         let how = self.taps.tick(now_us, seen);
         if !minigame::on() || !bare {
