@@ -1,5 +1,5 @@
 **Alpha version of a VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.273 · host 0.5.180 · HUD 0.2.4 · launcher 0.3.19 · game build 1.0.2.1 only.
+Mod 0.9.278 · host 0.5.182 · HUD 0.2.4 · launcher 0.3.20 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.273 · host 0.5.180 · HUD 0.2.4 · launcher 0.3.19 · game build 1.0.2.
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.273.zip` below.
+1. Download `gta6-vr-v0.9.278.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off** (on VODKA and vodka-continued the mod now does this by itself, see below).
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,24 +17,44 @@ Mod 0.9.273 · host 0.5.180 · HUD 0.2.4 · launcher 0.3.19 · game build 1.0.2.
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** the author plays this mod on a **real Quest 3**, and the faults fixed here were found there. The fixes themselves have only passed tests outside the game: this version has **not been run in the game yet**. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** in the game with a **simulated headset**, not on a real Quest 3 yet. See "What was tested" below. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.270
+### New since 0.9.273
 
-A quick update for faults found while playing 0.9.270 on a real Quest 3. **None of these fixes has been tried in the game yet.**
+**Fixed**
+
+- **Your gun is no longer put away when a weapon on the ground is out of reach.** In 0.9.273 a short press of the left grip was offered from too far. Now it only works from about 1.3 m, where the game lets you take the weapon.
+- **Slim jim, safes and drills**: the right stick and the triggers should now work the lock or the drill, without turning your view or making fists. The same "Minigame trigger" switch turns it off. The way to tell these minigames apart comes from [larp-vr](https://github.com/egaliTechnology/larp-vr).
+- **The flashlight shines forward** when you turn it on. Since 0.9.270 it turned round in your hand. The first time you take it out, hold it still for a second before you raise it.
+- **Fishing**: B with the line out cuts it, and no longer starts bullet time as well.
+
+**Upgrading from 0.9.273:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept.
+
+**What was tested:** in the game with the simulated headset: cutting the line with B, picking up weapons from near and from far, and the flashlight at night. The minigames were only tried by imitating one, not with a real slim jim, safe or drill. The game did not close by itself, with the author's settings or with those in the zip, and it runs as fast as 0.9.273. Not tested: a real Quest 3.
+
+**Still there** with the experimental second eye turned on (`own_other_eye`, off by default): the edges of cars, leaves and lamp posts can still flicker or look jagged. There is a change for cars in this version, but in the game they looked the same.
+
+**It may happen that:**
+
+- Next to something that can be picked up but is not a weapon, a short press of the left grip puts your gun away.
+- In a mission with empty hands, the right stick stops turning your view because the mod takes the moment for a minigame. If so, turn off "Minigame trigger" and please send us `vivr.log`.
+
+### New in 0.9.273
+
+A quick update for faults found while playing 0.9.270 on a real Quest 3. None of these fixes had been tried in the game when it was published; see above for what 0.9.273 got wrong.
 
 **Fixed**
 
 - **Edges of lamp posts, walls and cars should no longer flicker** with the experimental second eye turned on (`own_other_eye`, off by default). It came from our own fix in 0.9.270 for the dark specks around leaves.
 - **Messages with buttons should no longer jump from side to side** with alternate eyes. In exchange, what is on the panel, except the radar, is renewed in every second picture. "Steady button prompts" in the launcher turns it off (`ui_steady` in `vivr_host.toml`).
-- **Picking up a weapon from the ground** should now work with a short press of the left grip, with that hand empty. Not tried in the game yet. Held, the grip still opens the weapon wheel.
+- **Picking up a weapon from the ground** should now work with a short press of the left grip, with that hand empty. Held, the grip still opens the weapon wheel.
 - **The lock-pick gun should now answer to the right trigger**: pull it again and again with your hand still. The first pull does nothing (the first two with somebody beside you). VR menu > Weapons > Holding them > "Minigame trigger" turns it off (`minigame_trigger` in `vivr.toml`).
 
 **Upgrading from 0.9.270:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept, and the new ones start turned on.
 
 **What was tested:** each fix by itself, outside the game. The edges were checked on saved pictures of the game where nothing moves, so please look at cars driving past.
 
-**It may happen that:** next to something that can be picked up but is out of reach, or that is not a weapon, a short press of the left grip puts your gun away.
+**Seen later:** next to something out of reach, a short press of the left grip put your gun away (fixed in 0.9.278). The edges of cars, leaves and lamp posts still flicker at times with `own_other_eye`.
 
 ### New in 0.9.270
 

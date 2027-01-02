@@ -100,6 +100,7 @@ mod hands;
 mod head;
 mod holster;
 mod horn;
+mod inputs;
 mod kick;
 mod lamps;
 mod lead;
@@ -4270,6 +4271,15 @@ impl Frame {
         let blade =
             cfg.arms && me.is_some_and(|t| t.armed) && blade::swings() && !phone::out(now_us);
         fingers::set_fists(fists && on_foot);
+        let free = on_foot
+            && self.wheel == wheel::Phase::Off
+            && !self.hands.wheel()
+            && !self.hands.map()
+            && !phone::out(now_us)
+            && !scene::live()
+            && !ride::chute(now_us);
+        let empty = me.is_some_and(|t| !t.armed) && !tool::out(now_us);
+        minigame::may(now_us, free, empty);
         self.game.turned(
             now_us / 1000,
             driven,
@@ -4616,7 +4626,7 @@ impl Frame {
                 && !pedask::SWIMMING.yes(now_us)
                 && !ride::chute(now_us)
                 && (!pedask::ROAMING.no(now_us) || strike::fights(now_us));
-            let fists = bare && strike::on();
+            let fists = bare && strike::on() && !minigame::busy(now_us);
             let mut from_eyes: [Option<Vec3>; 2] = [None; 2];
             let mut may_hit = [false; 2];
             for (k, goal) in goals.iter_mut().enumerate() {

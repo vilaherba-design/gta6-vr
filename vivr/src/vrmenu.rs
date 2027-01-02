@@ -491,7 +491,7 @@ static HOLDING: &[Item] = &[
     flag("Tools in the hand", "hand_tools", M, true,
         "Binoculars, rod and flashlight work with the triggers. Bring the binoculars to your eyes to look; right stick: zoom."),
     flag("Minigame trigger", "minigame_trigger", M, true,
-        "Empty hands: tap the right trigger with your hand still and it is the game's, as with the lock-pick gun."),
+        "Empty hands: tap the right trigger with your hand still and it is the game's (lock-pick gun). Slim jims and safes get the stick too."),
     flag("Long gun on back", "gun_on_back", M, true,
         "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
