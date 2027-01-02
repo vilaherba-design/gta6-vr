@@ -3289,7 +3289,9 @@ impl<'a> Session<'a> {
                     .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
             );
         }
-        // (0.5.167) The rounds beside the gun, and the watch.
+        // (0.5.167) The rounds beside the gun, and the watch: nearer than the interface's panel, so
+        // over it (added after it, below).
+        let mut near: [Option<*const xr::CompositionLayerBaseHeader>; 2] = [None; 2];
         if let Some(((m, _), s)) = gun_rounds
             .filter(|_| around_shown && !in_scope && !self.sheets_failed)
             .zip(self.rounds.as_ref())
@@ -3304,7 +3306,7 @@ impl<'a> Session<'a> {
             let high = 2.0 * m.radius;
             let size = [high * w as f32 / h as f32, high];
             rounds_quad = self.sheet_quad(s.chain, [0, 0, w, h], at, size);
-            layers.push((&rounds_quad as *const xr::CompositionLayerQuad).cast());
+            near[0] = Some((&rounds_quad as *const xr::CompositionLayerQuad).cast());
         }
         let mut dial_shown = false;
         if let Some((at, s, is)) = on_wrist
@@ -3317,7 +3319,7 @@ impl<'a> Session<'a> {
             let look = if is.alert { flash.min(2) } else { 0 };
             let at = math::beside(at, [DIAL_AT, 0.0]);
             dial_quad = self.sheet_quad(s.chain, [look * side, 0, side, side], at, [DIAL_WIDE; 2]);
-            layers.push((&dial_quad as *const xr::CompositionLayerQuad).cast());
+            near[1] = Some((&dial_quad as *const xr::CompositionLayerQuad).cast());
             dial_shown = true;
         }
         let ui_fresh = self.ui_drawn_at.is_some_and(|t| t.elapsed() < UI_FRESH);
@@ -3495,6 +3497,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        layers.extend(near.into_iter().flatten());
         if let Some((n, d)) = self
             .cuts
             .empty
