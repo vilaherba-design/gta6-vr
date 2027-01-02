@@ -45,10 +45,30 @@
 | The horn by pushing the middle of the steering wheel, and where the wheel is (`vivr/src/horn.rs`, rewritten; changes listed at its top) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 269f0a6, `crates/larp-hle/src/atwheel.rs` and `helm.rs` | GPL-3.0-or-later |
 | When the hands may touch people and things (not in a menu, not while a game is loaded; `vivr/src/settled.rs`, rewritten; changes listed at its top), and how the game says that a thing is part of the building (`held_by` in `vivr/src/grab.rs`) | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 93f728d, `crates/larp-hle/src/grab.rs` and `vehicle.rs` | GPL-3.0-or-later |
 | The laser on the game's own menus: how the game keeps the pages of its menus and chooses a row, with every address (`vivr/src/menulaser.rs`), and when a trigger counts (`vivr_host/src/laser.rs`), both rewritten; changes listed at their tops | [larp-vr, ARVRgold's fork](https://github.com/ARVRgold/larp-vr), branch `gold` at 93f728d, `crates/larp-hle/src/mouselook.rs` and `modules/gameinput/menumouse.rs` (the idea of a mouse on the menus is VODKA's and Darner's) | GPL-3.0-or-later |
+| Firing in a jump or a fall: which of the game's questions put the gun away in the air, what to answer, and the states of the gun's graph (`vivr/src/airfire.rs`, rewritten; changes and the licence's text at its top) | [gta6-vr-mod](https://github.com/jokinclown1/gta6-vr-mod) by jokinclown1, commit 6b57617, `src/vrprobe.c` (notes v127 to v144). Copyright (c) 2026 jokinclown1 | MIT |
 | Weapon fire rate at any frame rate, `vivr/src/cadence.rs` (changes listed at its top) | [Fire Rate Fix](https://github.com/kGierek/fire-rate-fix) 0.1.5 by lagman; it names Kerosene (MIT), VISE (MIT) and VIper as its sources | GPL-3.0-or-later |
 | Closing the game from the VR menu (`vivr_host/src/exit.rs`, `ask_host_exit` and "Exit game" in `vivr/src/vrmenu.rs`; changes listed at the top of `exit.rs`) | [Synergistic's fork of this mod](https://github.com/Synergistic/gta6-vr), commit 5e5ad10 | GPL-3.0 |
 | Keeping the command allocator alive until its list is closed (`host_device` in `vivr_host/src/titleui.rs` and `larpvr/host-bridge/src/titleui.rs`) | [L3xPhantom's fork of this mod](https://github.com/L3xPhantom/gta6-vr), commit d5a0507 | GPL-3.0 |
 | Drawing other button icons into the game's icon movie and handing it over, with the addresses, and the Scaleform movie and bytecode code it needs (`vivr_host/src/icons/`; changes listed at the top of each file; the Quest's looks are ours) | [vodka-continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.5, `crates/larp-game/src/prompts.rs`, `prompts/` and `crates/larp-formats/src/gfx.rs`, `abc.rs`: a modified version of VODKA by skuza, with work of larp and Darner (tyr0nsur) | GPL-3.0-or-later |
+
+The licence of gta6-vr-mod, by jokinclown1:
+
+> MIT License. Copyright (c) 2026 jokinclown1
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+> and associated documentation files (the "Software"), to deal in the Software without
+> restriction, including without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+> BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
 releases: the launcher downloads it from

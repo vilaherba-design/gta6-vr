@@ -107,6 +107,8 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 **Puñetazos de verdad** (en pruebas): el puño daña a quien toca y donde lo toca, y la mano abierta empuja. Los dos puños ante la cara paran casi todo un golpe. Se apagan en menú VR > **En pruebas** > **Puñetazos de verdad**, y entonces el golpe rápido es el puñetazo del propio juego.
 
+**Saltar y caer:** el arma sigue en tu mano en el aire, y dispara. Se apaga en menú VR > **Armas** > **Disparar al saltar**.
+
 **Cuchillos y bates:** mantén el gatillo derecho y da el golpe moviendo rápido el brazo. Se apaga en menú VR > **Armas** > **Cuchillos y bates**, y entonces ataca el gatillo.
 
 **Si un arma queda mal en tu mano:** cógela, abre el menú y entra en **Armas** > **Arma en la mano**. Puedes moverla, girarla e inclinarla, y ves cómo cambia. Cada arma guarda lo suyo, también al cerrar el juego. **Como estaba** la deja como al principio.
