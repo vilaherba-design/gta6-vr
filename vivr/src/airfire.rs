@@ -27,8 +27,7 @@
 //! > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 //! > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //!
-//! Changed for this mod: written again in Rust; whether the body is in the air is the game's own
-//! mark for it, not its tasks; the gun stays also with the trigger at rest for the first seconds
+//! Changed for this mod: written again in Rust; the gun stays also with the trigger at rest for the first seconds
 //! (theirs: only when it is wanted); the change of state of the on-foot controller is left alone.
 //!
 //! Only the local player, on foot, with a weapon out and VR having the view. Every other question
@@ -112,6 +111,31 @@ static TOLD: Relay = Relay::new(
     u64::from_le_bytes(*b"VRAIRF5\0"),
 );
 
+/// A task's state is set: (task, state). Only read: the player's jump task and in-air task say
+/// when the body is in the air (their vtables and states from jokinclown1's notes v136 and v137).
+const SET_RVA: u32 = 0x0546_C920;
+/// push rsi; sub rsp, 0x20; mov r8d, [rcx+0xd0]; mov eax, r8d.
+const SET_CODE: [u8; 15] = [
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x81, 0xD0, 0x00, 0x00, 0x00, 0x44, 0x89, 0xC0,
+];
+static SET: Relay = Relay::new(
+    SET_RVA,
+    &SET_CODE,
+    Moved::AsIs,
+    u64::from_le_bytes(*b"VRAIRF6\0"),
+);
+/// The vtables (RVA) of the player's tasks: the jump (state 1: from take-off to landing), in the
+/// air (2: in the air, 3: falling on), and for the trace the on-foot controller (5: with a gun),
+/// the gun's task and the weapon's.
+const JUMP_VT: usize = 0x063A_FAD0;
+const AIR_VT: usize = 0x0652_3CA0;
+const FOOT_VT: usize = 0x0651_7F10;
+const GUN_VT: usize = 0x0634_25E0;
+const WEAPON_VT: usize = 0x0634_45A0;
+/// A task that never said it was over counts for no longer than this (us).
+const JUMP_MOST_US: u64 = 4_000_000;
+const AIR_MOST_US: u64 = 20_000_000;
+
 /// "Something else has the body in the air": (the ped's id) -> bool. The first test above asks it
 /// after "is the body in the air", and its yes is a no of its own. Only called, never changed.
 const TAKEN_RVA: usize = 0x0171_37F0;
@@ -122,12 +146,18 @@ const TAKEN_CODE: [u8; 11] = [
 
 /// A task's ped.
 const TASK_PED: usize = 0x10;
-/// The ped's part with its state of movement (the getter game+0x4d9f7c0), and in it: whether the
-/// body is in the air (read last by game+0x4ead8e0), and the two words that are 2 in the water.
+/// The ped's part with its state of movement (the getter game+0x4d9f7c0), and in it: a mark read
+/// last by game+0x4ead8e0 (not set in a plain jump or fall: seen in the game), and the two words
+/// that are 2 in the water.
 const MOVE_KIND: u16 = 44;
 const MOVE_AIR: usize = 0xEC8;
 const MOVE_WORDS: [usize; 2] = [0x14, 0x18];
 const MOVE_WATER: u32 = 2;
+/// For the trace: the ped's part with its physics (the getter game+0x4e63d10) and the byte and bit
+/// in it that game+0x2026c30 wants set for the gun to go on.
+const BODY_KIND: u16 = 50;
+const BODY_STANDS: usize = 0x234;
+const BODY_STANDS_BIT: u8 = 0x40;
 
 /// A graph: what it is made of, its state now, who is told of its changes (pairs of an object and
 /// a function) and how many.
@@ -195,6 +225,18 @@ static FRAME_US: AtomicU64 = AtomicU64::new(0);
 /// When the player was last on foot with a weapon out, and a trigger last pulled (us).
 static GUN_US: AtomicU64 = AtomicU64::new(0);
 static PULL_US: AtomicU64 = AtomicU64::new(0);
+/// The tasks that have the body in the air and since when (0: none).
+static JUMP_TASK: AtomicUsize = AtomicUsize::new(0);
+static JUMP_US: AtomicU64 = AtomicU64::new(0);
+static AIR_TASK: AtomicUsize = AtomicUsize::new(0);
+static AIR_US: AtomicU64 = AtomicU64::new(0);
+/// `air_fire_trace` (for tests): what happened, by turns; each the time (us, 40 bits), what (8
+/// bits) and a number (16 bits).
+static TRACE: AtomicBool = AtomicBool::new(false);
+static KEPT: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
+static KEPT_N: AtomicUsize = AtomicUsize::new(0);
+static KEPT_TOLD: AtomicUsize = AtomicUsize::new(0);
+static SIGNS: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The time in the air: when it began and when it was last seen (us; 0: none yet).
 static AIR_FROM: AtomicU64 = AtomicU64::new(0);
 static AIR_LAST: AtomicU64 = AtomicU64::new(0);
@@ -231,6 +273,21 @@ pub fn on() -> bool {
 
 pub fn set_parts(parts: u32) {
     PARTS.store(parts, Ordering::Relaxed);
+}
+
+pub fn set_trace(on: bool) {
+    TRACE.store(on, Ordering::Relaxed);
+}
+
+/// Keeps one thing that happened for the trace.
+fn keep(what: u8, n: u16) {
+    if TRACE.load(Ordering::Relaxed) {
+        let i = KEPT_N.fetch_add(1, Ordering::Relaxed) % KEPT.len();
+        KEPT[i].store(
+            viper_rt::sys::now_us() << 24 | u64::from(what) << 16 | u64::from(n),
+            Ordering::Relaxed,
+        );
+    }
 }
 
 /// For tests: 0 no; n: each time in the air with a trigger pulled, the next of the first n + 1 of
@@ -280,11 +337,27 @@ pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
     if gun {
         GUN_US.store(now_us, Ordering::Relaxed);
     }
+    if TRACE.load(Ordering::Relaxed) {
+        let body = crate::probe::part(ped, BODY_KIND, BODY_STANDS + 1);
+        let stands = body.map_or(2, |b| {
+            u32::from(rd::<u8>(b + BODY_STANDS) & BODY_STANDS_BIT != 0)
+        });
+        let mark = if at == 0 {
+            2
+        } else {
+            u32::from(rd::<u8>(at + MOVE_AIR))
+        };
+        let signs = stands * 10 + mark;
+        if SIGNS.swap(signs, Ordering::Relaxed) != signs {
+            keep(b's', signs as u16);
+        }
+    }
     let pulled = trigger > PULLED;
     if pulled {
         PULL_US.store(now_us, Ordering::Relaxed);
     }
     if pulled && !HELD.swap(pulled, Ordering::Relaxed) {
+        keep(b'p', 1);
         PULLS.fetch_add(1, Ordering::Relaxed);
     } else if !pulled {
         HELD.store(false, Ordering::Relaxed);
@@ -310,7 +383,11 @@ unsafe fn air(now_us: u64) -> Option<u64> {
     }
     let last = AIR_LAST.load(Ordering::Relaxed);
     let over = last == 0 || now_us.saturating_sub(last) > AFTER_US;
-    if rd::<u8>(at + MOVE_AIR) != 0 {
+    let since = |at: &AtomicU64| match at.load(Ordering::Relaxed) {
+        0 => u64::MAX,
+        at => now_us.saturating_sub(at),
+    };
+    if since(&JUMP_US) < JUMP_MOST_US || since(&AIR_US) < AIR_MOST_US {
         if over {
             AIR_FROM.store(now_us, Ordering::Relaxed);
             for n in &DONE {
@@ -380,6 +457,9 @@ unsafe extern "system" fn use_detour(ped: usize, weapon: usize, data: usize, fla
     let f: unsafe extern "system" fn(usize, usize, usize, usize) -> usize =
         core::mem::transmute(original);
     let out = f(ped, weapon, data, flag);
+    if ped != 0 && ped == PED.load(Ordering::Relaxed) && out & 0xFF == 0 {
+        keep(b'u', 0);
+    }
     if out & 0xFF == 0
         && (weapon != 0 || data != 0)
         && part(PART_USE)
@@ -400,6 +480,9 @@ unsafe extern "system" fn sprint_detour(task: usize, b: usize, c: usize, d: usiz
     let f: unsafe extern "system" fn(usize, usize, usize, usize) -> usize =
         core::mem::transmute(original);
     let out = f(task, b, c, d);
+    if out & 0xFF != 0 {
+        keep(b'r', 1);
+    }
     if out & 0xFF != 0 && part(PART_SPRINT) && flying(rd::<usize>(task + TASK_PED)) {
         did(PART_SPRINT);
         return with(out, false);
@@ -415,6 +498,9 @@ unsafe extern "system" fn blocked_detour(ped: usize, data: usize, c: usize, d: u
     let f: unsafe extern "system" fn(usize, usize, usize, usize) -> usize =
         core::mem::transmute(original);
     let out = f(ped, data, c, d);
+    if out & 0xFF != 0 && ped == PED.load(Ordering::Relaxed) {
+        keep(b'b', 1);
+    }
     if out & 0xFF != 0 && part(PART_BLOCKED) && flying(ped) {
         did(PART_BLOCKED);
         return with(out, false);
@@ -514,6 +600,7 @@ unsafe extern "system" fn told_detour(task: usize, event: usize, c: usize, d: us
                 GRAPHS.fetch_add(1, Ordering::Relaxed);
             }
             if let Some(id) = state_id(rd::<usize>(event + 0x20)) {
+                keep(b'g', id as u16);
                 let before = STATES.load(Ordering::Relaxed);
                 STATES.store(before << 8 | u64::from(id.min(99) + 1), Ordering::Relaxed);
                 CHANGES.fetch_add(1, Ordering::Relaxed);
@@ -523,6 +610,56 @@ unsafe extern "system" fn told_detour(task: usize, event: usize, c: usize, d: us
     let f: unsafe extern "system" fn(usize, usize, usize, usize) -> usize =
         core::mem::transmute(original);
     f(task, event, c, d)
+}
+
+/// Whether a task at `state` (the jump's, or else the in-air one's) has the body in the air.
+fn has_it_up(jump: bool, state: i32) -> bool {
+    if jump {
+        state == 1
+    } else {
+        state == 2 || state == 3
+    }
+}
+
+unsafe extern "system" fn set_detour(task: usize, state: i32, c: usize, d: usize) -> usize {
+    let original = SET.original();
+    if original == 0 {
+        return 0;
+    }
+    let ped = PED.load(Ordering::Relaxed);
+    if ped != 0 && plausible(task) && rd::<usize>(task + TASK_PED) == ped {
+        let vt = rd::<usize>(task).wrapping_sub(viper_rt::hooks::game_base());
+        let what = match vt {
+            JUMP_VT => b'J',
+            AIR_VT => b'A',
+            FOOT_VT => b'C',
+            GUN_VT => b'G',
+            WEAPON_VT => b'W',
+            _ => 0,
+        };
+        if what != 0 {
+            // The state it leaves: bits 18 to 24 of the word at +0xd0.
+            let from = rd::<u32>(task + 0xD0) >> 18 & 0x7F;
+            keep(what, (from * 100 + (state & 0x7F) as u32) as u16);
+        }
+        if vt == JUMP_VT || vt == AIR_VT {
+            let (held, at) = if vt == JUMP_VT {
+                (&JUMP_TASK, &JUMP_US)
+            } else {
+                (&AIR_TASK, &AIR_US)
+            };
+            if has_it_up(vt == JUMP_VT, state) {
+                if held.swap(task, Ordering::Relaxed) != task || at.load(Ordering::Relaxed) == 0 {
+                    at.store(viper_rt::sys::now_us(), Ordering::Relaxed);
+                }
+            } else {
+                at.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+    let f: unsafe extern "system" fn(usize, i32, usize, usize) -> usize =
+        core::mem::transmute(original);
+    f(task, state, c, d)
 }
 
 /// Puts the detours in (home thread). The text says how it went.
@@ -538,18 +675,19 @@ pub unsafe fn start() -> String {
         Err(e) => alloc::format!("NOT in: {e}"),
     };
     alloc::format!(
-        "can it be used: {}; sprint: {}; blocked: {}; its states: {}, {}; the body taken: {}",
+        "can it be used: {}; sprint: {}; blocked: {}; its states: {}, {}; in the air: {}; the body taken: {}",
         say(USE.install(use_detour as *const () as usize)),
         say(SPRINT.install(sprint_detour as *const () as usize)),
         say(BLOCKED.install(blocked_detour as *const () as usize)),
         say(TOLD.install(told_detour as *const () as usize)),
         say(STEP.install(step_detour as *const () as usize)),
+        say(SET.install(set_detour as *const () as usize)),
         if taken { "known" } else { "NOT known" }
     )
 }
 
 pub fn unload() {
-    for r in [&USE, &SPRINT, &BLOCKED, &STEP, &TOLD] {
+    for r in [&USE, &SPRINT, &BLOCKED, &STEP, &TOLD, &SET] {
         r.release();
     }
 }
@@ -563,9 +701,37 @@ fn states_text(packed: u64) -> String {
     out
 }
 
+/// The trace's line: what was kept since the last one (the time in seconds, what, the number).
+fn tell_trace() {
+    if !TRACE.load(Ordering::Relaxed) {
+        return;
+    }
+    let (n, told) = (
+        KEPT_N.load(Ordering::Relaxed),
+        KEPT_TOLD.load(Ordering::Relaxed),
+    );
+    if n == told {
+        return;
+    }
+    let from = told.max(n.saturating_sub(KEPT.len()));
+    let mut line = String::new();
+    for i in from..n {
+        let v = KEPT[i % KEPT.len()].load(Ordering::Relaxed);
+        line += &alloc::format!(
+            " {:.3}{}{}",
+            (v >> 24) as f64 / 1.0e6,
+            (v >> 16) as u8 as char,
+            v & 0xFFFF
+        );
+    }
+    KEPT_TOLD.store(n, Ordering::Relaxed);
+    viper::log!("vr air trace ({} lost):{line}", from - told);
+}
+
 /// Once a run of the timer with the VR camera on: tells in the log a time in the air with a gun
 /// out that is over.
 pub fn tick(now_us: u64) {
+    tell_trace();
     let last = AIR_LAST.load(Ordering::Relaxed);
     if now_us.saturating_sub(last) <= 2 * AFTER_US || !OPEN.swap(false, Ordering::Relaxed) {
         return;
@@ -612,7 +778,7 @@ mod tests {
 
     #[test]
     fn every_moved_start_is_long_enough_for_the_jump() {
-        for r in [&USE, &SPRINT, &BLOCKED, &STEP, &TOLD] {
+        for r in [&USE, &SPRINT, &BLOCKED, &STEP, &TOLD, &SET] {
             assert!(r.prologue.len() >= 14, "{:#x}", r.rva);
         }
     }
@@ -654,6 +820,12 @@ mod tests {
         assert_eq!(step_answer(ALL, 15, READY, false, true), None);
         // Each part on its own.
         assert_eq!(step_answer(PART_USE, LOW, READY, false, true), None);
+    }
+
+    #[test]
+    fn the_tasks_say_when_the_body_is_up() {
+        assert!(has_it_up(true, 1) && !has_it_up(true, 2) && !has_it_up(true, 0));
+        assert!(has_it_up(false, 2) && has_it_up(false, 3) && !has_it_up(false, 4));
     }
 
     #[test]

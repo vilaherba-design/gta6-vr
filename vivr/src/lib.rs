@@ -7039,6 +7039,7 @@ fn register(m: &mut Mod) {
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
     airfire::set_on(bool_setting(m, "air_fire", true));
     airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 127.0) as u32);
+    airfire::set_trace(bool_setting(m, "air_fire_trace", false));
     airfire::set_ab(f32_setting(m, "air_fire_ab", 0.0, 0.0, 4.0) as u32);
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
     let fire_rate = bool_setting(m, "fire_rate", true);
