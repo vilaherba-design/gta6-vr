@@ -180,8 +180,13 @@ pub fn start(g: &Game<'_>) {
         let _ = crate::food::tick(g);
         Ok(Flow::Continue)
     });
+    g.every(33, |_| {
+        crate::gauges::listen();
+        Ok(Flow::Continue)
+    });
     g.every(100, |g| {
         let _ = step(g);
+        let _ = crate::gauges::tick(g);
         Ok(Flow::Continue)
     });
 }
@@ -454,6 +459,7 @@ pub fn note() -> alloc::string::String {
         + &crate::swim::note()
         + &crate::door::note()
         + &crate::guide::note()
+        + &crate::gauges::note()
         + &crate::food::note()
         + &crate::gate::note()
 }

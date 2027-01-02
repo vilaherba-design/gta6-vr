@@ -4,9 +4,10 @@
 //! each is a small quad of its own that faces the head, shown with the picture of that same pose,
 //! so it stays on the gun however old the picture is.
 //!
-//! The block `Local\VivrMarks1` ("VRK1", 128 bytes): 0 magic, 4 version, 8 sequence (odd while it
+//! The block `Local\VivrMarks1` ("VRK1", 192 bytes; 128 before version 4): 0 magic, 4 version, 8 sequence (odd while it
 //! is written), 12 the VRP1 pose, 16 how many, then from 32 for each: x, y, z, radius (m, f32) and
-//! kind (u32: 0 go there, 1 there it is; version 3: 3 the aim dot).
+//! kind (u32: 0 go there, 1 there it is; version 3: 3 the aim dot; version 4: 4 the gun's rounds, 5 the
+//! head of who speaks).
 //! (0.5.47) Kind 2 is no ring: while the player's eye is at a rifle's scope the game's picture is
 //! what is seen in it (vivr 0.9.186, scope.rs), and this says where it is shown and how big.
 
@@ -21,8 +22,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 pub(crate) const MAGIC: u32 = 0x314B_5256; // "VRK1"
-pub(crate) const SIZE: usize = 128;
-pub(crate) const MOST: usize = 4;
+pub(crate) const SIZE: usize = 192;
+pub(crate) const MOST: usize = 6;
 const FIRST: usize = 32;
 const EACH: usize = 20;
 /// Sets kept, for a picture some frames old.
@@ -32,6 +33,12 @@ const OLD: u32 = 40;
 
 /// (0.5.127) The aim dot, where the gun will hit (vivr 0.9.230).
 pub(crate) const DOT: u32 = 3;
+
+/// (0.5.166) The rounds in the gun, beside it (vivr 0.9.257, gauges.rs): above the kind's byte how many
+/// (12 bits) and whether they are few; and the head of who says the line on the screen.
+const ROUNDS: u32 = 4;
+const FEW: u32 = 1 << 20;
+const SPEAKER: u32 = 5;
 
 /// The picture: a ring of each kind side by side, and the dot.
 pub(crate) const SIDE: u32 = 128;
@@ -153,6 +160,21 @@ impl Marks {
         (fov_deg > 0.5 && fov_deg < SCOPE_FOV_MOST)
             .then(|| self.of(pose).find(|m| m.kind & 0xff == SCOPE))
             .flatten()
+    }
+}
+
+impl Marks {
+    /// The rounds to show beside the gun in a picture drawn with `pose`, and where.
+    pub(crate) fn rounds(&self, pose: u32) -> Option<(Mark, crate::dial::Rounds)> {
+        let m = self.of(pose).find(|m| m.kind & 0xff == ROUNDS)?;
+        let clip = m.kind >> 8 & 0xfff;
+        let few = m.kind & FEW != 0;
+        Some((m, crate::dial::Rounds { clip, few }))
+    }
+
+    /// Where the head of who speaks is.
+    pub(crate) fn speaker(&self, pose: u32) -> Option<[f32; 3]> {
+        self.of(pose).find(|m| m.kind == SPEAKER).map(|m| m.at)
     }
 }
 
@@ -435,7 +457,7 @@ mod tests {
         m.keep(Set {
             pose: 10,
             n: 2,
-            marks: [scope, ring, ring, ring],
+            marks: [scope, ring, ring, ring, ring, ring],
         });
         m.keep(Set {
             pose: 12,
@@ -457,6 +479,28 @@ mod tests {
         assert_eq!(zoomed(0), 1.0);
         assert_eq!(zoomed(200), 1.0);
         assert!((zoomed(400) - 0.844).abs() < 0.01 && (zoomed(1000) - 0.338).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_rounds_and_who_speaks_are_no_rings() {
+        let of = |kind: u32, x: f32| Mark {
+            at: [x, 0.0, -1.0],
+            radius: 0.019,
+            kind,
+        };
+        let mut m = Marks::default();
+        let mut marks = [Mark::default(); MOST];
+        (marks[0], marks[1]) = (of(ROUNDS | 17 << 8 | FEW, 0.1), of(SPEAKER, 2.0));
+        m.keep(Set {
+            pose: 8,
+            n: 2,
+            marks,
+        });
+        let (at, r) = m.rounds(8).unwrap();
+        assert_eq!((at.at[0], r.clip, r.few), (0.1, 17, true));
+        assert_eq!(m.speaker(9), Some([2.0, 0.0, -1.0]));
+        assert!(m.of(8).all(|m| tile(m.kind).is_none()));
+        assert!(m.rounds(100).is_none() && m.speaker(7).is_none());
     }
 
     #[test]

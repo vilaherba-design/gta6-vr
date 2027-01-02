@@ -18,9 +18,10 @@ pub fn on() -> bool {
 }
 
 pub const NAME: &str = "Local\\VivrMarks1";
-pub const SIZE: usize = 128;
 const MAGIC: u32 = 0x314B_5256; // "VRK1"
-const MOST: usize = 4;
+/// How many go out, to a host that reads them all (version 4, host 0.5.166) and to one before it.
+const MOST: usize = 6;
+const MOST_OLD: usize = 4;
 
 static BLOCK: AtomicUsize = AtomicUsize::new(0);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
@@ -34,7 +35,8 @@ pub struct Mark {
     /// In the headset's space (OpenXR LOCAL, m).
     pub at: [f32; 3],
     pub radius: f32,
-    /// 0: go there; 1: the hand is there; 2: what is seen in a scope (scope.rs); 3: the aim dot.
+    /// 0: go there; 1: the hand is there; 2: what is seen in a scope (scope.rs); 3: the aim dot;
+    /// 4: the gun's rounds, 5: who speaks (gauges.rs).
     pub kind: u32,
 }
 
@@ -57,11 +59,9 @@ pub fn publish(pose: u32, marks: impl Iterator<Item = Mark>) {
         fence(Ordering::SeqCst);
         let mut n = 0;
         {
-            // (Kind 2 is the scope's place, not a ring: scope.rs has its own setting.)
-            for m in marks
-                .filter(|m| on() || m.kind & 0xff == crate::scope::KIND || m.kind == DOT)
-                .take(MOST)
-            {
+            let most = if has_gauges() { MOST } else { MOST_OLD };
+            // (Only 0 and 1 are rings: the others have settings of their own.)
+            for m in marks.filter(|m| on() || m.kind & 0xff > 1).take(most) {
                 let at = 32 + 20 * n;
                 for (k, v) in m.at.iter().chain([&m.radius]).enumerate() {
                     wr(at + 4 * k, v.to_bits());
@@ -132,6 +132,11 @@ pub fn has_dot() -> bool {
 /// Whether the host can show what a scope sees (0.5.47 on: its block's version).
 pub fn has_scope() -> bool {
     version() >= 2
+}
+
+/// Whether the host shows the gun's rounds and the subtitles by who speaks (0.5.166 on).
+pub fn has_gauges() -> bool {
+    version() >= 4
 }
 
 /// The version of the host's block (0: not there).

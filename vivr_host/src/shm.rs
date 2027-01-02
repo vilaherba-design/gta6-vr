@@ -190,9 +190,20 @@ pub(crate) fn create() -> bool {
         if !crate::marks::has_block() {
             let m = map(w!("Local\\VivrMarks1"), crate::marks::SIZE);
             if m != 0 {
-                wr32(m, 4, 3); // 2: kind 2, a scope, is shown (0.5.47); 3: kind 3, the aim dot (0.5.127)
+                // 2: kind 2, a scope, is shown (0.5.47); 3: kind 3, the aim dot (0.5.127); 4: six
+                // marks, kinds 4 and 5, the gun's rounds and who speaks (0.5.166).
+                wr32(m, 4, 4);
                 wr32(m, 0, crate::marks::MAGIC);
                 crate::marks::set_block(m);
+            }
+        }
+        // (0.5.166) What the watch on the wrist shows (watch.rs): an extra too.
+        if !crate::watch::has_block() {
+            let m = map(w!("Local\\VivrWatch1"), crate::watch::SIZE);
+            if m != 0 {
+                wr32(m, 4, 1);
+                wr32(m, 0, crate::watch::MAGIC);
+                crate::watch::set_block(m);
             }
         }
         // (0.5.151) The laser on the game's menus (laser.rs): an extra too.
