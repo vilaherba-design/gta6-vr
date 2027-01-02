@@ -384,7 +384,9 @@ fn step(g: &Game<'_>) -> Result<()> {
         .saturating_sub(CHANGED_US.load(Ordering::Relaxed))
         .min(crate::pose::since_shot_us(now_us).unwrap_or(u64::MAX));
     // (All its rounds, the clip's among them; not known: there are.)
-    let spare = w.is_none_or(|w| me.ammo(w).map_or(true, |all| all > clip));
+    let spare = w
+        .and_then(|w| me.ammo(w).ok())
+        .map(|all| all.saturating_sub(clip));
     crate::magazine::look(hash, clip, spare, calm);
     LAST_CLIP.store(if hash == 0 { u32::MAX } else { clip }, Ordering::Relaxed);
     Ok(())

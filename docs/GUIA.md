@@ -188,7 +188,7 @@ Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta
 - **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar en la muñeca**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.
 - **Reloj en la muñeca:** está en esa misma muñeca, junto al radar. Enseña la hora del juego, tu vida en el anillo de fuera, tu chaleco en el anillo azul de dentro y, si te buscan, tus estrellas. Con cada estrella nueva parpadea en rojo y azul y el mando izquierdo vibra dos veces.
 - **Latido:** con un cuarto de vida o menos, los dos mandos laten como un corazón, más deprisa cuanto peor estás.
-- **Balas junto al arma:** levanta el arma y mírala de lado, sin apuntar: junto a ella sale cuántas balas quedan en el cargador. En ámbar, pocas; en rojo, ninguna.
+- **Balas junto al arma:** levanta el arma y mírala de lado, sin apuntar: junto a ella salen las balas del cargador y, más pequeñas, las que te quedan guardadas. En ámbar, pocas; en rojo, ninguna.
 - **Subtítulos con quien habla:** lo que dice la gente sale escrito debajo de quien lo dice. Lo que dice tu personaje y las llamadas siguen en el panel.
 - Todo esto se enciende y se apaga en menú VR > **HUD**.
 

@@ -299,8 +299,8 @@ The other buttons, in any vehicle on land or water:
   blue inner one and, when you are wanted, your stars. With each new star it flashes red and blue and the left
   controller buzzes twice.
 - **Heartbeat:** with a quarter of your health or less both controllers beat like a heart, faster the worse you are.
-- **Rounds on the gun:** hold your gun up and look at it from the side, not aiming: beside it you see how many
-  rounds are left in it. Amber: few; red: none.
+- **Rounds on the gun:** hold your gun up and look at it from the side, not aiming: beside it you see the rounds
+  in it and, smaller, those you carry for it. Amber: few; red: none.
 - **Subtitles by speaker:** what people say is written under whoever says it. Your own lines and phone calls stay
   on the panel.
 - All of these are turned on and off in menu > HUD.

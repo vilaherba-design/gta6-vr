@@ -219,7 +219,7 @@ pub static PAGINAS: &[Pagina] = &[
                     ("Con cada estrella nueva el reloj parpadea y el mando izquierdo vibra dos veces.", "With each new star the watch flashes and the left controller buzzes twice.")),
                 op(&["gun_rounds"], G, SI, ON,
                     ("Balas junto al arma", "Rounds on the gun"),
-                    ("Levanta el arma y mírala: a su lado salen las balas que quedan. Nunca al apuntar.", "Hold your gun up and look at it: the rounds left show beside it. Never as you aim.")),
+                    ("Levanta el arma y mírala: a su lado salen las balas cargadas y las guardadas. Nunca al apuntar.", "Hold your gun up and look at it: the rounds in it and those you carry show beside it. Never as you aim.")),
                 op(&["ui_speaker"], G, SI, ON,
                     ("Subtítulos con quien habla", "Subtitles by speaker"),
                     ("Salen debajo de quien habla. Lo tuyo y las llamadas siguen en el panel.", "They show under whoever speaks. Your lines and calls stay on the panel.")),

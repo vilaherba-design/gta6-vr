@@ -10,7 +10,7 @@
 pub(crate) const DIAL: u32 = 384;
 pub(crate) const DIALS: u32 = 3;
 /// The picture of the rounds.
-pub(crate) const ROUNDS: [u32; 2] = [256, 128];
+pub(crate) const ROUNDS: [u32; 2] = [448, 128];
 
 /// What the watch shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,11 +32,14 @@ pub(crate) struct Face {
 pub(crate) struct Rounds {
     pub clip: u32,
     pub few: bool,
+    /// Those kept for it, if the mod says.
+    pub kept: Option<u32>,
 }
 
 type Rgb = [f32; 3];
 const PLATE: Rgb = [0.035, 0.045, 0.060];
 const WHITE: Rgb = [0.96, 0.97, 0.98];
+const PALE: Rgb = [0.66, 0.71, 0.76];
 const GREEN: Rgb = [0.36, 0.84, 0.47];
 const AMBER: Rgb = [1.0, 0.69, 0.13];
 const RED: Rgb = [1.0, 0.25, 0.20];
@@ -332,7 +335,12 @@ fn ring(c: &mut Canvas, mid: [f32; 2], r: f32, half: f32, share: f32, colour: Rg
     });
 }
 
-/// The number beside the gun: `ROUNDS` points.
+/// How wide `text` (figures alone) is, `high` points high.
+fn figures(text: &str, high: f32) -> f32 {
+    (text.len() as f32 * (WIDE + GAP) - GAP) * high
+}
+
+/// The number beside the gun: `ROUNDS` points. Those in it, a stroke, and smaller those kept for it.
 pub(crate) fn rounds(of: &Rounds, bgra: bool, srgb: bool) -> Vec<u8> {
     let mut c = Canvas::new(ROUNDS);
     let [w, h] = ROUNDS.map(|v| v as f32);
@@ -344,7 +352,13 @@ pub(crate) fn rounds(of: &Rounds, bgra: bool, srgb: bool) -> Vec<u8> {
     };
     // A plate with round ends, as wide as the number needs.
     let high = 74.0;
-    let wide = (text.len() as f32 * (WIDE + GAP) - GAP) * high;
+    let first = figures(&text, high);
+    let (small, lean, room) = (50.0, 13.0, 15.0);
+    let kept = of.kept.map(|n| n.min(999).to_string());
+    let wide = first
+        + kept
+            .as_ref()
+            .map_or(0.0, |k| 2.0 * (room + lean) + figures(k, small));
     let (r, reach) = (h * 0.5 - 4.0, (wide * 0.5 - 24.0).max(0.0));
     c.paint([0.0, 0.0, w - 1.0, h - 1.0], PLATE, |x, y| {
         let p = [x, y];
@@ -355,7 +369,27 @@ pub(crate) fn rounds(of: &Rounds, bgra: bool, srgb: bool) -> Vec<u8> {
         );
         (r + 0.5 - far).min(0.72)
     });
-    write(&mut c, &text, [w * 0.5, h * 0.5], high, colour);
+    let left = (w - wide) * 0.5;
+    write(&mut c, &text, [left + first * 0.5, h * 0.5], high, colour);
+    if let Some(kept) = kept {
+        let x = left + first + room + lean;
+        let (top, foot) = ([x + lean, h * 0.5 - 32.0], [x - lean, h * 0.5 + 32.0]);
+        c.paint(
+            [x - lean - 4.0, top[1] - 4.0, x + lean + 4.0, foot[1] + 4.0],
+            PALE,
+            |px, py| 2.5 + 0.5 - from_line([px, py], foot, top),
+        );
+        let to = x + lean + room + figures(&kept, small) * 0.5;
+        // (On the same line as the others.)
+        let colour = if kept == "0" { RED } else { PALE };
+        write(
+            &mut c,
+            &kept,
+            [to, h * 0.5 + (high - small) * 0.5],
+            small,
+            colour,
+        );
+    }
     c.bytes(bgra, srgb)
 }
 
@@ -422,7 +456,15 @@ mod tests {
     #[test]
     fn blue_goes_first_when_asked() {
         let [a, b] = [false, true].map(|bgra| {
-            let p = rounds(&Rounds { clip: 0, few: true }, bgra, true);
+            let p = rounds(
+                &Rounds {
+                    clip: 0,
+                    few: true,
+                    kept: None,
+                },
+                bgra,
+                true,
+            );
             p.chunks(4).fold([0u8; 3], |m, c| {
                 [m[0].max(c[0]), m[1].max(c[1]), m[2].max(c[2])]
             })
@@ -439,6 +481,7 @@ mod tests {
                     &Rounds {
                         clip: k,
                         few: false,
+                        kept: None,
                     },
                     false,
                     false,

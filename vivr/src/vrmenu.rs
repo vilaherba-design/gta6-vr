@@ -303,7 +303,7 @@ static TELLING: &[Item] = &[
     flag("Heartbeat", "heartbeat", H, true,
         "With a quarter of your health or less, both controllers beat like a heart, faster the worse you are."),
     flag("Rounds on the gun", "gun_rounds", H, true,
-        "Hold your gun up and look at it to see beside it how many rounds are left. Never while you aim."),
+        "Hold your gun up and look at it to see beside it the rounds in it and those you carry. Never while you aim."),
     flag("Subtitles by speaker", "ui_speaker", H, true,
         "What people say is written under whoever says it. Your own lines, and phone calls, stay on the panel."),
 ];

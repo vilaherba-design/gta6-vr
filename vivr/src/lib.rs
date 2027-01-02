@@ -4725,14 +4725,14 @@ impl Frame {
                     gauges::place(grip, l.dir, thumb, long).map(|at| (at, self.look, l.dir))
                 });
                 let big = self.rounds.step(now_us, to);
-                gauge[0] = to
-                    .zip(gun)
-                    .filter(|_| big > 0.3)
-                    .map(|((at, ..), (clip, few))| guide::Mark {
-                        at: place(at),
-                        radius: gauges::HALF_M * big,
-                        kind: gauges::kind(clip, few),
-                    });
+                gauge[0] =
+                    to.zip(gun)
+                        .filter(|_| big > 0.3)
+                        .map(|((at, ..), (clip, few, kept))| guide::Mark {
+                            at: place(at),
+                            radius: gauges::HALF_M * big,
+                            kind: gauges::kind(clip, few, kept),
+                        });
                 // (Not with a menu on the panel: their strip would be cut out of it.)
                 let free = self.wheel == wheel::Phase::Off && !vrmenu::is_open();
                 gauge[1] = gauges::speaker(now_us)

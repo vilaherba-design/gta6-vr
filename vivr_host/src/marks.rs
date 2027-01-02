@@ -35,7 +35,8 @@ const OLD: u32 = 40;
 pub(crate) const DOT: u32 = 3;
 
 /// (0.5.167) The rounds in the gun, beside it (vivr 0.9.258, gauges.rs): above the kind's byte how many
-/// (12 bits) and whether they are few; and the head of who says the line on the screen, whose words may
+/// (12 bits), whether they are few and (vivr 0.9.270, from bit 21) how many are kept for it and one
+/// more, 0 if it is not said; and the head of who says the line on the screen, whose words may
 /// be wide (the same bit).
 const ROUNDS: u32 = 4;
 const FEW: u32 = 1 << 20;
@@ -171,7 +172,8 @@ impl Marks {
         let m = self.of(pose).find(|m| m.kind & 0xff == ROUNDS)?;
         let clip = m.kind >> 8 & 0xfff;
         let few = m.kind & FEW != 0;
-        Some((m, crate::dial::Rounds { clip, few }))
+        let kept = (m.kind >> 21).checked_sub(1);
+        Some((m, crate::dial::Rounds { clip, few, kept }))
     }
 
     /// Where the head of who speaks is, and whether the words are wide.
@@ -494,14 +496,17 @@ mod tests {
         };
         let mut m = Marks::default();
         let mut marks = [Mark::default(); MOST];
-        (marks[0], marks[1]) = (of(ROUNDS | 17 << 8 | FEW, 0.1), of(SPEAKER | WIDE, 2.0));
+        (marks[0], marks[1]) = (
+            of(ROUNDS | 17 << 8 | FEW | 46 << 21, 0.1),
+            of(SPEAKER | WIDE, 2.0),
+        );
         m.keep(Set {
             pose: 8,
             n: 2,
             marks,
         });
         let (at, r) = m.rounds(8).unwrap();
-        assert_eq!((at.at[0], r.clip, r.few), (0.1, 17, true));
+        assert_eq!((at.at[0], r.clip, r.few, r.kept), (0.1, 17, true, Some(45)));
         assert_eq!(m.speaker(9), Some(([2.0, 0.0, -1.0], true)));
         assert!(m.of(8).all(|m| tile(m.kind).is_none()));
         assert!(m.rounds(100).is_none() && m.speaker(7).is_none());
