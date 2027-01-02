@@ -1,5 +1,5 @@
 **Alpha version of a VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.270 · host 0.5.178 · HUD 0.2.4 · launcher 0.3.16 · game build 1.0.2.1 only.
+Mod 0.9.273 · host 0.5.180 · HUD 0.2.4 · launcher 0.3.19 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.270 · host 0.5.178 · HUD 0.2.4 · launcher 0.3.16 · game build 1.0.2.
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.270.zip` below.
+1. Download `gta6-vr-v0.9.273.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off** (on VODKA and vodka-continued the mod now does this by itself, see below).
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,9 +17,26 @@ Mod 0.9.270 · host 0.5.178 · HUD 0.2.4 · launcher 0.3.16 · game build 1.0.2.
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** the build just before this one was played on a **real Quest 3**. This exact version has passed the automatic tests but **has not been run in the game yet**; see "What was tested" below. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** the author plays this mod on a **real Quest 3**, and the faults fixed here were found there. The fixes themselves have only passed tests outside the game: this version has **not been run in the game yet**. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.255
+### New since 0.9.270
+
+A quick update for faults found while playing 0.9.270 on a real Quest 3. **None of these fixes has been tried in the game yet.**
+
+**Fixed**
+
+- **Edges of lamp posts, walls and cars should no longer flicker** with the experimental second eye turned on (`own_other_eye`, off by default). It came from our own fix in 0.9.270 for the dark specks around leaves.
+- **Messages with buttons should no longer jump from side to side** with alternate eyes. In exchange, what is on the panel, except the radar, is renewed in every second picture. "Steady button prompts" in the launcher turns it off (`ui_steady` in `vivr_host.toml`).
+- **Pick up a weapon from the ground** with a short press of the left grip, with that hand empty. Held, the grip still opens the weapon wheel.
+- **The lock-pick gun should now answer to the right trigger**: pull it again and again with your hand still. The first pull does nothing (the first two with somebody beside you). VR menu > Weapons > Holding them > "Minigame trigger" turns it off (`minigame_trigger` in `vivr.toml`).
+
+**Upgrading from 0.9.270:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept, and the new ones start turned on.
+
+**What was tested:** each fix by itself, outside the game. The edges were checked on saved pictures of the game where nothing moves, so please look at cars driving past.
+
+**It may happen that:** next to something that can be picked up but is out of reach, or that is not a weapon, a short press of the left grip puts your gun away.
+
+### New in 0.9.270
 
 **Fixed**
 
@@ -50,7 +67,7 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 
 **Upgrading from 0.9.255:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept. The new ones start turned on, except the Quest icons.
 
-**What was tested:** the author played the build just before this one (0.9.267) for about 13 minutes on a **real Quest 3** with Virtual Desktop, without it closing by itself, and the wrist display worked. The motion blur fix, the watch, the alerts, the subtitles, shooting in the air, the radio menu and the Quest icons were also tried in the game with the simulated headset, in the builds where each was made. This exact version has passed the automatic code tests, but **has not been run in the game yet**. What it adds to 0.9.267 is the tools, "Only on the wrist", the spare rounds beside the gun and the reflections fix.
+**What was tested:** the author played the build just before this one (0.9.267) for about 13 minutes on a **real Quest 3** with Virtual Desktop, without it closing by itself, and the wrist display worked. The motion blur fix, the watch, the alerts, the subtitles, shooting in the air, the radio menu and the Quest icons were also tried in the game with the simulated headset, in the builds where each was made. 0.9.270 itself had passed the automatic code tests, but had not been run in the game when it was published. What it adds to 0.9.267 is the tools, "Only on the wrist", the spare rounds beside the gun and the reflections fix.
 
 **Seen in our tests:**
 
