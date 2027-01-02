@@ -1405,9 +1405,13 @@ impl Renderer {
 
     pub(crate) fn clear_ui_targets(&mut self) {
         if self.ui.is_some() {
-            self.wait_idle(500);
+            let idle = self.wait_idle(500);
             self.ui = None;
-            self.held = None;
+            let held = self.held.take();
+            if !idle {
+                // Rather leaked than freed under the card.
+                std::mem::forget(held);
+            }
         }
     }
 
@@ -1722,7 +1726,10 @@ impl Renderer {
         };
         if self.held.is_none() && !self.held_failed {
             match self.make_own(format, size, &self.ps_ui) {
-                Ok(image) => self.held = Some(Held { image, at: None }),
+                Ok(image) => {
+                    log!("headset: the prompts in the world are shown from one eye only, they keep still (ui_steady)");
+                    self.held = Some(Held { image, at: None });
+                }
                 Err(e) => {
                     self.held_failed = true;
                     log!("headset: the prompts in the world may jump between the eyes: {e}");

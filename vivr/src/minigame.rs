@@ -5,8 +5,8 @@
 //! ever (log of 2027-01-02: fists on from first to last, no `GAME_USING`), and no tap got there.
 //!
 //! So it is told by the hand: the trigger tapped again with the hand where it was, or held with nobody
-//! near, is no blow. Then the host hears `GAME_USING`, and both triggers, B and the grips are the
-//! game's, until a moment after the last pull, a walk or a swing. The first tap is lost.
+//! near, is no blow. Then the host hears `GAME_USING`, and both triggers, B and the right grip are
+//! the game's, until a moment after the last pull, a walk or a swing. The first tap is lost.
 //! Only held, a pull of the left trigger ends it: the two together are the guard, and for the game a
 //! weapon drawn. Tapped it does not: a lock with two sides may want the left one held meanwhile.
 //! (In free play RT with empty hands takes hold of whoever is in reach, and does nothing alone.)
@@ -39,7 +39,7 @@ fn said(at: &AtomicU64, now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < SAID_US
 }
 
-/// The triggers, B and the grips are the game's now.
+/// The triggers, B and the right grip are the game's now.
 pub fn plays(now_us: u64) -> bool {
     said(&PLAYS_US, now_us)
 }
@@ -303,8 +303,8 @@ impl Learn {
         self.nothing |= none;
         self.lines += u32::from(!none);
         let what = match why {
-            How::Tapped => "the right trigger tapped with the hand still: it, B, the grips and the right stick are the game's. Tasks",
-            How::Held => "the right trigger held with the hand still: it, B and the grips are the game's. Tasks",
+            How::Tapped => "the right trigger tapped with the hand still: it, B, the right grip and the right stick are the game's. Tasks",
+            How::Held => "the right trigger held with the hand still: it, B and the right grip are the game's. Tasks",
         };
         Some(line(what, &self.now, self.ease.as_ref()))
     }

@@ -191,7 +191,7 @@ menu > Controllers > "Weapon wheel in 3D".
   Weapons > Holding them > "Tools in the hand" turns the three off.
 - **Lock-pick gun and other minigames:** with empty hands the right trigger makes a fist. Tap it again and
   again with your hand still and it is the game's (the first tap is lost, two with somebody beside you); B and
-  the grips are too, until a few seconds after you stop, and the right stick for a moment. With "Real punches"
+  the right grip are too, until a few seconds after you stop, and the right stick for a moment. With "Real punches"
   on and nobody near, holding it does the same.
   Weapons > Holding them > "Minigame trigger" turns it off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch

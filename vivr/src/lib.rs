@@ -4473,7 +4473,8 @@ impl Frame {
         // SAFETY: as above.
         let has = |n| unsafe { pedask::ROAMING.other(ped, n) };
         if let Some(line) = self.learn.step(now_us, how, idle, has) {
-            viper::log!("{line}");
+            // The timer writes it, not the camera's hook.
+            self.arm_note = Some(line);
         }
     }
 
