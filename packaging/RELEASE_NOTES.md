@@ -1,5 +1,5 @@
 **Alpha version of a VR mod for GTA VI on the larp emulator (or its fork VODKA), for Meta Quest 3 with Virtual Desktop.**
-Mod 0.9.255 · host 0.5.162 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1 only.
+Mod 0.9.270 · host 0.5.178 · HUD 0.2.4 · launcher 0.3.16 · game build 1.0.2.1 only.
 
 ### Install
 
@@ -7,7 +7,7 @@ Mod 0.9.255 · host 0.5.162 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1
 
 **By hand** (larp, or VODKA without the launcher):
 
-1. Download `gta6-vr-v0.9.255.zip` below.
+1. Download `gta6-vr-v0.9.270.zip` below.
 2. Copy everything in its `mods` folder into `<larp folder>\bin\mods\` (create it if needed). With VODKA: into the `mods` folder beside `vodka.exe` or `vodka-continued.exe`.
 3. Frame generation **off**, HDR **off** (on VODKA and vodka-continued the mod now does this by itself, see below).
 4. Connect the headset with Virtual Desktop **before** starting the game, then start the game as usual.
@@ -17,9 +17,48 @@ Mod 0.9.255 · host 0.5.162 · HUD 0.2.4 · launcher 0.3.9 · game build 1.0.2.1
 
 Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Controls and settings: [play guide](https://github.com/vilaherba-design/gta6-vr/blob/main/docs/GUIDE.md).
 
-> **How this was tested:** in the game on vodka-continued with an RTX 4090 and a **simulated headset**. This version has **not been tried on a real Quest 3 yet**, and the Linux fix has not been tried on Linux. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
+> **How this was tested:** the build just before this one was played on a **real Quest 3**. This exact version has passed the automatic tests but **has not been run in the game yet**; see "What was tested" below. If something looks wrong in yours, please [tell us](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).
 
-### New since 0.9.210
+### New since 0.9.255
+
+**Fixed**
+
+- **The game no longer closes as VR goes on** when its own motion blur is turned on. Some players had it every time. If you added `postfx = false` to `vivr.toml` because of this, you can leave it there.
+- **After a hard landing** the view should no longer stay low and ahead of your body. Not tried in the game yet.
+
+**New on your wrist and on your gun** (each one can be turned off in VR menu > HUD or in the launcher)
+
+- **A watch on your left wrist**, beside the radar: the game's hour, your health and armour as two rings, and your wanted stars.
+- **Police alert**: with each new star the watch flashes red and blue, and the left controller buzzes twice.
+- **Only on the wrist**: the radar, stars, ammo and health are no longer on the floating panel too. They come back there with the weapon wheel open, in the game's menus, and when the headset does not see your left controller. If you play with an Xbox pad, or want them on the panel, turn off "Only on the wrist" (`ui_wrist_only = false` in `vivr_host.toml`).
+- **Rounds on the gun**: hold it up and look at it from the side to see the rounds in it and those you carry for it.
+- **Heartbeat**: with a quarter of your health or less, both controllers beat like a heart.
+- **Subtitles under whoever speaks.** Your own lines and phone calls stay on the panel, and so do cutscenes.
+
+**New in play**
+
+- **Shoot while you jump or fall**: the gun stays in your hand in the air. The idea and part of the method come from [gta6-vr-mod](https://github.com/jokinclown1/gta6-vr-mod) by jokinclown1.
+- **Binoculars, fishing rod and flashlight** are meant to work with the triggers now. Bring the binoculars to your eyes, or hold the left trigger, to look through them. **Not tried in the game yet**: if one gives you trouble, turn off VR menu > Weapons > Holding them > "Tools in the hand".
+- **The radio menu stays open** when you let go of the stick, so you can choose a station with the stick or the grips.
+- **Quest button icons** in the game's prompts, instead of Xbox ones. Off at first: the switch is on the launcher's first page, and it applies the next time you press Play. Drawn with code from [vodka-continued](https://git.gtahub.st/ClemEsBot1/vodka-continued). The launcher now always asks for Xbox icons, so if your copy of vodka-continued already showed Quest ones, turn this switch on.
+
+**Picture**
+
+- **Contrast, colour, shadows and sharpening** can be changed while you play: VR menu > Picture > Look.
+- **Less delay in the headset**: the frame pacing of VODKA and vodka-continued, made for monitors, is now off. `engine_pacing = true` in `vivr_host.toml` brings it back.
+- With the experimental second eye turned on (`own_other_eye`, off by default): reflections in puddles and wet streets should no longer flicker when you stand or walk (not tried in the game yet; in a fast car they still can), there are fewer dark specks around leaves, and the ground beside your forearm is less blurred. It takes about 200 MB more of the graphics card's memory at 4K.
+
+**Upgrading from 0.9.255:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept. The new ones start turned on, except the Quest icons.
+
+**What was tested:** the author played the build just before this one (0.9.267) for about 13 minutes on a **real Quest 3** with Virtual Desktop, without it closing by itself, and the wrist display worked. The motion blur fix, the watch, the alerts, the subtitles, shooting in the air, the radio menu and the Quest icons were also tried in the game with the simulated headset, in the builds where each was made. This exact version has passed the automatic code tests, but **has not been run in the game yet**. What it adds to 0.9.267 is the tools, "Only on the wrist", the spare rounds beside the gun and the reflections fix.
+
+**Seen in our tests:**
+
+- With `own_other_eye` turned on, bits of old picture can stay beside your arm when a car passes behind it.
+- With very long subtitles, part of the radar's N icon moves together with the words.
+- After casting the fishing line, the right stick does not turn your view until you press B or walk away.
+
+### New in 0.9.255
 
 **Controls that changed**
 
@@ -318,6 +357,6 @@ The gun poses, the kick and the magazine in the hand come from [larp-vr](https:/
 - In earlier tests the picture in the headset sometimes froze about a minute after VR started. The author has not had it while playing. If it happens to you, turn VR off and on (Numpad0) or restart the game, and please tell us.
 - On very fast head turns the edge where new picture comes in can look stretched for a moment (alternate-eye 3D).
 - A long sleeve can stretch for a moment when your arm is far from the game's pose. A short-sleeved top looks best.
-- The game's prompts show Xbox button icons, not Quest ones.
+- The game's prompts show Xbox button icons unless you turn on "Quest button icons" in the launcher.
 
 Unofficial fan project, not affiliated with Rockstar Games or Take-Two Interactive. GPL-3.0-or-later.
