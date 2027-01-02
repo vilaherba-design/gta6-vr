@@ -327,6 +327,11 @@ pub(crate) fn weapon_wheel() -> bool {
     shared().told(crate::shm::GAME_WHEEL)
 }
 
+/// (0.5.176) The mod's menu is open.
+pub(crate) fn mod_menu() -> bool {
+    shared().menu_open()
+}
+
 /// (0.5.63) The left hand is at the steering wheel of the car the player drives.
 pub(crate) fn at_wheel() -> bool {
     shared().told(crate::shm::GAME_AT_WHEEL)

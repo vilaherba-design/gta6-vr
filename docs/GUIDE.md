@@ -306,9 +306,12 @@ The other buttons, in any vehicle on land or water:
 - **Watch on the wrist**, beside that radar: the game's hour, your health in the outer ring, your armour in the
   blue inner one and, when you are wanted, your stars. With each new star it flashes red and blue and the left
   controller buzzes twice.
+- **Only on the wrist:** what your wrist shows (radar, stars, ammunition and health) is not on the panel too.
+  Energy, focus, money, the compass and messages stay there. With the weapon wheel open, or when the headset
+  does not see your left controller, all of it is back on the panel.
 - **Heartbeat:** with a quarter of your health or less both controllers beat like a heart, faster the worse you are.
-- **Rounds on the gun:** hold your gun up and look at it from the side, not aiming: beside it you see how many
-  rounds are left in it. Amber: few; red: none.
+- **Rounds on the gun:** hold your gun up and look at it from the side, not aiming: beside it you see the rounds
+  in it and, smaller, those you carry for it. Amber: few; red: none.
 - **Subtitles by speaker:** what people say is written under whoever says it. Your own lines and phone calls stay
   on the panel.
 - All of these are turned on and off in menu > HUD.
@@ -353,7 +356,7 @@ chooses by hand).
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D |
 | Picture > Look | Contrast, colour, shadows and sharpening |
-| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar and watch on the wrist, police alert, heartbeat, rounds on the gun, subtitles by speaker, hide the crosshair, brightness |
+| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar and watch on the wrist, only on the wrist, police alert, heartbeat, rounds on the gun, subtitles by speaker, hide the crosshair, brightness |
 | Controllers | Vibration (and each gun its own), stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
 | Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated, climb by hand |

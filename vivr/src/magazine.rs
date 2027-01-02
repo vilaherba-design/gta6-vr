@@ -156,10 +156,14 @@ static ROUNDS: AtomicU32 = AtomicU32::new(NO_GUN);
 const NO_GUN: u32 = u32::MAX;
 const FEW: u32 = 1 << 31;
 
-/// The rounds in the gun in the hand, and whether they are few.
-pub fn rounds() -> Option<(u32, bool)> {
+/// And the rounds for it that are not in it. `NO_GUN`: not known.
+static SPARE: AtomicU32 = AtomicU32::new(NO_GUN);
+
+/// The rounds in the gun in the hand, whether they are few, and those kept for it, if known.
+pub fn rounds() -> Option<(u32, bool, Option<u32>)> {
     let v = ROUNDS.load(Ordering::Relaxed);
-    (v != NO_GUN).then_some((v & !FEW, v & FEW != 0))
+    let spare = SPARE.load(Ordering::Relaxed);
+    (v != NO_GUN).then_some((v & !FEW, v & FEW != 0, (spare != NO_GUN).then_some(spare)))
 }
 
 /// The rounds in it (barrels.rs shows only those in its chambers).
@@ -966,8 +970,11 @@ unsafe fn read_gun(
 }
 
 /// Ten times a second on the home thread: `hash` in the hand (0 none) with `clip` rounds, calm
-/// for `calm_us` (nothing fired, loaded or drawn).
-pub fn look(hash: u32, clip: u32, spare: bool, calm_us: u64) {
+/// for `calm_us` (nothing fired, loaded or drawn). `kept`: the rounds for it that are not in it.
+pub fn look(hash: u32, clip: u32, kept: Option<u32>, calm_us: u64) {
+    SPARE.store(kept.unwrap_or(NO_GUN), Ordering::Relaxed);
+    // (Not known: there are.)
+    let spare = kept.is_none_or(|n| n > 0);
     static TRIED: AtomicU32 = AtomicU32::new(0);
     static TRIES: AtomicU32 = AtomicU32::new(0);
     let weapon = crate::pose::held_weapon(viper_rt::sys::now_us());

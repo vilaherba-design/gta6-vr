@@ -239,6 +239,8 @@ pub(crate) struct Config {
     pub ui_height: f32,
     /// The radar and the ammunition on the back of the left wrist too, when it is looked at.
     pub ui_wrist: bool,
+    /// (0.5.176) What is shown on the wrist is not on the panel.
+    pub ui_wrist_only: bool,
     /// (0.5.167) There too, drawn by the host itself: a watch with the game's hour, the health and
     /// the armour in rings and the wanted stars.
     pub ui_watch: bool,
@@ -355,6 +357,7 @@ impl Config {
         ui_width: 1.4,
         ui_height: -0.05,
         ui_wrist: true,
+        ui_wrist_only: true,
         ui_watch: true,
         police_alert: true,
         heartbeat: true,
@@ -668,6 +671,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "ui_distance" => parse_f32(v, 0.4, 5.0).map(|x| c.ui_distance = x).is_some(),
             "ui_width" => parse_f32(v, 0.2, 6.0).map(|x| c.ui_width = x).is_some(),
             "ui_wrist" => parse_bool(v).map(|x| c.ui_wrist = x).is_some(),
+            "ui_wrist_only" => parse_bool(v).map(|x| c.ui_wrist_only = x).is_some(),
             "ui_watch" => parse_bool(v).map(|x| c.ui_watch = x).is_some(),
             "police_alert" => parse_bool(v).map(|x| c.police_alert = x).is_some(),
             "heartbeat" => parse_bool(v).map(|x| c.heartbeat = x).is_some(),

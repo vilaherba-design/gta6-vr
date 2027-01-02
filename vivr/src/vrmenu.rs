@@ -339,6 +339,8 @@ static HUD: &[Item] = &[
 
 /// What tells you things without the panel (0.9.258).
 static TELLING: &[Item] = &[
+    flag("Only on the wrist", "ui_wrist_only", H, true,
+        "What your wrist shows (radar, stars, ammo, health) is left out of the panel. The rest stays there."),
     flag("Watch on wrist", "ui_watch", H, true,
         "On that same wrist, a watch with the game's hour, your health (outer ring), your armour (blue ring) and your wanted stars."),
     flag("Police alert", "police_alert", H, true,
@@ -346,7 +348,7 @@ static TELLING: &[Item] = &[
     flag("Heartbeat", "heartbeat", H, true,
         "With a quarter of your health or less, both controllers beat like a heart, faster the worse you are."),
     flag("Rounds on the gun", "gun_rounds", H, true,
-        "Hold your gun up and look at it to see beside it how many rounds are left. Never while you aim."),
+        "Hold your gun up and look at it to see beside it the rounds in it and those you carry. Never while you aim."),
     flag("Subtitles by speaker", "ui_speaker", H, true,
         "What people say is written under whoever says it. Your own lines, and phone calls, stay on the panel."),
 ];

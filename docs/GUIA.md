@@ -195,8 +195,9 @@ Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta
 - **Comida del pecho:** se enciende y se apaga en menú VR > **Juego** > **Comida del pecho**. Cierra el agarre izquierdo en el lado izquierdo del pecho y sube la mano a la boca sin parar: la comida sale en la mano, el mando vibra y al llegar a la boca recuperas vida. Si dejas la mano quieta con el agarre cerrado, se abre la rueda de armas. Si la sueltas antes, vuelve a la bolsa.
 - **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar en la muñeca**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.
 - **Reloj en la muñeca:** está en esa misma muñeca, junto al radar. Enseña la hora del juego, tu vida en el anillo de fuera, tu chaleco en el anillo azul de dentro y, si te buscan, tus estrellas. Con cada estrella nueva parpadea en rojo y azul y el mando izquierdo vibra dos veces.
+- **Solo en la muñeca:** lo que ya sale en la muñeca (radar, estrellas, balas y vida) no se repite en el panel. Siguen allí la energía, la concentración, el dinero, la brújula y los avisos. Con la rueda de armas abierta, o si las gafas dejan de ver el mando izquierdo, vuelve todo al panel.
 - **Latido:** con un cuarto de vida o menos, los dos mandos laten como un corazón, más deprisa cuanto peor estás.
-- **Balas junto al arma:** levanta el arma y mírala de lado, sin apuntar: junto a ella sale cuántas balas quedan en el cargador. En ámbar, pocas; en rojo, ninguna.
+- **Balas junto al arma:** levanta el arma y mírala de lado, sin apuntar: junto a ella salen las balas del cargador y, más pequeñas, las que te quedan guardadas. En ámbar, pocas; en rojo, ninguna.
 - **Subtítulos con quien habla:** lo que dice la gente sale escrito debajo de quien lo dice. Lo que dice tu personaje y las llamadas siguen en el panel.
 - Todo esto se enciende y se apaga en menú VR > **HUD**.
 
@@ -220,7 +221,7 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | Recentrar | Recentrar la vista, como Num 5 |
 | Imagen | Campo de visión, tamaño de imagen, 3D y pantalla plana |
 | Imagen > Aspecto | Contraste, color, sombras y nitidez |
-| HUD | Tamaño de este menú, panel del HUD, radar y reloj en la muñeca, aviso de policía, latido, balas junto al arma, subtítulos con quien habla, ocultar la cruz de apuntar y brillo |
+| HUD | Tamaño de este menú, panel del HUD, radar y reloj en la muñeca, solo en la muñeca, aviso de policía, latido, balas junto al arma, subtítulos con quien habla, ocultar la cruz de apuntar y brillo |
 | Mandos | Vibración (y propia de cada arma), zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
 | Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
 | Cuerpo | Calibrar, altura, largo de brazos, jugar sentado y trepar con las manos |

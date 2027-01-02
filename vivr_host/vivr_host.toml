@@ -271,6 +271,10 @@ ui_distance = 1.50
 ui_width = 1.54
 # The radar and your ammo on the back of the left wrist, when you look at it like a watch.
 ui_wrist = true
+# (0.5.176) What you have on the wrist (radar, stars, ammo, and health with the watch) is not on the panel
+# too. What is only there stays: energy, focus, money, compass, messages. It all comes back while the left
+# controller is not seen, with the weapon wheel and in the game's menus.
+ui_wrist_only = true
 # (0.5.167) A watch there: the game's hour, your health (outer ring) and armour (inner ring, blue) and
 # your wanted stars.
 ui_watch = true
@@ -279,8 +283,8 @@ police_alert = true
 # (0.5.167) With a quarter of your health or less, both controllers beat like a heart
 # (not while the game's own rumble goes on).
 heartbeat = true
-# (0.5.167) The rounds left in your gun, beside it, when you hold it up and look at it (never in the
-# sights).
+# (0.5.167) The rounds in your gun and those you carry for it, beside it, when you hold it up and look
+# at it (never in the sights).
 gun_rounds = true
 # (0.5.167) The subtitles under the person who speaks. Yours, and those of a phone or the radio, stay on
 # the panel.

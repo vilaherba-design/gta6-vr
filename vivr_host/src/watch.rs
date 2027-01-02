@@ -160,6 +160,11 @@ impl Watch {
         }
     }
 
+    /// The mod says that there are no stars.
+    pub(crate) fn calm(&self) -> bool {
+        self.said.is_some_and(|s| s.stars == 0)
+    }
+
     /// What the watch shows, if the mod says it. `alert`: new stars make it flash.
     pub(crate) fn face(&self, alert: bool) -> Option<Face> {
         let s = self.said?;

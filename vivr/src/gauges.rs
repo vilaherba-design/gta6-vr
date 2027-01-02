@@ -96,7 +96,7 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
         share(health as f32, most as f32).to_bits(),
         armour.unwrap_or(0.0).to_bits(),
         stars.min(6) | (game.max_wanted_level().min(6) << 8),
-        gun.map_or(0, |(clip, _)| clip),
+        gun.map_or(0, |(clip, ..)| clip),
     ];
     // SAFETY: the host's block of SIZE bytes, mapped for the life of the process.
     unsafe { write(b, &words) };
@@ -140,7 +140,8 @@ unsafe fn write(b: usize, words: &[u32]) {
 
 // --- The rounds by the gun ----------------------------------------------------------------------------
 
-/// The mark's kind: this, the rounds above it (12 bits) and whether they are few (bit 20).
+/// The mark's kind: this, the rounds above it (12 bits), whether they are few (bit 20) and from bit 21
+/// on those kept for the gun and one more (0: not known).
 pub const ROUNDS: u32 = 4;
 pub const FEW: u32 = 1 << 20;
 
@@ -201,8 +202,11 @@ pub fn place(grip: Vec3, dir: Vec3, thumb: Vec3, long: bool) -> Option<Vec3> {
     (far.is_finite() && far > 0.1).then(|| at * (1.0 - 0.03 / far))
 }
 
-pub fn kind(clip: u32, few: bool) -> u32 {
-    ROUNDS | (clip.min(999) << 8) | if few { FEW } else { 0 }
+pub fn kind(clip: u32, few: bool, kept: Option<u32>) -> u32 {
+    ROUNDS
+        | (clip.min(999) << 8)
+        | if few { FEW } else { 0 }
+        | kept.map_or(0, |n| n.min(999) + 1) << 21
 }
 
 // --- Who speaks ---------------------------------------------------------------------------------------
@@ -718,8 +722,12 @@ mod tests {
         assert!(place(grip, dir, thumb, true).unwrap().x > at.x + 0.05);
         // (The thumb along the barrel says nothing of its top.)
         assert!(place(grip, dir, dir, false).is_none());
-        assert_eq!(kind(17, true) & 0xff, ROUNDS);
-        assert_eq!(kind(5000, false) >> 8 & 0xfff, 999);
+        assert_eq!(kind(17, true, None), ROUNDS | 17 << 8 | FEW);
+        assert_eq!(kind(5000, false, Some(0)) >> 8 & 0x1fff, 999);
+        assert_eq!(
+            [None, Some(0), Some(5000)].map(|n| kind(1, true, n) >> 21),
+            [0, 1, 1000]
+        );
     }
 
     #[test]

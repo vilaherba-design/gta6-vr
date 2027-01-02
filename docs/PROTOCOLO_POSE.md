@@ -167,9 +167,10 @@ y los subtítulos de quien habla.
 | 32     | 20 bytes cada una | | mod | f32 x, y, z (espacio de las gafas, OpenXR LOCAL, metros), f32 radio (0,005 a 0,5 m), u32 `kind` |
 
 `kind`, en su byte bajo: 0 anillo «ve ahí», 1 anillo «ya estás», 2 mira telescópica (encima, el aumento por 100),
-3 punto de impacto, 4 balas del arma (bits 8 a 19, cuántas; bit 20, quedan pocas), 5 la cabeza de quien dice la
-línea que hay en pantalla (bit 20, es una línea larga). Un mod de antes sigue valiendo con este host, y un host de antes con este mod: el mod
-mira la versión y no escribe lo que el host no conoce.
+3 punto de impacto, 4 balas del arma (bits 8 a 19, cuántas; bit 20, quedan pocas; bits 21 a 31, las guardadas
+más una, 0 si no se sabe, mod 0.9.268), 5 la cabeza de quien dice la línea que hay en pantalla (bit 20, es una
+línea larga). Un mod de antes sigue valiendo con este host, y un host de antes con este mod: el mod mira la
+versión y no escribe lo que el host no conoce.
 
 ## VRW1: el reloj de la muñeca (`Local\VivrWatch1`, 64 bytes)
 
