@@ -2727,6 +2727,14 @@ impl<'a> Session<'a> {
             // (Not in a scene, whose cinema bars would be in them.)
             wrist: cfg.ui_wrist && !shm::scene(),
             off,
+            // (Menus, the wheel and scenes have nothing that hangs on things, and go at their full rate.)
+            steady: cfg.ui_steady
+                && stereo
+                && !markers
+                && !crate::pad::weapon_wheel()
+                && !crate::pad::mod_menu()
+                && !shm::game_paused()
+                && !shm::scene(),
             view,
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,

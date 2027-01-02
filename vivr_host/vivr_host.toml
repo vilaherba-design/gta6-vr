@@ -276,6 +276,9 @@ ui_wrist = true
 # too. What is only there stays: energy, focus, money, compass, messages. It all comes back while the left
 # controller is not seen, with the weapon wheel and in the game's menus.
 ui_wrist_only = true
+# (0.5.180) With alternate eyes: the game's prompts that hang on things (a door, a car) keep still on the
+# panel, and do not jump from side to side with each eye. false: as before.
+ui_steady = true
 # (0.5.167) A watch there: the game's hour, your health (outer ring) and armour (inner ring, blue) and
 # your wanted stars.
 ui_watch = true
