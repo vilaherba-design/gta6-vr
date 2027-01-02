@@ -154,7 +154,8 @@ pub fn start(g: &Game<'_>) {
         // the last word (the menu open).
         let said = menu.step(
             crate::synced::game_paused(),
-            crate::arsenal::has_scope(weapon()) && crate::aims_now(),
+            (crate::arsenal::has_scope(weapon()) || crate::tool::is_optic(viper_rt::sys::now_us()))
+                && crate::aims_now(),
         );
         let stopped = still.step(crate::game_timer(), viper_rt::sys::now_us());
         crate::viewport::set_paused(said || stopped);
@@ -199,6 +200,7 @@ fn step(g: &Game<'_>) -> Result<()> {
     let hash = w.map_or(0, |w| w.hash());
     crate::pose::set_weapon(hash);
     crate::blade::look(hash);
+    crate::tool::look(&me, hash, viper_rt::sys::now_us());
     // The holds learnt (agarre8): read from the mod's store, kept there as they are learnt;
     // (0.9.207) read again when another body is played, each with its own.
     if let Some(body) = crate::hands::to_load() {

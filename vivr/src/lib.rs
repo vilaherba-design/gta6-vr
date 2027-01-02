@@ -138,6 +138,7 @@ mod strike;
 mod swim;
 mod synced;
 mod throw;
+mod tool;
 mod twohand;
 mod viewport;
 mod vrmenu;
@@ -1034,6 +1035,10 @@ impl GameLink {
         self.calls = self.calls.wrapping_add(1);
         let now_us = viper_rt::sys::now_us();
         let phone = phone::out(now_us);
+        // Fishing, that stick pulls at the fish: a step in the room walks nobody into the water.
+        if tool::fishing(now_us) {
+            self.step = None;
+        }
         let strafe = if strafe { GAME_STRAFE } else { 0 }
             | GAME_SEAT_TOLD
             | if seated { GAME_IN_VEHICLE } else { 0 }
@@ -1046,7 +1051,13 @@ impl GameLink {
             }
             | if on_foot && blade { GAME_BLADE } else { 0 }
             | if phone { GAME_PHONE } else { 0 }
-            | if phone && on_foot && pedask::HELD_UP.just_no() {
+            // (0.9.268) Without the phone: fishing, and with GAME_USING it says so; or at the binoculars,
+            // where the right stick is their zoom. The host keeps the right grip, closed on them.
+            | if on_foot
+                && (phone && pedask::HELD_UP.just_no()
+                    || tool::fishing(now_us)
+                    || tool::looking(now_us))
+            {
                 GAME_NO_B
             } else {
                 0
@@ -1056,7 +1067,12 @@ impl GameLink {
             } else {
                 0
             }
-            | if on_foot && (pedask::ROAMING.no(now_us) || pedask::LADDER.yes(now_us)) {
+            // (0.9.268) Fishing, the sticks and buttons are the game's (tool.rs).
+            | if on_foot
+                && (pedask::ROAMING.no(now_us)
+                    || pedask::LADDER.yes(now_us)
+                    || tool::fishing(now_us))
+            {
                 GAME_USING
             } else {
                 0
@@ -2522,6 +2538,11 @@ struct Frame {
     /// The rounds beside the gun, as far as they have come (gauges.rs).
     rounds: gauges::Look,
     scope_view: Option<scope::View>,
+    /// What is seen in the binoculars, and the rod's line (tool.rs).
+    optic: tool::Optic,
+    line: tool::Line,
+    /// The right grip closed while that hand was at work: it is no holster's until it opens.
+    tool_grip: bool,
     look: Vec3,
     link: PoseLink,
     hands: HandsLink,
@@ -2872,6 +2893,9 @@ impl Frame {
             scope: scope::Scope::NEW,
             rounds: gauges::Look::NEW,
             scope_view: None,
+            optic: tool::Optic::NEW,
+            line: tool::Line::NEW,
+            tool_grip: false,
             look: Vec3 {
                 x: 0.0,
                 y: 0.0,
@@ -3423,7 +3447,9 @@ impl Frame {
         }
         // 0.9.188: with the weapon wheel open the stick chooses, and the game's camera is on screen
         // as far as the game knows: whatever it turns, the view stays.
-        if let (true, true, Some(h)) = (can, self.wheel != wheel::Phase::Off, self.steady_held) {
+        // (0.9.268) Fishing too: there the right stick goes round and round.
+        let held = self.wheel != wheel::Phase::Off || tool::fishing(now_us);
+        if let (true, true, Some(h)) = (can, held, self.steady_held) {
             self.steady_off = wrap_angle(h - gp_yaw);
         }
         // 0.9.177: hanging from the parachute the view turns with the body, as with a vehicle (the
@@ -3604,6 +3630,7 @@ impl Frame {
             && !wheel
             && cfg.snap_turn > 0.0
             && !phone::out(now_us)
+            && !tool::fishing(now_us)
             && head.is_some()
             && pose.is_some()
             && self.target.is_some_and(|t| t.on_foot);
@@ -4000,7 +4027,11 @@ impl Frame {
         // only where its answer is used.
         let testing = sidestep::active() || force::active();
         let stick =
-            (cfg.strafe && !testing && me.is_some_and(|t| t.armed || cfg.sidestep.is_some()))
+            // (Fishing, the left stick pulls at the fish.)
+            (cfg.strafe
+                && !testing
+                && !tool::fishing(now_us)
+                && me.is_some_and(|t| t.armed || cfg.sidestep.is_some()))
                 .then(stick_now);
         let want = stick.is_some_and(|(lr, ud)| strafe::wanted(was, lr, ud));
         let armed = me.is_some_and(|t| t.armed);
@@ -4152,7 +4183,7 @@ impl Frame {
         // Field of view: the headset's vertical fov when it publishes one.
         let fov = self.fov_for(pose);
         let fov = if self.scope_view.is_some() {
-            scope::fov(scope::zoom())
+            scope::fov(self.zoom_now(now_us))
         } else {
             fov
         };
@@ -4212,13 +4243,18 @@ impl Frame {
                 let fallen = self.follower.fallen(ARMS_FALL_STREAK);
                 let free = t.on_foot && !fallen && !ladder && !swims && !scene::live();
                 let free = free && pedask::ROAMING.yes(now_us) && !vrmenu::is_open();
-                bump::may(now_us, free, !t.armed);
+                bump::may(now_us, free, !t.armed && !tool::out(now_us));
             }
         }
         let seated = self
             .target
             .is_some_and(|t| !t.on_foot && viper_rt::engine::local_ped() == t.ped);
-        let fists = cfg.fists && cfg.arms && me.is_some_and(|t| !t.armed) && !phone::out(now_us);
+        // 0.9.268: nor with the binoculars, the rod or the flashlight in the hand (tool.rs).
+        let fists = cfg.fists
+            && cfg.arms
+            && me.is_some_and(|t| !t.armed)
+            && !phone::out(now_us)
+            && !tool::out(now_us);
         // 0.9.204: a knife or a bat hits with the arm's swing too.
         let blade =
             cfg.arms && me.is_some_and(|t| t.armed) && blade::swings() && !phone::out(now_us);
@@ -4353,6 +4389,15 @@ impl Frame {
             })
         });
         self.horn.hands(now_us, eyes, both);
+    }
+
+    /// How many times closer what is seen in a scope or in the binoculars is.
+    fn zoom_now(&self, now_us: u64) -> f32 {
+        if tool::looking(now_us) {
+            self.optic.zoom()
+        } else {
+            scope::zoom()
+        }
     }
 
     /// For the log: where the left grip closes in a vehicle, and what it takes there.
@@ -4527,6 +4572,7 @@ impl Frame {
                 && cfg.arms
                 && t.on_foot
                 && !t.armed
+                && !tool::out(now_us)
                 && self.wheel == wheel::Phase::Off
                 && !vrmenu::is_open()
                 && !phone::out(now_us)
@@ -4548,7 +4594,7 @@ impl Frame {
                     && !vrmenu::is_open()
                     && !(climb::on() && pedask::LADDER.yes(now_us))
                     && if k == 1 {
-                        !t.armed && !phone::out(now_us)
+                        !t.armed && !phone::out(now_us) && !tool::out(now_us)
                     } else {
                         twohand::holding(now_us) <= 0.0
                             && !twohand::magazine(now_us).0
@@ -4645,20 +4691,47 @@ impl Frame {
                     let (start, dir) = self.scope.line(now_us, eye, gun_hand, line.start, line.dir);
                     self.scope.step(now_us, eye, self.look, start, dir)
                 };
-                in_scope = self.scope_view.map(|v| {
-                    let d = world_to_headset(
-                        v.dir * scope::AT_M,
-                        body_yaw,
-                        body_pitch,
-                        self.center_yaw,
-                    );
-                    guide::Mark {
-                        at: [p.pos[0] + d[0], p.pos[1] + d[1], p.pos[2] + d[2]],
-                        radius: scope::RADIUS_M,
-                        kind: scope::kind(scope::zoom()),
-                    }
-                });
             }
+            // The binoculars at the eyes, or raised with the left trigger (tool.rs).
+            let pulls = [0, 1].map(|k| h.buttons[k].map_or(0.0, |b| b.trigger));
+            let free = t.on_foot && self.wheel == wheel::Phase::Off && !vrmenu::is_open();
+            let free = free && !phone::out(now_us);
+            if free && guide::has_scope() && tool::is_optic(now_us) {
+                let far = from_eyes[1].map(|v| v.length());
+                let push = self
+                    .hands
+                    .right_stick_both(now_us / 1000)
+                    .map_or(0.0, |s| s[1]);
+                self.scope_view = self.optic.step(now_us, self.look, pulls[0], far, push);
+            } else {
+                self.optic.off();
+            }
+            let b = h.buttons[1].and_then(|b| b.bits);
+            let b = b.is_some_and(|b| b & fingers::BTN_FACE2 != 0);
+            let walks = tool::fishing(now_us) && {
+                let (lr, ud) = stick_now();
+                let reel = self.hands.right_stick_both(now_us / 1000);
+                libm::hypotf(lr, ud) > 0.5 && reel.is_none_or(|[x, y]| libm::hypotf(x, y) < 0.3)
+            };
+            let pulls = tool::Pulls {
+                left: pulls[0],
+                right: pulls[1],
+                b,
+                walks,
+            };
+            // SAFETY: as above.
+            let at = unsafe { viper_rt::engine::position(t.ped) };
+            self.line.tick(now_us, free, pulls, at);
+            let zoom = self.zoom_now(now_us);
+            in_scope = self.scope_view.map(|v| {
+                let d =
+                    world_to_headset(v.dir * scope::AT_M, body_yaw, body_pitch, self.center_yaw);
+                guide::Mark {
+                    at: [p.pos[0] + d[0], p.pos[1] + d[1], p.pos[2] + d[2]],
+                    radius: scope::RADIUS_M,
+                    kind: scope::kind(zoom),
+                }
+            });
             // The aim dot (0.9.230), in the place itself and not in the interface, which hangs on a
             // panel that is no window on the world.
             if let Some(l) = pose::gun_line().filter(|_| {
@@ -4828,9 +4901,14 @@ impl Frame {
             let body_eyes = eyes + self.wall_ped;
             // On a ladder the grips hold on to it: no gun comes out of a holster.
             let climbing = climb::on() && pedask::LADDER.yes(now_us);
+            // (0.9.268) A cast goes over the shoulder with the grip closed on the rod.
+            let works = tool::busy(now_us) || tool::looking(now_us);
+            self.tool_grip =
+                works || self.tool_grip && self.hands.grip(1).is_some_and(|g| g > tool::GRIP_OPEN);
             let grips = [0, 1].map(|k| {
                 holster_goals[k]
                     .and(self.hands.grip(k))
+                    .filter(|_| k == 0 || !self.tool_grip)
                     .map(|g| if climbing { 0.0 } else { g })
             });
             // Food from the chest (food.rs): the left hand.
@@ -4862,7 +4940,7 @@ impl Frame {
                     holster::Reach {
                         turned,
                         down: -self.lean_ped.z,
-                        empty: !t.armed && !grab::holds(1),
+                        empty: !t.armed && !grab::holds(1) && !tool::out(now_us),
                     },
                 );
             } else {
@@ -5365,6 +5443,7 @@ impl Frame {
             && !self.hands.map()
             && !vrmenu::is_open()
             && !phone::out(now_us)
+            && !tool::fishing(now_us)
             // The left grip closing may be the weapon wheel's, whose stick this is; in a vehicle, with
             // it closed on the gun, the right stick drives (host, padmap.rs).
             // (On foot, closed on a long gun, it is neither.)
@@ -7073,6 +7152,7 @@ fn register(m: &mut Mod) {
     bump::set_on(bool_setting(m, "people_stagger", false));
     door::set_on(bool_setting(m, "hand_doors", true));
     guide::set_on(bool_setting(m, "guides", true));
+    tool::set_on(bool_setting(m, "hand_tools", true));
     scope::set_on(bool_setting(m, "scope", true));
     scope::set_zoom(f32_setting(
         m,

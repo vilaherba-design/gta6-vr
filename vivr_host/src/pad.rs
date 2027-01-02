@@ -617,7 +617,8 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // `right_grip = false`: the right grip is RB (take cover) for no one but the mod.
             // (0.5.33) But RB dives in the water and eats what is in the hand, and (0.5.34) while
             // the player uses something the buttons are the game's own.
-            let using = crate::fist::using();
+            // (0.5.176) Fishing, that grip holds the rod.
+            let using = crate::fist::using() && !crate::fist::fishing();
             if !crate::config::get().right_grip && !using && !crate::fist::wants_rb() {
                 keep |= crate::padmap::RIGHT_SHOULDER;
             }
