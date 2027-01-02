@@ -4397,19 +4397,21 @@ impl Frame {
         let own = self.car_hands(now_us, t);
         let eased = self.car_ease.step(own, now_us);
         let mine = own != [carhands::Whose::Game; 2];
+        let fallen = self.follower.fallen(ARMS_FALL_STREAK) || lying_down(t.ped, t.on_foot, now_us);
         // Before the pause below: in a fall the arms may be the game's.
         let pulled = self.hands.read(now_us / 1000).map_or(0.0, |h| {
-            h.buttons
-                .iter()
-                .flatten()
-                .fold(0.0_f32, |most, b| most.max(b.trigger))
+            h.buttons[pose::gun_hand()].map_or(0.0, |b| b.trigger)
         });
         // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped right now.
         unsafe {
-            let free = !pedask::SWIMMING.yes(now_us)
+            let free = !fallen
+                && !pedask::SWIMMING.yes(now_us)
                 && !pedask::LADDER.yes(now_us)
                 && !ride::flying(now_us)
-                && !ride::chute(now_us);
+                && !ride::chute(now_us)
+                // A weapon that fires: not a bat, not something to throw.
+                && !blade::swings()
+                && !throw::is_thrown(reload::weapon());
             airfire::frame(now_us, t.ped, t.on_foot && t.armed && free, pulled)
         };
         // Before the pause below: who swims flat counts as fallen there.
@@ -4420,7 +4422,7 @@ impl Frame {
         match arm_pause(
             t.on_foot,
             t.armed,
-            self.follower.fallen(ARMS_FALL_STREAK) || lying_down(t.ped, t.on_foot, now_us),
+            fallen,
             self.config.arms_in_vehicle || mine,
             self.config.arms_on_fall,
         ) {

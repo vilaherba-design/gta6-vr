@@ -51,6 +51,25 @@
 | Keeping the command allocator alive until its list is closed (`host_device` in `vivr_host/src/titleui.rs` and `larpvr/host-bridge/src/titleui.rs`) | [L3xPhantom's fork of this mod](https://github.com/L3xPhantom/gta6-vr), commit d5a0507 | GPL-3.0 |
 | Drawing other button icons into the game's icon movie and handing it over, with the addresses, and the Scaleform movie and bytecode code it needs (`vivr_host/src/icons/`; changes listed at the top of each file; the Quest's looks are ours) | [vodka-continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.5, `crates/larp-game/src/prompts.rs`, `prompts/` and `crates/larp-formats/src/gfx.rs`, `abc.rs`: a modified version of VODKA by skuza, with work of larp and Darner (tyr0nsur) | GPL-3.0-or-later |
 
+The licence of gta6-vr-mod, by jokinclown1:
+
+> MIT License. Copyright (c) 2026 jokinclown1
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+> and associated documentation files (the "Software"), to deal in the Software without
+> restriction, including without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+> BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 PureDark's `PDAFWPlugin.dll` (optional, off by default) is not part of this repository or its
 releases: the launcher downloads it from
 [its author's release](https://github.com/PureDark/UEVR/releases/tag/UEVR_AFW_v1.0-beta.6) when the

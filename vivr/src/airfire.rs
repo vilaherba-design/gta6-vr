@@ -28,9 +28,9 @@
 //! > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //!
 //! Changed for this mod: written again in Rust; the gun stays also with the trigger at
-//! rest for the first seconds (theirs: only when it is wanted); the on-foot controller is not held in
-//! its gun state but sent to it when the trigger is pulled (theirs holds the pad's aim button, which
-//! does the same); a fall with no task of its own is seen by how fast the body comes down.
+//! rest for the first seconds (theirs: only when it is wanted); the on-foot controller is sent to
+//! its gun state when the trigger is pulled (theirs holds the pad's aim button, which does the
+//! same), and held in it only while the gun's tasks are seen alive; a fall with no task of its own is seen by how fast the body comes down.
 //!
 //! Only the local player, on foot, with a weapon out and VR having the view. Every other question
 //! gets the game's own answer.
@@ -136,7 +136,7 @@ const GUN_VT: usize = 0x0634_25E0;
 const WEAPON_VT: usize = 0x0634_45A0;
 /// A task that never said it was over counts for no longer than this (us).
 const JUMP_MOST_US: u64 = 4_000_000;
-const AIR_MOST_US: u64 = 20_000_000;
+const AIR_MOST_US: u64 = 10_000_000;
 /// With no such task: coming down this fast (m/s) while the game keeps the gun from the player, the
 /// body is falling; then it is while it comes down faster than the second. Faster than the last it
 /// was put there.
@@ -145,6 +145,8 @@ const FALLS_ON: f32 = -1.0;
 const FALLS_MOST: f32 = -70.0;
 /// How long the game's no and a fall seen count (us), and over how long a speed is measured.
 const NO_US_MOST: u64 = 150_000;
+/// While falling the no may be this old: on stairs or a slope the game says yes again.
+const NO_ON_US_MOST: u64 = 300_000;
 const FALL_US_MOST: u64 = 80_000;
 const SPEED_US: u64 = 40_000;
 
@@ -171,6 +173,11 @@ const GUN_DONE: i32 = 3;
 /// in the air: past it something else is going on, and the game does as it likes.
 const DRAWS_MOST: u32 = 12;
 const HOLDS_MOST: u32 = 240;
+/// The gun's and the weapon's tasks are made within this long of the controller's gun state (us).
+const MADE_US: u64 = 100_000;
+/// A task's mark is checked against the task itself from this long after it was made (us): the
+/// detour writes it just before the game sets the state.
+const SETTLED_US: u64 = 50_000;
 /// A task's word with its state in bits 18 to 24 (set by game+0x546c920).
 const TASK_STATE: usize = 0xD0;
 
@@ -279,7 +286,12 @@ static NO_US: AtomicU64 = AtomicU64::new(0);
 static FROM_Z: AtomicU32 = AtomicU32::new(0);
 static FROM_US: AtomicU64 = AtomicU64::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
-/// The gun's task, or the weapon's in it, ended while the on-foot controller was in its gun state: then it may leave it, to
+/// The gun's task and the weapon's in it since the on-foot controller went to its gun state (0: not
+/// made, or ended), and when it went (us).
+static GUN_TASK: AtomicUsize = AtomicUsize::new(0);
+static WEAPON_TASK: AtomicUsize = AtomicUsize::new(0);
+static GUN_FROM: AtomicU64 = AtomicU64::new(0);
+/// The gun's task, or the weapon's in it, ended since then: the controller may leave that state, to
 /// make another.
 static GUN_OVER: AtomicBool = AtomicBool::new(false);
 /// How often the gun was brought up since the trigger was pulled, and the controller held in its
@@ -409,9 +421,51 @@ fn step_answer(parts: u32, now: u32, to: u32, yes: bool, wanted: bool) -> Option
 }
 
 /// Whether the body falls, with no task that says it: coming down at `speed` (m/s, up is more than
-/// 0); `was`: it fell a moment ago; `no`: the game keeps the gun from the player now.
-fn falls(speed: f32, was: bool, no: bool) -> bool {
-    speed > FALLS_MOST && (speed < FALLS && no || speed < FALLS_ON && was)
+/// 0); `was`: it fell a moment ago; `no_us`: how long ago the game kept the gun from the player.
+fn falls(speed: f32, was: bool, no_us: u64) -> bool {
+    let (most, no) = if was {
+        (FALLS_ON, NO_ON_US_MOST)
+    } else {
+        (FALLS, NO_US_MOST)
+    };
+    speed > FALLS_MOST && speed < most && no_us < no
+}
+
+/// Whether `task` is still the player's one with the code `vt`: a task that is thrown away (a body
+/// knocked down, a script) sets no last state.
+unsafe fn alive(task: usize, vt: usize, ped: usize) -> bool {
+    crate::head::readable(task, TASK_STATE + 4)
+        && rd::<usize>(task).wrapping_sub(viper_rt::hooks::game_base()) == vt
+        && rd::<usize>(task + TASK_PED) == ped
+}
+
+/// Whether the gun's tasks are there, or about to be made.
+unsafe fn gun_lives(now_us: u64, ped: usize) -> bool {
+    let new = now_us.saturating_sub(GUN_FROM.load(Ordering::Relaxed)) < MADE_US;
+    let there = |at: &AtomicUsize, vt| match at.load(Ordering::Relaxed) {
+        0 => new,
+        task => alive(task, vt, ped),
+    };
+    !GUN_OVER.load(Ordering::Relaxed) && there(&GUN_TASK, GUN_VT) && there(&WEAPON_TASK, WEAPON_VT)
+}
+
+/// Forgets a jump or a fall whose task is gone.
+unsafe fn forget(now_us: u64, ped: usize) {
+    for (jump, held, at) in [(true, &JUMP_TASK, &JUMP_US), (false, &AIR_TASK, &AIR_US)] {
+        let (task, from) = (held.load(Ordering::Relaxed), at.load(Ordering::Relaxed));
+        if from == 0 || now_us.saturating_sub(from) < SETTLED_US {
+            continue;
+        }
+        let vt = if jump { JUMP_VT } else { AIR_VT };
+        if !(alive(task, vt, ped) && has_it_up(jump, state_of(task))) {
+            at.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The state `task` is in.
+unsafe fn state_of(task: usize) -> i32 {
+    (rd::<u32>(task + TASK_STATE) >> 18 & 0x7F) as i32
 }
 
 /// Measures how fast the body goes up or down.
@@ -431,15 +485,24 @@ unsafe fn measure(now_us: u64, ped: usize) {
     SPEED.store(speed.to_bits(), Ordering::Relaxed);
 }
 
-/// Once a frame (the camera's hook): the player's `ped`, whether it is on foot with a weapon out,
-/// and how far the triggers are pulled at most.
+/// Once a frame (the camera's hook): the player's `ped`, whether it is on foot and on its feet (or
+/// in the air) with a weapon out that fires, and how far the gun hand's trigger is pulled.
 ///
 /// # Safety
 /// `ped` is the live local player.
 pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
     let at = crate::probe::part(ped, MOVE_KIND, MOVE_AIR + 1).unwrap_or(0);
     MOVE.store(at, Ordering::Relaxed);
-    PED.store(ped, Ordering::Relaxed);
+    if PED.swap(ped, Ordering::Relaxed) != ped {
+        // Another body (after a death, another character): nothing of the last one's counts.
+        for at in [&JUMP_US, &AIR_US, &FALL_US, &NO_US, &AIR_LAST, &GUN_FROM] {
+            at.store(0, Ordering::Relaxed);
+        }
+        for task in [&GUN_TASK, &WEAPON_TASK, &GRAPH, &TASK] {
+            task.store(0, Ordering::Relaxed);
+        }
+    }
+    forget(now_us, ped);
     FRAME_US.store(now_us, Ordering::Relaxed);
     if gun {
         GUN_US.store(now_us, Ordering::Relaxed);
@@ -450,7 +513,7 @@ pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
         && falls(
             f32::from_bits(SPEED.load(Ordering::Relaxed)),
             ago(&FALL_US) < FALL_US_MOST,
-            ago(&NO_US) < NO_US_MOST,
+            ago(&NO_US),
         )
     {
         if ago(&FALL_US) >= FALL_US_MOST {
@@ -569,10 +632,11 @@ unsafe fn flying(ped: usize) -> bool {
     air(now).is_some_and(|air| stays(air, now.saturating_sub(PULL_US.load(Ordering::Relaxed))))
 }
 
-/// Whether something else has the player's body in the air, as the game says it.
+/// Whether something else has the player's body in the air, as the game says it: then the game's
+/// answers stay. Also when that cannot be asked.
 unsafe fn taken(ped: usize) -> bool {
     if !TAKEN_OK.load(Ordering::Relaxed) {
-        return false;
+        return true;
     }
     let f: unsafe extern "system" fn(u32) -> u8 =
         core::mem::transmute(viper_rt::hooks::game_base() + TAKEN_RVA);
@@ -580,7 +644,7 @@ unsafe fn taken(ped: usize) -> bool {
     if yes {
         did(PART_TAKEN);
     }
-    yes
+    yes && !part(PART_TAKEN)
 }
 
 /// The game's `out` with its answer (the low byte) changed.
@@ -600,11 +664,7 @@ unsafe extern "system" fn use_detour(ped: usize, weapon: usize, data: usize, fla
         NO_US.store(viper_rt::sys::now_us(), Ordering::Relaxed);
         keep(b'u', 0);
     }
-    if out & 0xFF == 0
-        && (weapon != 0 || data != 0)
-        && part(PART_USE)
-        && flying(ped)
-        && (!taken(ped) || part(PART_TAKEN))
+    if out & 0xFF == 0 && (weapon != 0 || data != 0) && part(PART_USE) && flying(ped) && !taken(ped)
     {
         did(PART_USE);
         return with(out, true);
@@ -623,7 +683,8 @@ unsafe extern "system" fn sprint_detour(task: usize, b: usize, c: usize, d: usiz
     if out & 0xFF != 0 {
         keep(b'r', 1);
     }
-    if out & 0xFF != 0 && part(PART_SPRINT) && flying(rd::<usize>(task + TASK_PED)) {
+    let ped = rd::<usize>(task + TASK_PED);
+    if out & 0xFF != 0 && part(PART_SPRINT) && flying(ped) && !taken(ped) {
         did(PART_SPRINT);
         return with(out, false);
     }
@@ -642,7 +703,7 @@ unsafe extern "system" fn blocked_detour(ped: usize, data: usize, c: usize, d: u
         NO_US.store(viper_rt::sys::now_us(), Ordering::Relaxed);
         keep(b'b', 1);
     }
-    if out & 0xFF != 0 && part(PART_BLOCKED) && flying(ped) {
+    if out & 0xFF != 0 && part(PART_BLOCKED) && flying(ped) && !taken(ped) {
         did(PART_BLOCKED);
         return with(out, false);
     }
@@ -654,10 +715,9 @@ fn draws(now: u32, next: u32, wanted: bool) -> bool {
     wanted && now == FOOT_IDLE && next == FOOT_IDLE
 }
 
-/// Whether the on-foot controller, going from state `from` to `to`, is kept in the gun's: not when
-/// the gun's task is `over` (held, nothing would make another).
-fn holds(from: u32, to: u32, over: bool, wanted: bool) -> bool {
-    wanted && !over && from == FOOT_GUN && to == FOOT_IDLE
+/// Whether the on-foot controller, going from state `from` to `to`, may be kept in the gun's.
+fn holds(from: u32, to: u32, wanted: bool) -> bool {
+    wanted && from == FOOT_GUN && to == FOOT_IDLE
 }
 
 /// Whether a trigger was pulled a moment ago and there are rounds.
@@ -763,11 +823,11 @@ unsafe extern "system" fn step_detour(graph: usize, step: usize, c: usize, d: us
         out & 0xFF != 0,
         wanted,
     ) {
-        Some((yes, bit)) => {
+        Some((yes, bit)) if !taken(ped) => {
             did(bit);
             with(out, yes)
         }
-        None => out,
+        _ => out,
     }
 }
 
@@ -829,20 +889,39 @@ unsafe extern "system" fn set_detour(task: usize, state: i32, c: usize, d: usize
         };
         if what != 0 {
             // The state it leaves.
-            let from = rd::<u32>(task + TASK_STATE) >> 18 & 0x7F;
+            let from = state_of(task) as u32;
             let to = (state & 0x7F) as u32;
+            let now_us = viper_rt::sys::now_us();
             match vt {
                 // The weapon's own too: seen over in the same frame it began, and with the
                 // controller held nothing made another.
-                GUN_VT | WEAPON_VT if state == GUN_DONE => {
-                    GUN_OVER.store(true, Ordering::Relaxed);
+                GUN_VT | WEAPON_VT => {
+                    let held = if vt == GUN_VT {
+                        &GUN_TASK
+                    } else {
+                        &WEAPON_TASK
+                    };
+                    if state != GUN_DONE {
+                        held.store(task, Ordering::Relaxed);
+                    } else if [0, task].contains(&held.load(Ordering::Relaxed)) {
+                        GUN_OVER.store(true, Ordering::Relaxed);
+                    }
                 }
-                FOOT_VT if to == FOOT_GUN => GUN_OVER.store(false, Ordering::Relaxed),
+                FOOT_VT if to == FOOT_GUN => {
+                    GUN_TASK.store(0, Ordering::Relaxed);
+                    WEAPON_TASK.store(0, Ordering::Relaxed);
+                    GUN_FROM.store(now_us, Ordering::Relaxed);
+                    GUN_OVER.store(false, Ordering::Relaxed);
+                }
+                // Not when a task of the gun's is over or gone: held, nothing would make another,
+                // and the gun would stay dead after the landing.
                 FOOT_VT
-                    if holds(from, to, GUN_OVER.load(Ordering::Relaxed), wanted())
+                    if holds(from, to, wanted())
                         && part(PART_HOLD)
                         && flying(ped)
-                        && is_up(viper_rt::sys::now_us())
+                        && is_up(now_us)
+                        && gun_lives(now_us, ped)
+                        && !taken(ped)
                         && HOLDS.fetch_add(1, Ordering::Relaxed) < HOLDS_MOST =>
                 {
                     did(PART_HOLD);
@@ -860,7 +939,11 @@ unsafe extern "system" fn set_detour(task: usize, state: i32, c: usize, d: usize
                 (&AIR_TASK, &AIR_US)
             };
             if has_it_up(vt == JUMP_VT, state) {
-                if held.swap(task, Ordering::Relaxed) != task || at.load(Ordering::Relaxed) == 0 {
+                // (The same place in memory may be another jump's.)
+                if held.swap(task, Ordering::Relaxed) != task
+                    || at.load(Ordering::Relaxed) == 0
+                    || !has_it_up(vt == JUMP_VT, state_of(task))
+                {
                     at.store(viper_rt::sys::now_us(), Ordering::Relaxed);
                 }
             } else {
@@ -953,7 +1036,8 @@ pub fn tick(now_us: u64) {
         TURN.fetch_add(1, Ordering::Relaxed);
     }
     // (The gun gone for most of it still counts: it is what this is about.)
-    if GUN_US.load(Ordering::Relaxed) + 1_000_000 < from
+    if !on()
+        || GUN_US.load(Ordering::Relaxed) + 1_000_000 < from
         || last.saturating_sub(from) < 100_000
         || SAID.fetch_add(1, Ordering::Relaxed) >= TOLD_MAX
     {
@@ -961,8 +1045,7 @@ pub fn tick(now_us: u64) {
     }
     let n = |bit: u32| DONE[bit.trailing_zeros() as usize].load(Ordering::Relaxed);
     viper::log!(
-        "vr air fire ({}, parts {:#x}): {:.2} s in the air, {} pulls, {} shots up there, {} with the landing (the first after {:.2} s) | answered: brought up {}, held there {}, can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
-        if on() { "on" } else { "off" },
+        "vr air fire (on, parts {:#x}): {:.2} s in the air, {} pulls, {} shots up there, {} with the landing (the first after {:.2} s) | answered: brought up {}, held there {}, can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
         PARTS.load(Ordering::Relaxed),
         last.saturating_sub(from) as f32 / 1.0e6,
         PULLS.load(Ordering::Relaxed),
@@ -1046,11 +1129,14 @@ mod tests {
     #[test]
     fn a_fall_is_seen_without_a_task_and_a_slope_is_not_one() {
         // Down a stair at a run the game does not keep the gun away.
-        assert!(!falls(-2.8, false, false));
-        assert!(falls(-2.8, false, true) && falls(-1.2, true, false));
-        assert!(!falls(-1.2, false, true) && !falls(0.5, true, true));
+        const LONG: u64 = 1_000_000;
+        assert!(!falls(-2.8, false, LONG));
+        assert!(falls(-2.8, false, 0) && falls(-1.2, true, 200_000));
+        assert!(!falls(-1.2, false, 0) && !falls(0.5, true, 0));
+        // Landed on a stair: the game gives the gun back, and the fall is over.
+        assert!(!falls(-2.8, true, LONG));
         // Put somewhere else.
-        assert!(!falls(-300.0, true, true));
+        assert!(!falls(-300.0, true, 0));
     }
 
     #[test]
@@ -1061,12 +1147,11 @@ mod tests {
     }
 
     #[test]
-    fn the_gun_is_held_up_until_its_task_ends() {
-        assert!(holds(FOOT_GUN, FOOT_IDLE, false, true));
-        assert!(!holds(FOOT_GUN, FOOT_IDLE, true, true));
-        assert!(!holds(FOOT_GUN, FOOT_IDLE, false, false));
+    fn the_gun_is_held_up_while_wanted() {
+        assert!(holds(FOOT_GUN, FOOT_IDLE, true));
+        assert!(!holds(FOOT_GUN, FOOT_IDLE, false));
         // To anything else (a fight, a ladder, cover) it goes.
-        assert!(!holds(FOOT_GUN, 2, false, true) && !holds(3, FOOT_IDLE, false, true));
+        assert!(!holds(FOOT_GUN, 2, true) && !holds(3, FOOT_IDLE, true));
     }
 
     #[test]
