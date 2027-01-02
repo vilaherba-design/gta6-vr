@@ -275,6 +275,8 @@ fn the_made_eye_sees_what_it_should() {
             let truth = std::cell::RefCell::new(picture(1, &want));
             // How far off the board's colours were in the last picture judged, its edges left out.
             let board_off = std::cell::Cell::new(0.0);
+            // The same of the outline of who passes by, a pixel and a half to both sides of it.
+            let outline_off = std::cell::Cell::new(0.0);
             // (`before`: a frame and a last picture made one from the other earlier.)
             let judge_after = |before: Option<(&Frame, &Frame)>,
                                fresh: &Frame,
@@ -303,6 +305,7 @@ fn the_made_eye_sees_what_it_should() {
                 let (mut side, mut side_wrong) = (0, 0);
                 let truth = truth.borrow();
                 let (mut inner, mut inner_off) = (0u32, 0u32);
+                let (mut outline, mut outline_sum) = (0u32, 0u32);
                 for y in 0..H {
                     for x in 0..W {
                         let i = (y * W + x) * 4;
@@ -316,6 +319,19 @@ fn the_made_eye_sees_what_it_should() {
                         if !h.1 && inside && hit(1, &now, from).1 {
                             hidden += 1;
                             hidden_wrong += usize::from(off);
+                        }
+                        if passer.get().is_some() && !h.1 {
+                            let around = [[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]]
+                                .map(|by| hit(1, &want, centre(x, y, W, H, by)));
+                            if around.iter().all(|a| !a.1)
+                                && around.iter().any(|a| passes(&a.0) != passes(&h.0))
+                            {
+                                outline += 1;
+                                outline_sum += (0..3)
+                                    .map(|n| u32::from(out[i + n].abs_diff(truth[i + n])))
+                                    .max()
+                                    .unwrap();
+                            }
                         }
                         if h.1 && h.0[1] > 0.41 {
                             let by = [h.0[0] - board(1)[0], h.0[2] - 1.66 - board(1)[2]];
@@ -347,6 +363,7 @@ fn the_made_eye_sees_what_it_should() {
                 }
                 println!("eye {eye}: {wrong} of {} wrong; hidden wall {hidden}, {hidden_wrong} of it wrong; {ghosts} repeated; the bar's side {side}, {side_wrong} of it wrong", W * H);
                 board_off.set(f64::from(inner_off) / f64::from(inner.max(1)));
+                outline_off.set(f64::from(outline_sum) / f64::from(outline.max(1)));
                 assert!(side > 200, "the bar's side is too small");
                 // (It is ten pixels wide here, half of them edges.)
                 if ours && first.get() == [0.0; 3] && old.is_some_and(|o| o.stamp == 7) {
@@ -356,6 +373,23 @@ fn the_made_eye_sees_what_it_should() {
                 (wrong, hidden, hidden_wrong, ghosts)
             };
             let judge = |fresh: &Frame, old: Option<&Frame>| judge_after(None, fresh, old);
+            if lens == 0.0 {
+                // A car that goes by, well past an arm's reach: its soft edge is mixed with what is behind it
+                // now, not with what was behind it in this eye's last picture, and is not cut off in stairs.
+                far.set(3.0);
+                passer.set(Some([1.0, 1.12]));
+                *truth.borrow_mut() = picture(1, &want);
+                let fresh = frame(1, &now, Some(motion_of(&now, &then)), 8);
+                let old = frame(0, &then, None, 7);
+                judge(&fresh, Some(&old));
+                let off = outline_off.get();
+                println!("eye {eye}: the outline of who passes by 3 m away is {off:.2} off");
+                // (26 with the edge of this eye's last picture; 13 to 20 with the frame's.)
+                assert!(off < 23.0, "{off:.2} off");
+                passer.set(None);
+                far.set(1.1);
+                *truth.borrow_mut() = picture(1, &want);
+            }
             if lens != 0.0 {
                 let mut unseen = 0;
                 // (With the motion that leads to the last picture, and by the cameras alone.)
