@@ -385,4 +385,5 @@ edit them by hand only for things they don't have (each line is explained in the
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Controllers > Turn: snap turn. Keep the game's frame rate as high as you can. |
 | The colours are grey or the HUD flickers | HDR is on. Update to 0.9.209 or later, which keeps it off, or turn it off in VODKA or larp (F10). |
+| The game closes as VR goes on, with SteamVR | Write `postfx = false` in `vivr.toml`, in the `[mod]` part, and turn motion blur off in the emulator (F10). Versions after 0.9.255 leave that setting alone by themselves with SteamVR (update all the files, not only `vivr.dll`). |
 | The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

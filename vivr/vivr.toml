@@ -75,6 +75,10 @@ aim_dot = "off"
 # Sharp picture: with VR on, no motion blur, depth of field, vignette, chromatic aberration,
 # grain or lens distortion. A mission's own filter is kept while it lasts.
 sharp = true
+# The game's own motion blur setting is turned off too while VR is on. "auto" = not with SteamVR,
+# where it may close the game as VR comes on ("sharp" still takes the blur out there).
+# true = always, false = never.
+postfx = "auto"
 
 # Holsters: no instant swap, only the game's normal draw.
 holster_instant = false

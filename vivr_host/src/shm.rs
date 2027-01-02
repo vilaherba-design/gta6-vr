@@ -174,6 +174,7 @@ pub(crate) fn create() -> bool {
             let p = map(w!("Local\\ViperVrPose"), POSE_SIZE);
             if p != 0 {
                 wr32(p, 4, 1);
+                wr32(p, POSE_RUNTIME, RUNTIME_NOT_YET);
                 wr32(p, 0, POSE_MAGIC);
                 POSE.store(p, Ordering::Release);
             }
@@ -298,6 +299,39 @@ pub(crate) fn publish_lock(period_us: u32, held_us: i32) {
             wr32(p, 96, period_us);
             wr32(p, 104, rd32(p, 104).wrapping_add(1));
         }
+    }
+}
+
+/// VRP1 offset 112 (0.5.165, vivr 0.9.256 postfx.rs), outside the sequence lock: which OpenXR runtime
+/// has the headset. A host before it leaves 0.
+const POSE_RUNTIME: usize = 112;
+/// None was opened yet.
+const RUNTIME_NOT_YET: u32 = 1;
+const RUNTIME_OTHER: u32 = 2;
+const RUNTIME_STEAMVR: u32 = 3;
+
+/// By the name the runtime gives itself ("SteamVR/OpenXR"; "?": it gave none) and its manifest's
+/// place (`...\steamapps\common\SteamVR\steamxr_win64.json`).
+fn runtime_kind(name: &str, manifest: &std::path::Path) -> u32 {
+    let steam = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        s.contains("steamvr") || s.contains("steamxr")
+    };
+    if steam(name) || steam(&manifest.to_string_lossy()) {
+        RUNTIME_STEAMVR
+    } else {
+        RUNTIME_OTHER
+    }
+}
+
+/// Tells the mod which runtime was opened, by its name and manifest (`None`: none yet; one writer:
+/// the XR thread).
+pub(crate) fn publish_runtime(opened: Option<(&str, &std::path::Path)>) {
+    let kind = opened.map_or(RUNTIME_NOT_YET, |(name, at)| runtime_kind(name, at));
+    let p = POSE.load(Ordering::Acquire);
+    if p != 0 {
+        // SAFETY: as in `publish_pose`.
+        unsafe { wr32(p, POSE_RUNTIME, kind) };
     }
 }
 
@@ -520,4 +554,19 @@ pub(crate) fn game_state() -> Option<GameState> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steamvr_is_known_by_its_name() {
+        let kind = |name: &str, at: &str| runtime_kind(name, std::path::Path::new(at));
+        let steam = r"C:\Steam\steamapps\common\SteamVR\steamxr_win64.json";
+        assert_eq!(kind("SteamVR/OpenXR", "x.json"), RUNTIME_STEAMVR);
+        assert_eq!(kind("?", steam), RUNTIME_STEAMVR);
+        let vd = r"C:\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json";
+        assert_eq!(kind("VirtualDesktopXR", vd), RUNTIME_OTHER);
+    }
 }

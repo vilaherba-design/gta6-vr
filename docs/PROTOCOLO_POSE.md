@@ -32,7 +32,8 @@ en cada llamada del hook.
 | 100    | i32      | lock_held    | cuánto esperó la última presentación, en µs; negativo: llegó tarde |
 | 104    | u32      | lock_count   | presentaciones con el límite puesto |
 | 108    | u32      | pose_age     | antigüedad de la pose de la última imagen al enviarla a las gafas, en µs; 0: sin dato |
-| 112    | 16 bytes | reservado    | a cero |
+| 112    | u32      | runtime      | (host 0.5.165, mod 0.9.256) con qué programa van las gafas: 0 un host de antes, que no lo dice; 1 aún ninguno; 2 otro; 3 SteamVR. Fuera del contador `seq`. Con `postfx = "auto"` el mod no toca los ajustes gráficos del juego si es 1 o 3 |
+| 116    | 12 bytes | reservado    | a cero |
 
 Si `seq` no cambia en 500 ms, o falta el bit0, el mod considera que no hay gafas.
 
