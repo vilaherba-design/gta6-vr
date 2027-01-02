@@ -354,9 +354,9 @@ float cover(float x, float y) {
 bool filled(float x, float y) { return cover(x, y) > 0.02; }
 
 // The radar's top with the icons on its edge. The name of a place may be written just over it (rows 772 to
-// 808), which stays.
+// 811), which stays.
 float radar_from() {
-    return filled(40.0, 790.0) && filled(90.0, 790.0) ? 809.0 : 790.0;
+    return filled(40.0, 790.0) && filled(90.0, 790.0) ? 812.0 : 790.0;
 }
 
 // The money: two round icons under one another (36 wide, in columns 1853 to 1888, 37 apart), the first from
