@@ -276,7 +276,7 @@ impl Line {
 /// How a thing lies in the hand: its turn and place in the hand's axes.
 pub type Lies = ([f32; 4], Vec3);
 
-/// (0.9.276) The flashlight as it lies in the hand before it is raised. The game raises it turned
+/// (0.9.277) The flashlight as it lies in the hand before it is raised. The game raises it turned
 /// round, in a fist at the shoulder; the hand here is the controller's, and the light fell on the
 /// player's own arm (seen in the game with 0.9.274). So it stays as it was. Learnt each time it is
 /// drawn, with the trigger open and the thing still; until then, as it was the last time.

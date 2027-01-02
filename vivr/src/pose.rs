@@ -5413,7 +5413,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                 GRIP_SET[k].fetch_add(1, Ordering::Relaxed);
             }
         }
-        // (0.9.276) The flashlight stays in the hand as it lies there lowered (tool.rs).
+        // (0.9.277) The flashlight stays in the hand as it lies there lowered (tool.rs).
         if let Some(gr) = grip
             .as_ref()
             .filter(|_| k == 1 && wheel.is_none() && crate::tool::is_torch(now))
