@@ -261,10 +261,50 @@ const WIDE_LETTERS: u32 = 54;
 /// A text longer than this is not measured: it is wide.
 const MOST_BYTES: usize = 400;
 
+/// The most letters seen in a row (63; of 72 the game makes two rows itself).
+const ROW_LETTERS: u32 = 66;
+
+/// A row of a line's text as it is read: its letters, and after how many a sentence ends in it.
+#[derive(Default)]
+struct Row {
+    letters: u32,
+    ends: [u32; 6],
+    last: u8,
+}
+
+impl Row {
+    fn add(&mut self, c: u8) {
+        // (0xA6: the last byte of an ellipsis.)
+        if c == b' ' && matches!(self.last, b'.' | b'?' | b'!' | 0xA6) {
+            if let Some(e) = self.ends.iter_mut().find(|e| **e == 0) {
+                *e = self.letters;
+            }
+        }
+        self.letters += u32::from(c & 0xC0 != 0x80);
+        self.last = c;
+    }
+
+    /// How many letters wide it is shown. One too long is broken by the game: where a sentence ends,
+    /// if the two parts fit. (Seen so: 28 and 43 of 72. Without such a place it may be as wide as
+    /// any.)
+    fn wide(&self) -> u32 {
+        if self.letters <= ROW_LETTERS {
+            return self.letters;
+        }
+        self.ends
+            .iter()
+            .filter(|&&e| e != 0)
+            .map(|&e| e.max(self.letters - e - 1))
+            .filter(|&w| w <= ROW_LETTERS)
+            .max()
+            .unwrap_or(self.letters)
+    }
+}
+
 /// The letters in the longest row of a line's text (UTF-8). What is not shown does not count: the
 /// marks that colour a word or break a row (`<...>`, `~...~`).
 fn widest(text: &[u8]) -> u32 {
-    let (mut most, mut row, mut i) = (0, 0, 0);
+    let (mut most, mut row, mut i) = (0, Row::default(), 0);
     while i < text.len() {
         let end = match text[i] {
             b'<' => Some(b'>'),
@@ -277,22 +317,18 @@ fn widest(text: &[u8]) -> u32 {
             // (A lone one is a letter: `~` marks have no spaces.)
             (e == b'>' || !rest[..n].contains(&b' ')).then(|| &rest[..n])
         });
-        if let Some(mark) = mark {
-            if matches!(mark, b"n" | b"br" | b"br/" | b"br /") {
-                row = 0;
-            }
-            i += mark.len() + 2;
-            continue;
+        let breaks = match mark {
+            Some(m) => matches!(m, b"n" | b"br" | b"br/" | b"br /"),
+            None => matches!(text[i], b'\n' | b'\r'),
+        };
+        if breaks {
+            most = most.max(core::mem::take(&mut row).wide());
+        } else if mark.is_none() {
+            row.add(text[i]);
         }
-        match text[i] {
-            b'\n' | b'\r' => row = 0,
-            c if c & 0xC0 != 0x80 => row += 1,
-            _ => {}
-        }
-        most = most.max(row);
-        i += 1;
+        i += mark.map_or(1, |m| m.len() + 2);
     }
-    most
+    most.max(row.wide())
 }
 
 /// How many letters wide a line is.
@@ -593,6 +629,18 @@ mod tests {
         // What opens and does not close is shown.
         assert_eq!(w("a < b ~ c ~"), 11);
         assert_eq!(w(""), 0);
+        // The game breaks what does not fit, where a sentence ends; 63 letters fit.
+        let of = |n: usize| "a".repeat(n);
+        assert_eq!(w(&alloc::format!("{}. {}.", of(32), of(28))), 63);
+        assert_eq!(w(&alloc::format!("{}. {}.", of(27), of(42))), 43);
+        assert_eq!(w(&alloc::format!("{}. {}.", of(5), of(64))), 65);
+        // Two places: the worse; no place: as wide as any.
+        assert_eq!(
+            w(&alloc::format!("{}. {}? {}.", of(20), of(20), of(30))),
+            53
+        );
+        assert!(w(&of(90)) >= WIDE_LETTERS);
+        assert!(w(&alloc::format!("{}. {}.", of(5), of(90))) >= WIDE_LETTERS);
     }
 
     #[test]
