@@ -188,6 +188,10 @@ menu > Controllers > "Weapon wheel in 3D".
   stick and turn the right one fast to reel in. **B** cuts the line. While the line is out the right stick does
   not turn your view: press **B** or walk away to have it back.
   Weapons > Holding them > "Tools in the hand" turns the three off.
+- **Lock-pick gun and other minigames:** with empty hands the right trigger makes a fist. Tap it again and
+  again with your hand still, or hold it with nobody near, and it is the game's (the first tap is lost); B and
+  the grips are too, until a few seconds after you stop.
+  Weapons > Holding them > "Minigame trigger" turns it off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.

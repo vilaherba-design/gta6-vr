@@ -108,6 +108,7 @@ mod lookback;
 mod magazine;
 mod memok;
 mod menulaser;
+mod minigame;
 mod near;
 mod offhand;
 mod pedask;
@@ -1068,10 +1069,12 @@ impl GameLink {
                 0
             }
             // (0.9.269) Fishing, the sticks and buttons are the game's (tool.rs).
+            // (0.9.271) The triggers and buttons in a minigame that the game does not tell (minigame.rs).
             | if on_foot
                 && (pedask::ROAMING.no(now_us)
                     || pedask::LADDER.yes(now_us)
-                    || tool::fishing(now_us))
+                    || tool::fishing(now_us)
+                    || minigame::plays(now_us))
             {
                 GAME_USING
             } else {
@@ -2541,6 +2544,9 @@ struct Frame {
     /// What is seen in the binoculars, and the rod's line (tool.rs).
     optic: tool::Optic,
     line: tool::Line,
+    /// The right trigger in the game's minigames (minigame.rs).
+    taps: minigame::Taps,
+    learn: minigame::Learn,
     /// The right grip closed while that hand was at work: it is no holster's until it opens.
     tool_grip: bool,
     look: Vec3,
@@ -2895,6 +2901,8 @@ impl Frame {
             scope_view: None,
             optic: tool::Optic::NEW,
             line: tool::Line::NEW,
+            taps: minigame::Taps::NEW,
+            learn: minigame::Learn::NEW,
             tool_grip: false,
             look: Vec3 {
                 x: 0.0,
@@ -3448,7 +3456,8 @@ impl Frame {
         // 0.9.188: with the weapon wheel open the stick chooses, and the game's camera is on screen
         // as far as the game knows: whatever it turns, the view stays.
         // (0.9.269) Fishing too: there the right stick goes round and round.
-        let held = self.wheel != wheel::Phase::Off || tool::fishing(now_us);
+        let held =
+            self.wheel != wheel::Phase::Off || tool::fishing(now_us) || minigame::has_stick(now_us);
         if let (true, true, Some(h)) = (can, held, self.steady_held) {
             self.steady_off = wrap_angle(h - gp_yaw);
         }
@@ -3631,6 +3640,7 @@ impl Frame {
             && cfg.snap_turn > 0.0
             && !phone::out(now_us)
             && !tool::fishing(now_us)
+            && !minigame::has_stick(now_us)
             && head.is_some()
             && pose.is_some()
             && self.target.is_some_and(|t| t.on_foot);
@@ -4441,6 +4451,31 @@ impl Frame {
         })
     }
 
+    /// With empty hands on foot (`bare`): is the right trigger a fist, or a minigame's (minigame.rs)?
+    fn minigame(&mut self, now_us: u64, ped: usize, h: Hands, head: [f32; 3], bare: bool) {
+        // SAFETY: the caller's: inside the hook (or the timer), the local player's ped right now.
+        let at = unsafe { viper_rt::engine::position(ped) };
+        let pulls = h.buttons.map(|b| b.map_or(0.0, |b| b.trigger));
+        let seen = h.pos[1].filter(|_| bare).map(|o| minigame::Seen {
+            left: pulls[0],
+            right: pulls[1],
+            hand: Vec3::new(o[0] - head[0], o[1] - head[1], o[2] - head[2]),
+            at,
+            near: !strike::alone(now_us),
+            fights: strike::fights(now_us) || strike::guards(),
+        });
+        let how = self.taps.tick(now_us, seen);
+        if !minigame::on() || !bare {
+            return;
+        }
+        let idle = pulls[1] < 0.1 && !minigame::plays(now_us) && pedask::ROAMING.yes(now_us);
+        // SAFETY: as above.
+        let has = |n| unsafe { pedask::ROAMING.other(ped, n) };
+        if let Some(line) = self.learn.step(now_us, how, idle, has) {
+            viper::log!("{line}");
+        }
+    }
+
     /// The arms' goals for [`pose`]: where each controller is from the headset, put where it is
     /// from the camera on the ped. Without a headset that says where it and they are, the arms are
     /// left to the animation.
@@ -4567,8 +4602,7 @@ impl Frame {
                 None => headset_to_world(v, body_yaw, body_pitch, self.center_yaw),
             };
             // Fists (strike.rs): empty hands on foot, with nothing else to do.
-            let fists = strike::on()
-                && cfg.fists
+            let bare = cfg.fists
                 && cfg.arms
                 && t.on_foot
                 && !t.armed
@@ -4580,6 +4614,7 @@ impl Frame {
                 && !pedask::SWIMMING.yes(now_us)
                 && !ride::chute(now_us)
                 && (!pedask::ROAMING.no(now_us) || strike::fights(now_us));
+            let fists = bare && strike::on();
             let mut from_eyes: [Option<Vec3>; 2] = [None; 2];
             let mut may_hit = [false; 2];
             for (k, goal) in goals.iter_mut().enumerate() {
@@ -4671,6 +4706,7 @@ impl Frame {
                 }));
                 strike::hands(now_us, may_hit, trigger, from_eyes, self.look);
             }
+            self.minigame(now_us, t.ped, h, p.pos, bare);
             // The eye at a rifle's scope (scope.rs): only with a host that can show it.
             let sighted = scope::on()
                 && self.wheel == wheel::Phase::Off
@@ -5444,6 +5480,7 @@ impl Frame {
             && !vrmenu::is_open()
             && !phone::out(now_us)
             && !tool::fishing(now_us)
+            && !minigame::has_stick(now_us)
             // The left grip closing may be the weapon wheel's, whose stick this is; in a vehicle, with
             // it closed on the gun, the right stick drives (host, padmap.rs).
             // (On foot, closed on a long gun, it is neither.)
@@ -7153,6 +7190,7 @@ fn register(m: &mut Mod) {
     door::set_on(bool_setting(m, "hand_doors", true));
     guide::set_on(bool_setting(m, "guides", true));
     tool::set_on(bool_setting(m, "hand_tools", true));
+    minigame::set_on(bool_setting(m, "minigame_trigger", true));
     scope::set_on(bool_setting(m, "scope", true));
     scope::set_zoom(f32_setting(
         m,

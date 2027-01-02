@@ -164,6 +164,21 @@ pub fn fights(now_us: u64) -> bool {
     at != 0 && now_us.saturating_sub(at) < FIGHT_US
 }
 
+/// Nobody was this near to the player (m, the hips from the feet's place, flat) when last looked at.
+const REACH_M: f32 = 2.5;
+static ALONE_US: AtomicU64 = AtomicU64::new(0);
+
+/// Whether nobody on their feet is in reach (`false` too when it is not known: these fists are off).
+pub fn alone(now_us: u64) -> bool {
+    let at = ALONE_US.load(Ordering::Relaxed);
+    at != 0 && now_us.saturating_sub(at) < FRESH_US
+}
+
+/// The fists are up before the face.
+pub fn guards() -> bool {
+    HANDS.load(Ordering::Acquire) & 16 != 0
+}
+
 /// Both hands feel something else now (bump.rs).
 pub fn felt(now_us: u64) {
     FELT.iter().for_each(|f| f.store(now_us, Ordering::Relaxed));
@@ -637,6 +652,11 @@ fn step(game: &Game<'_>, s: &mut Store) -> Result<()> {
         s.looked_us = now;
         s.names.around(game, me.ptr, &[], &mut s.around)?;
     }
+    let near = s.around.iter().filter(|b| !b.lies).any(|b| {
+        let hips = b.joints.iter().flatten().next();
+        hips.is_some_and(|&p| libm::hypotf(p.x - feet.x, p.y - feet.y) < REACH_M)
+    });
+    ALONE_US.store(if near { 0 } else { now }, Ordering::Relaxed);
     if s.around.iter().find(|b| !b.lies).is_some_and(|b| b.story) {
         READY.store(0, Ordering::Release);
         return Ok(());

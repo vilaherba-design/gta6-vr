@@ -127,6 +127,8 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 Las tres se apagan en menú VR > **Armas** > **Sujetarlas** > **Útiles en la mano**.
 
+**Pistola ganzúa y otros minijuegos:** con las manos vacías, el gatillo derecho cierra el puño. Púlsalo varias veces sin mover la mano, o mantenlo sin nadie cerca, y pasa a ser del juego (la primera pulsación se pierde). B y los agarres también, hasta unos segundos después de parar. Se apaga en menú VR > **Armas** > **Sujetarlas** > **Gatillo minijuegos**.
+
 ## Lanzar y coger cosas
 
 <img src="guide/es/throw.svg" alt="Lanzar con el brazo" width="900">

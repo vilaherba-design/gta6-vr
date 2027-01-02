@@ -88,6 +88,18 @@ impl Ask {
             .then(|| self.seen_us.load(Ordering::Relaxed) == now_us)
     }
 
+    /// The same command with another number, asked right now (`None`: it cannot be).
+    ///
+    /// # Safety
+    /// As [`Ask::look`].
+    pub unsafe fn other(&self, ped: usize, extra: i32) -> Option<bool> {
+        let at = self.handler()?;
+        let mut a = Args::new();
+        a.push_slots(&viper_rt::engine::script_handle(ped));
+        a.i32(extra);
+        Some(raw::invoke(at, &a, 1).bool())
+    }
+
     /// Whether the last answers were no (`false` when it cannot be asked).
     pub fn no(&self, now_us: u64) -> bool {
         let asked = self.looked_us.load(Ordering::Relaxed);
