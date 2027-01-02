@@ -57,9 +57,8 @@
 //! the player's ped while fallen / ragdolling even if `hide_body` is off), `snap_turn` (0: degrees
 //! a flick of the right stick turns the view at once on foot, see snap.rs; 0 = smooth turn),
 //! `sharp` (true: no motion blur, depth of field, vignette, chromatic aberration, grain or lens
-//! distortion while VR is on, see sharp.rs), `postfx` ("auto": the game's motion blur off by its own
-//! settings manager while VR is on, but not under SteamVR; true: also there; false: never; see
-//! postfx.rs), `rt_ab` (0: seconds a phase of the ray-tracing
+//! distortion while VR is on, see sharp.rs), `postfx` (false; true: the game's motion blur off by its own
+//! settings manager while VR is on, which can close the game, see postfx.rs), `rt_ab` (0: seconds a phase of the ray-tracing
 //! test, postfx.rs) and `rt_ab_rounds` (3).
 //! Booleans take true/false,
 //! 1/0, si/no, yes/no, on/off or verdadero/falso, any case; numbers take a decimal point or a
@@ -1652,9 +1651,9 @@ struct Config {
     /// While VR is on, the game's motion blur, depth of field, vignette, chromatic aberration,
     /// grain and lens distortion are off (sharp.rs).
     sharp: bool,
-    /// While VR is on, the game's motion blur is off through its settings manager (postfx.rs; by
-    /// itself not under SteamVR).
-    postfx: postfx::Mode,
+    /// While VR is on, the game's motion blur is off through its settings manager (postfx.rs: it
+    /// can close the game).
+    postfx: bool,
     /// The ray-tracing test (postfx.rs): seconds a phase (0: none) and rounds of four phases.
     rt_ab: u32,
     rt_ab_rounds: u32,
@@ -1806,7 +1805,7 @@ impl Config {
         sidestep_armed: true,
         aim_body_head: true,
         sharp: true,
-        postfx: postfx::Mode::Auto,
+        postfx: false,
         rt_ab: 0,
         rt_ab_rounds: 3,
         camera_lead: true,
@@ -1980,11 +1979,7 @@ impl Config {
             sidestep_armed: bool_setting(m, "sidestep_armed", true),
             aim_body_head: bool_setting(m, "aim_body_head", true),
             sharp: bool_setting(m, "sharp", true),
-            postfx: postfx::Mode::parse(
-                m.setting("postfx")
-                    .map(|v| v.trim().trim_matches('"').to_ascii_lowercase())
-                    .as_deref(),
-            ),
+            postfx: bool_setting(m, "postfx", false),
             rt_ab: f32_setting(m, "rt_ab", 0.0, 0.0, 120.0) as u32,
             rt_ab_rounds: f32_setting(m, "rt_ab_rounds", 3.0, 1.0, 20.0) as u32,
             camera_lead: bool_setting(m, "camera_lead", true),
@@ -6822,7 +6817,7 @@ fn register(m: &mut Mod) {
     // The settings in effect (viper.toml's `[mod]` wins over viper_vr.toml; a value that doesn't
     // read is the default), so a test log says what was tested.
     viper::log!(
-        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={} arm_early={} arm_early_layers={} arm_hinge={} arm_game_solver={} arm_game_idles={} snap_turn={} sharp={} postfx={:?} rt_ab={}x{} camera_lead={} head_position={} head_hide={} body_lean={} body_test_s={} body_layers={} eye_follow={} player_height={} arm_length={}",
+        "vr: settings fov={} fov_from_headset={} mouse_pitch={} invert_roll={} foot={}/{} veh={}/{} near_clip={} veh_near_clip={} every_call={} diag={} hide_body={} hide_on_fall={} follow_head={} eye={}/{} veh_eye={}/{} head_smooth={} turn_body={} turn={}/{} head_move={} run_forward={} lead_frames={} auto_lead={} head_root={} arms={} arms_in_vehicle={} arms_on_fall={} strafe={} sidestep={} sidestep_armed={} hand_turn={} hand={}/{} hand_tune={}/{}/{} shoulder_follow={} clothes_follow={} arm_frame={} body_follow={} twin_follow={} arm_follow={} arm_model={} hand_aim={} hand_move={} aim_record={} aim_dot={} dot={}/{} arm_gap={} arm_early={} arm_early_layers={} arm_hinge={} arm_game_solver={} arm_game_idles={} snap_turn={} sharp={} postfx={} rt_ab={}x{} camera_lead={} head_position={} head_hide={} body_lean={} body_test_s={} body_layers={} eye_follow={} player_height={} arm_length={}",
         config.fov,
         config.fov_from_headset,
         config.mouse_pitch,
@@ -7992,7 +7987,7 @@ fn register(m: &mut Mod) {
 /// The game's own settings back after VR (postfx.rs): again every 100 ms, for up to 10 s, until
 /// done (VR on again meanwhile: the timer has them).
 fn postfx_back(g: &Game<'_>) {
-    if !postfx::back(viper_rt::sys::now_us()) {
+    if !postfx::keep(false, false, 0, 0, viper_rt::sys::now_us()) {
         POSTFX_TRIES.store(0, Ordering::Relaxed);
         postfx_retry(g);
     }
@@ -8006,7 +8001,7 @@ fn postfx_retry(g: &Game<'_>) {
         if LIVE.load(Ordering::Acquire) {
             return Ok(());
         }
-        if postfx::back(viper_rt::sys::now_us()) {
+        if postfx::keep(false, false, 0, 0, viper_rt::sys::now_us()) {
             return Ok(());
         }
         if POSTFX_TRIES.fetch_add(1, Ordering::Relaxed) < 100 {

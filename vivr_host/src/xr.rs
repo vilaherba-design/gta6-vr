@@ -3583,7 +3583,6 @@ fn run() {
             wait = Duration::from_secs(5);
             continue;
         };
-        shm::publish_runtime(None);
         // SAFETY: the runtime's entry points are called as the OpenXR loader calls them.
         let rt = match unsafe { Runtime::open(&manifest_path) } {
             Ok(rt) => rt,
@@ -3594,7 +3593,6 @@ fn run() {
                 continue;
             }
         };
-        shm::publish_runtime(Some((&rt.name, &rt.manifest)));
         once.say(format!(
             "OpenXR runtime: {} ({})",
             rt.name,

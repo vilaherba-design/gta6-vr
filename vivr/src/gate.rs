@@ -17,33 +17,12 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 static ON: AtomicBool = AtomicBool::new(true);
 /// The host's pose block (VRP1); its last 32 bytes: 96 the lock's period (us, 0: no lock), 100
 /// how long the last present was held (us, i32; under 0: it came late), 104 the presents so far,
-/// 108 how old the last picture's head pose was when the headset got it (us; 0: not known), 112
-/// which OpenXR runtime has the headset (`runtime`).
+/// 108 how old the last picture's head pose was when the headset got it (us; 0: not known).
 static BLOCK: AtomicUsize = AtomicUsize::new(0);
 const PERIOD_AT: usize = 96;
 const HELD_AT: usize = 100;
 const COUNT_AT: usize = 104;
 const AGE_AT: usize = 108;
-const RUNTIME_AT: usize = 112;
-const MAGIC: u32 = 0x3150_5256; // "VRP1"
-
-/// What the host says of the headset's OpenXR runtime (host 0.5.165; one before it says 0).
-pub const RUNTIME_OLD_HOST: u32 = 0;
-pub const RUNTIME_OTHER: u32 = 2;
-pub const RUNTIME_STEAMVR: u32 = 3;
-
-/// The headset's runtime, one of the above or 1 (none opened yet). `None`: the block is not there.
-pub fn runtime() -> Option<u32> {
-    let base = BLOCK.load(Ordering::Acquire);
-    if base == 0 {
-        return None;
-    }
-    // SAFETY: the host's block (128 bytes), mapped for the life of the process.
-    unsafe {
-        ((base as *const u32).read_volatile() == MAGIC)
-            .then(|| ((base + RUNTIME_AT) as *const u32).read_volatile())
-    }
-}
 
 pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);

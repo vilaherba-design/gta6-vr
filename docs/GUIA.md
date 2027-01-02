@@ -238,7 +238,7 @@ Están en la carpeta de mods, junto a los DLL, y el menú y el lanzador los escr
 | La vista mira hacia otro lado | Num 5 |
 | Te mareas | Menú VR > **Mandos** > **Giro**: a saltos |
 | Los colores se ven grises o el HUD parpadea | El HDR está encendido. Actualiza a la 0.9.209 o posterior, que lo quita, o apágalo en VODKA o larp (F10) |
-| El juego se cierra al encender la VR, con SteamVR | Escribe `postfx = false` en `vivr.toml`, en la parte `[mod]`, y apaga el desenfoque de movimiento del emulador (F10). Las versiones posteriores a la 0.9.255 ya no tocan ese ajuste con SteamVR (actualiza todos los archivos, no solo `vivr.dll`) |
+| El juego se cierra al encender la VR (0.9.255 o anterior) | Escribe `postfx = false` justo debajo de la línea `[mod]` de `vivr.toml`, o apaga el desenfoque de movimiento del emulador (F10) antes de encender la VR. Las versiones nuevas no lo necesitan |
 | El juego se cierra al arrancar | A veces pasa también sin mods: ábrelo otra vez |
 
 Si el juego se cierra, manda `vivr_host.log` y `vivr.log` en un [aviso de fallo](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).

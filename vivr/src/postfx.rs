@@ -1,4 +1,9 @@
-//! Post-processing for the headset through the game's own settings (`postfx`, "auto" by default):
+//! Post-processing for the headset through the game's own settings (`postfx`, off by default: it
+//! CLOSES the game as VR comes on when the game's motion blur is on. Seen 2027-01-02 under
+//! vodka-continued, mod 0.9.256: every one of 6 starts, 0xC0000005 at the game's +0x5387667 right
+//! after the call below; with `postfx = false`, or the blur off already so that nothing is asked for,
+//! none. The likely reason is the frame reset that the restart-pending block asks for. sharp.rs takes
+//! the motion blur out of the picture without it). What it does:
 //! while VR is on, the game's motion blur is off the way the game's own menu turns it off, by
 //! its settings manager, in memory only. The settings file is not touched: the manager's set
 //! keeps the change in memory, and nothing here asks the game to save. VR off (or the mod
@@ -18,11 +23,6 @@
 //!
 //! The game has no depth-of-field setting (neither the settings block nor the settings file has
 //! one): depth of field stays with the timecycle modifier of sharp.rs.
-//!
-//! Under SteamVR, "auto" never calls the set (`allowed`): players there had the game close as VR came
-//! on, until `postfx = false`. The likely cause, not proven, is the restart-pending block above: the
-//! renderer's resources are made again while the headset's program has them. Nor is the value put
-//! back then. The picture stays without motion blur all the same: sharp.rs takes it out its own way.
 //!
 //! The ray-tracing test (`rt_ab`, seconds a phase; 0 = off): with VR on, the game's ray-traced
 //! moving shadows (+0x591, at once) and its global illumination quality (+0x4A8, low against the
@@ -69,37 +69,6 @@ const SETTLE_US: u64 = 2_000_000;
 /// New game frames seen by the camera hook (lib.rs counts them with `diag`).
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 
-/// The `postfx` setting.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mode {
-    Off,
-    /// As `On`, but not under SteamVR.
-    Auto,
-    On,
-}
-
-impl Mode {
-    pub fn parse(word: Option<&str>) -> Self {
-        match word {
-            Some("true" | "1" | "si" | "sí" | "yes" | "on" | "verdadero") => Self::On,
-            Some("false" | "0" | "no" | "off" | "falso") => Self::Off,
-            _ => Self::Auto,
-        }
-    }
-
-    /// Whether the game's settings may be touched at all, by what the host says of the headset's
-    /// runtime (`gate::runtime`). Not before it is known: the first call may be the one that closes.
-    fn allowed(self, runtime: Option<u32>) -> bool {
-        match self {
-            Self::Auto => matches!(
-                runtime,
-                Some(crate::gate::RUNTIME_OLD_HOST | crate::gate::RUNTIME_OTHER)
-            ),
-            Self::Off | Self::On => true,
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Byte,
@@ -143,10 +112,6 @@ struct State {
     last_set_us: u64,
     /// Logged once: the build or the manager is not the one this was read in.
     refused: bool,
-    /// The setting at the last call (for the unload).
-    mode: Mode,
-    /// Logged once: left alone for SteamVR.
-    spared: bool,
     ab: Option<Ab>,
     /// Whether VR was on at the last call (for the log).
     on: bool,
@@ -161,8 +126,6 @@ static S: Cell = Cell(RefCell::new(State {
     ours: Vec::new(),
     last_set_us: 0,
     refused: false,
-    mode: Mode::Auto,
-    spared: false,
     ab: None,
     on: false,
 }));
@@ -286,18 +249,9 @@ fn read(at: usize) -> Option<i32> {
 /// Each timer run: `on` while VR is on. `postfx` turns the game's motion blur off then; `rt_ab`
 /// (seconds a phase, 0 none) runs the ray-tracing test for `rt_ab_rounds` rounds.
 /// True once nothing is left to do (the game's block has what is wanted, or there is nothing).
-pub fn keep(on: bool, postfx: Mode, rt_ab: u32, rt_ab_rounds: u32, now_us: u64) -> bool {
+pub fn keep(on: bool, postfx: bool, rt_ab: u32, rt_ab_rounds: u32, now_us: u64) -> bool {
     let mut st = S.0.borrow_mut();
     let s = &mut *st;
-    s.mode = postfx;
-    let runtime = crate::gate::runtime();
-    if !postfx.allowed(runtime) {
-        if on && !s.spared && runtime == Some(crate::gate::RUNTIME_STEAMVR) {
-            s.spared = true;
-            viper::log!("vr postfx: the headset goes through SteamVR: the game's own settings are left alone (postfx = \"auto\")");
-        }
-        return true;
-    }
     if on != s.on {
         s.on = on;
         if on && rt_ab > 0 && s.ab.is_none() {
@@ -315,7 +269,7 @@ pub fn keep(on: bool, postfx: Mode, rt_ab: u32, rt_ab_rounds: u32, now_us: u64) 
     }
     let mut fields: Vec<(usize, i32)> = Vec::new();
     if on {
-        if postfx != Mode::Off {
+        if postfx {
             fields.push((MOTION_BLUR, 0));
         }
         if let Some(bits) = ab_step(s, now_us) {
@@ -379,12 +333,6 @@ pub fn keep(on: bool, postfx: Mode, rt_ab: u32, rt_ab_rounds: u32, now_us: u64) 
     done
 }
 
-/// VR is off: the game's own values back. True once done (as `keep`).
-pub fn back(now_us: u64) -> bool {
-    let mode = S.0.borrow().mode;
-    keep(false, mode, 0, 0, now_us)
-}
-
 /// The test's phase bits now (None: no test running), logging each finished phase.
 fn ab_step(s: &mut State, now_us: u64) -> Option<u32> {
     let ab = s.ab.as_mut()?;
@@ -437,7 +385,7 @@ fn ab_step(s: &mut State, now_us: u64) -> Option<u32> {
 pub fn unload() {
     let mut st = S.0.borrow_mut();
     let s = &mut *st;
-    if s.saved.is_empty() || !s.mode.allowed(crate::gate::runtime()) {
+    if s.saved.is_empty() {
         return;
     }
     let back: Vec<(usize, i32)> = s
@@ -457,29 +405,4 @@ pub fn unload() {
     }
     s.saved.clear();
     s.ours.clear();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Mode;
-    use crate::gate::{RUNTIME_OLD_HOST, RUNTIME_OTHER, RUNTIME_STEAMVR};
-
-    #[test]
-    fn auto_leaves_the_game_alone_under_steamvr() {
-        let auto = Mode::parse(None);
-        assert_eq!(auto, Mode::Auto);
-        assert!(!auto.allowed(Some(RUNTIME_STEAMVR)));
-        // Not known yet: no block, or no runtime opened.
-        assert!(!auto.allowed(None) && !auto.allowed(Some(1)));
-        assert!(auto.allowed(Some(RUNTIME_OTHER)));
-        assert!(auto.allowed(Some(RUNTIME_OLD_HOST)));
-    }
-
-    #[test]
-    fn the_player_s_word_wins() {
-        assert_eq!(Mode::parse(Some("auto")), Mode::Auto);
-        assert_eq!(Mode::parse(Some("false")), Mode::Off);
-        assert_eq!(Mode::parse(Some("true")), Mode::On);
-        assert!(Mode::On.allowed(Some(RUNTIME_STEAMVR)));
-    }
 }
