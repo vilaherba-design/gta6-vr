@@ -331,11 +331,13 @@ pub(crate) fn panel_pose(eye: [f32; 3], dir: (f32, f32), distance: f32, up: f32)
 /// show what is on it, and to keep it shown.
 const WRIST_FACING: [f32; 2] = [0.70, 0.55];
 const WRIST_LOOKED: [f32; 2] = [0.86, 0.78];
+const WRIST_CALLS: f32 = 0.25;
 
 /// The left wrist as a watch: the centre of its face and how it is turned (right: along the
 /// fingers, up: away from the thumb, towards the eyes: out of the back of the hand), from the
-/// controller's grip pose, if the head looks at it.
-pub(crate) fn wrist_pose(hand: Pose, head: Pose, shown: bool) -> Option<Pose> {
+/// controller's grip pose, if the head looks at it. `calls` (0.5.167): it flashes, and is there as
+/// soon as its face can be seen at all.
+pub(crate) fn wrist_pose(hand: Pose, head: Pose, shown: bool, calls: bool) -> Option<Pose> {
     // OpenXR's grip on a left hand: X out of the palm, Y from the fingers to the wrist, Z away from
     // the thumb. The face's X, Y and Z are the grip's -Y, Z and -X.
     let q = qmul(hand.q, [0.5, -0.5, -0.5, 0.5]);
@@ -350,7 +352,17 @@ pub(crate) fn wrist_pose(hand: Pose, head: Pose, shown: bool) -> Option<Pose> {
     let k = usize::from(shown);
     let facing = dot(rotate(hand.q, [-1.0, 0.0, 0.0]));
     let looked = dot(rotate(head.q, [0.0, 0.0, 1.0]));
-    (facing > WRIST_FACING[k] && looked > WRIST_LOOKED[k]).then_some(Pose { q, p })
+    (calls && facing > WRIST_CALLS || facing > WRIST_FACING[k] && looked > WRIST_LOOKED[k])
+        .then_some(Pose { q, p })
+}
+
+/// A place on the same plane as `at`, so far to its right and above it (m).
+pub(crate) fn beside(at: Pose, by: [f32; 2]) -> Pose {
+    let o = rotate(at.q, [by[0], by[1], 0.0]);
+    Pose {
+        q: at.q,
+        p: [at.p[0] + o[0], at.p[1] + o[1], at.p[2] + o[2]],
+    }
 }
 
 /// Part of a picture (left, top, right, bottom; 0 to 1) in its pixels: offset and size.
@@ -793,7 +805,7 @@ mod tests {
         };
         assert!(close(rotate(hand.q, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]));
         assert!(close(rotate(hand.q, [0.0, 1.0, 0.0]), [-1.0, 0.0, 0.0]));
-        let w = wrist_pose(hand, Pose::IDENTITY, false).expect("looked at");
+        let w = wrist_pose(hand, Pose::IDENTITY, false, false).expect("looked at");
         assert!(
             close(rotate(w.q, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0])
                 && close(rotate(w.q, [0.0, 1.0, 0.0]), [0.0, 1.0, 0.0])
@@ -804,12 +816,14 @@ mod tests {
             q: from_yaw(1.2),
             p: [0.0; 3],
         };
-        assert!(wrist_pose(hand, away, true).is_none());
+        assert!(wrist_pose(hand, away, true, false).is_none());
+        // Flashing it is there all the same; but never through the palm.
+        assert!(wrist_pose(hand, away, false, true).is_some());
         let palm = Pose {
             q: qmul(from_yaw(std::f32::consts::PI), hand.q),
             p: hand.p,
         };
-        assert!(wrist_pose(palm, Pose::IDENTITY, true).is_none());
+        assert!(wrist_pose(palm, Pose::IDENTITY, true, true).is_none());
     }
 
     #[test]

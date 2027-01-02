@@ -149,3 +149,42 @@ hay algo que elegir, así que con un mod de antes el gatillo sigue siendo el gat
 | 36     | u32  | found   | mod   | 0 no hay ninguna página del juego abierta, 1 hay una, 2 hay algo que elegir donde da el rayo |
 | 40     | u32  | heard   | mod   | el último `presses` para el que ha elegido algo; solo entonces llega A al juego (si tarda más de 400 ms, no llega) |
 | 44     | u32 x5 | reservado |   | a cero |
+
+## VRK1: marcas en el espacio (`Local\VivrMarks1`, 192 bytes, versión 4)
+
+Lo **crea** el host (0.5.42 o posterior) y lo **escribe** el mod con cada fotograma: dónde van, sobre la imagen
+dibujada con esa misma pose, los anillos de ayuda, la mira telescópica, el punto de impacto, las balas del arma
+y los subtítulos de quien habla.
+
+| Offset | Tipo | Campo   | Quién | Notas |
+|-------:|------|---------|-------|-------|
+| 0      | u32  | magic   | host  | `0x314B5256` ("VRK1") |
+| 4      | u32  | version | host  | 2: `kind` 2; 3: `kind` 3; 4 (host 0.5.167): 192 bytes, seis marcas, `kind` 4 y 5 |
+| 8      | u32  | seq     | mod   | impar mientras se escribe |
+| 12     | u32  | pose    | mod   | el `seq` de VRP1 con el que se dibujó la imagen; 0: ya no hay marcas |
+| 16     | u32  | count   | mod   | cuántas: hasta 6 (hasta 4 con un host de versión 3 o menos) |
+| 20     | u32 x3 | reservado |   | a cero |
+| 32     | 20 bytes cada una | | mod | f32 x, y, z (espacio de las gafas, OpenXR LOCAL, metros), f32 radio (0,005 a 0,5 m), u32 `kind` |
+
+`kind`, en su byte bajo: 0 anillo «ve ahí», 1 anillo «ya estás», 2 mira telescópica (encima, el aumento por 100),
+3 punto de impacto, 4 balas del arma (bits 8 a 19, cuántas; bit 20, quedan pocas), 5 la cabeza de quien dice la
+línea que hay en pantalla (bit 20, es una línea larga). Un mod de antes sigue valiendo con este host, y un host de antes con este mod: el mod
+mira la versión y no escribe lo que el host no conoce.
+
+## VRW1: el reloj de la muñeca (`Local\VivrWatch1`, 64 bytes)
+
+Lo **crea** el host (0.5.167 o posterior) y lo **escribe** el mod (0.9.258 o posterior) diez veces por segundo.
+
+| Offset | Tipo | Campo   | Quién | Notas |
+|-------:|------|---------|-------|-------|
+| 0      | u32  | magic   | host  | `0x31575256` ("VRW1") |
+| 4      | u32  | version | host  | 1 |
+| 8      | u32  | seq     | mod   | impar mientras se escribe |
+| 12     | u32  | beat    | mod   | sube uno cada vez; si no cambia en 1,5 s, lo dicho no vale |
+| 16     | u32  | flags   | mod   | 1: lo demás vale; 2: el jugador vive; 4: lleva chaleco; 8: tiene en la mano un arma con balas |
+| 20     | u32  | clock   | mod   | la hora del juego por 256, más el minuto |
+| 24     | f32  | health  | mod   | vida, de 0 a 1 |
+| 28     | f32  | armour  | mod   | chaleco, de 0 a 1 |
+| 32     | u32  | stars   | mod   | estrellas, más las que puede haber ahora como mucho por 256 |
+| 36     | u32  | clip    | mod   | balas en el arma |
+| 40     | u32 x6 | reservado |   | a cero |

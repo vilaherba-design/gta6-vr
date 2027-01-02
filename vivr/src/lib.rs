@@ -91,6 +91,7 @@ mod follow;
 mod food;
 mod force;
 mod gate;
+mod gauges;
 mod grab;
 mod guide;
 mod handback;
@@ -948,9 +949,20 @@ impl GameLink {
         marks.push(0);
         let hm = unsafe { open(access, 0, marks.as_ptr()) };
         if !hm.is_null() {
-            let vm = unsafe { map(hm, access, 0, 0, guide::SIZE) };
+            // (All there is of it: a host before 0.5.167 made it smaller.)
+            let vm = unsafe { map(hm, access, 0, 0, 0) };
             if !vm.is_null() {
                 guide::set_block(vm as usize);
+            }
+        }
+        // 0.9.258: what the watch on the wrist shows (host 0.5.167 or later).
+        let mut watch: alloc::vec::Vec<u16> = gauges::NAME.encode_utf16().collect();
+        watch.push(0);
+        let hw = unsafe { open(access, 0, watch.as_ptr()) };
+        if !hw.is_null() {
+            let vw = unsafe { map(hw, access, 0, 0, gauges::SIZE) };
+            if !vw.is_null() {
+                gauges::set_block(vw as usize);
             }
         }
         // 0.9.247: the laser on the game's menus (host 0.5.151 or later).
@@ -2507,6 +2519,8 @@ struct Frame {
     /// (0.9.186) The eye at a rifle's scope (scope.rs): its state, what it sees in this call,
     /// and where the head looks (world).
     scope: scope::Scope,
+    /// The rounds beside the gun, as far as they have come (gauges.rs).
+    rounds: gauges::Look,
     scope_view: Option<scope::View>,
     look: Vec3,
     link: PoseLink,
@@ -2856,6 +2870,7 @@ impl Frame {
             live: false,
             applied_fov: 0.0,
             scope: scope::Scope::NEW,
+            rounds: gauges::Look::NEW,
             scope_view: None,
             look: Vec3 {
                 x: 0.0,
@@ -4477,6 +4492,7 @@ impl Frame {
         let mut marks: [Option<guide::Mark>; 3] = [None; 3];
         let mut in_scope: Option<guide::Mark> = None;
         let mut dot: Option<guide::Mark> = None;
+        let mut gauge: [Option<guide::Mark>; 2] = [None; 2];
         let mut gun_hand: Option<scope::Hand> = None;
         if let (Some(h), Some(p), Some(eyes)) = (
             hands,
@@ -4684,6 +4700,58 @@ impl Frame {
                     });
             }
             DOT_IN_SPACE.store(dot.is_some(), Ordering::Relaxed);
+            // The rounds beside the gun and who speaks (gauges.rs).
+            if guide::has_gauges() {
+                // (As the hands go to the world, in a vehicle on a slope too.)
+                let place = |d: Vec3| {
+                    let v = match frame {
+                        Some(b) => {
+                            let g = turn(self.center_yaw, car::to_frame(b, d));
+                            [g.x, g.z, -g.y]
+                        }
+                        None => world_to_headset(d, body_yaw, body_pitch, self.center_yaw),
+                    };
+                    [p.pos[0] + v[0], p.pos[1] + v[1], p.pos[2] + v[2]]
+                };
+                let gun = magazine::rounds().filter(|_| {
+                    t.armed
+                        && in_scope.is_none()
+                        && self.wheel == wheel::Phase::Off
+                        && !vrmenu::is_open()
+                        && !phone::out(now_us)
+                });
+                let seen = gun.zip(gun_hand).zip(pose::gun_line());
+                let to = seen.and_then(|((_, (grip, _, thumb)), l)| {
+                    let long = arsenal::of(reload::weapon()).is_some_and(|a| !a.short);
+                    gauges::place(grip, l.dir, thumb, long).map(|at| (at, self.look, l.dir))
+                });
+                let big = self.rounds.step(now_us, to);
+                gauge[0] = to
+                    .zip(gun)
+                    .filter(|_| big > 0.3)
+                    .map(|((at, ..), (clip, few))| guide::Mark {
+                        at: place(at),
+                        radius: gauges::HALF_M * big,
+                        kind: gauges::kind(clip, few),
+                    });
+                // (Not with a menu on the panel: their strip would be cut out of it.)
+                let free = self.wheel == wheel::Phase::Off && !vrmenu::is_open();
+                gauge[1] = gauges::speaker(now_us)
+                    .filter(|_| free)
+                    .map(|(head, kind)| {
+                        let [r, f, u] = axes;
+                        // SAFETY: as above.
+                        let camera = unsafe { viper_rt::engine::position(t.ped) }
+                            + r * eyes.x
+                            + f * eyes.y
+                            + u * eyes.z;
+                        guide::Mark {
+                            at: place(head - camera),
+                            radius: 0.1,
+                            kind,
+                        }
+                    });
+            }
             // The rings of light (guide.rs): from the eyes, as the picture shows things.
             if guide::on() && !vrmenu::is_open() && in_scope.is_none() {
                 let place = |d: Vec3, radius: f32, kind: u32| {
@@ -4722,6 +4790,7 @@ impl Frame {
             in_scope
                 .into_iter()
                 .chain(dot)
+                .chain(gauge.into_iter().flatten())
                 .chain(marks.into_iter().flatten()),
         );
         // The fingers as the controllers' trigger, grip and buttons say (fingers.rs); the

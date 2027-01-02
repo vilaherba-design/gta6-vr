@@ -150,6 +150,18 @@ static ROOM: AtomicBool = AtomicBool::new(false);
 /// A third of its rounds left, or fewer.
 static LOW: AtomicBool = AtomicBool::new(false);
 
+/// For the eyes (gauges.rs): the rounds in the gun in the hand, and the bit above them that they are
+/// few (a quarter of what its clip takes, or less). `NO_GUN`: nothing with rounds.
+static ROUNDS: AtomicU32 = AtomicU32::new(NO_GUN);
+const NO_GUN: u32 = u32::MAX;
+const FEW: u32 = 1 << 31;
+
+/// The rounds in the gun in the hand, and whether they are few.
+pub fn rounds() -> Option<(u32, bool)> {
+    let v = ROUNDS.load(Ordering::Relaxed);
+    (v != NO_GUN).then_some((v & !FEW, v & FEW != 0))
+}
+
 /// The rounds in it (barrels.rs shows only those in its chambers).
 static CLIP: AtomicU32 = AtomicU32::new(0);
 /// Not a round in it, and some to put in.
@@ -963,11 +975,23 @@ pub fn look(hash: u32, clip: u32, spare: bool, calm_us: u64) {
         ROOM.store(false, Ordering::Relaxed);
         EMPTY_US.store(0, Ordering::Relaxed);
         LOW.store(false, Ordering::Relaxed);
+        ROUNDS.store(NO_GUN, Ordering::Relaxed);
         return;
     };
     // SAFETY: read only, every address checked.
     unsafe {
         let most = get::<i32>(weapon + W_MOST).unwrap_or(0);
+        // (A knife and a stick of dynamite have no clip to speak of.)
+        let gun = (1..1000).contains(&most) && crate::arsenal::of(hash).is_some();
+        let few = i64::from(clip) * 4 <= i64::from(most);
+        ROUNDS.store(
+            if gun {
+                clip.min(999) | if few { FEW } else { 0 }
+            } else {
+                NO_GUN
+            },
+            Ordering::Relaxed,
+        );
         CLIP.store(clip, Ordering::Relaxed);
         // (0.9.180) Without a round to spare there is no magazine to take.
         ROOM.store(spare && (clip as i64) < i64::from(most), Ordering::Relaxed);

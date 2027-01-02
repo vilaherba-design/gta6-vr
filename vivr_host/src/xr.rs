@@ -22,7 +22,7 @@ use xr::pfn;
 use xr::Handle as _;
 
 use windows::core::{s, w, Interface, HSTRING};
-use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Fence};
+use windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device, ID3D12Fence};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
@@ -36,9 +36,11 @@ use crate::capture::{self, Frame, SHARED, SLOTS};
 use crate::config::{self, Config, Mode};
 use crate::cut;
 use crate::cuts;
+use crate::dial;
 use crate::math::{self, Pose};
 use crate::padmap::{Mapper, Touch};
 use crate::render::{Renderer, Stereo, UiLook};
+use crate::sheet::Sheet;
 use crate::{depth, larpui, log, manifest, pad, shm, DISABLED};
 
 /// Head poses remembered by their sequence number (about 5 s at 90 a second).
@@ -54,6 +56,11 @@ const STATS_EVERY: Duration = Duration::from_secs(10);
 /// interface, 0 to 1).
 const WRIST_RADAR: [f32; 4] = [0.012, 0.750, 0.240, 0.985];
 const WRIST_AMMO: [f32; 4] = [0.860, 0.010, 0.990, 0.120];
+/// (0.5.167) The watch's width, and how far from where the radar alone is shown it and the radar beside
+/// it are (m, towards the fingers).
+const DIAL_WIDE: f32 = 0.062;
+const DIAL_AT: f32 = 0.030;
+const RADAR_AT: f32 = -0.072;
 const UI_FRESH: Duration = Duration::from_millis(300);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -680,6 +687,14 @@ struct Session<'a> {
     /// cannot be).
     scope_chain: Option<Option<xr::Swapchain>>,
     wrist_shown: bool,
+    /// (0.5.167) What the mod says for the watch (watch.rs); the pictures of the watch and of the
+    /// rounds beside the gun (made the first time; `sheets_failed`: they cannot be); and where the
+    /// subtitles by who speaks are.
+    watch: crate::watch::Watch,
+    dial: Option<Sheet<dial::Face>>,
+    rounds: Option<Sheet<dial::Rounds>>,
+    sheets_failed: bool,
+    speech: crate::speech::Speech,
     /// Where the panel floats (follows the head lazily), and when it was last placed.
     ui_follow: math::LazyFollow,
     ui_placed_at: Option<Instant>,
@@ -916,6 +931,11 @@ impl<'a> Session<'a> {
             marks_failed: false,
             scope_chain: None,
             wrist_shown: false,
+            watch: Default::default(),
+            dial: None,
+            rounds: None,
+            sheets_failed: false,
+            speech: Default::default(),
             ui_follow: math::LazyFollow::default(),
             ui_placed_at: None,
             ipd: 0.0,
@@ -1616,6 +1636,16 @@ impl<'a> Session<'a> {
         } else {
             strength
         };
+        // (0.5.167) A new wanted star, and the heart with little health.
+        let now = Instant::now();
+        self.watch.look(now);
+        let strength = self.watch.with_buzz(
+            strength,
+            [cfg.police_alert, cfg.heartbeat],
+            if touch.is_some() { cfg.vibration } else { 0.0 },
+            !self.vr || shm::game_paused() || shm::scene(),
+            now,
+        );
         input.vibrate(
             api,
             self.handle,
@@ -1922,6 +1952,135 @@ impl<'a> Session<'a> {
                 self.marks_failed = true;
                 log!("headset: no rings where a hand has something to do: {e}");
             }
+        }
+    }
+
+    /// (0.5.167) Has the watch and the rounds drawn as they are to be shown now (`None`: not shown).
+    unsafe fn draw_sheets(&mut self, face: Option<dial::Face>, rounds: Option<dial::Rounds>) {
+        if self.sheets_failed {
+            return;
+        }
+        let r = (|| {
+            if let Some(face) = face {
+                if self.dial.is_none() {
+                    self.dial = Some(self.make_sheet([dial::DIALS * dial::DIAL, dial::DIAL])?);
+                }
+                if let Some(s) = self.dial.as_mut() {
+                    Self::fill_sheet(&self.rt.api, self.renderer.queue(), s, face, dial::dials)?;
+                }
+            }
+            if let Some(rounds) = rounds {
+                if self.rounds.is_none() {
+                    self.rounds = Some(self.make_sheet(dial::ROUNDS)?);
+                }
+                if let Some(s) = self.rounds.as_mut() {
+                    Self::fill_sheet(&self.rt.api, self.renderer.queue(), s, rounds, dial::rounds)?;
+                }
+            }
+            Ok::<(), String>(())
+        })();
+        if let Err(e) = r {
+            self.sheets_failed = true;
+            log!("headset: no watch on the wrist nor rounds beside the gun: {e}");
+        }
+    }
+
+    unsafe fn make_sheet<T: Copy + PartialEq + Send + 'static>(
+        &self,
+        size: [u32; 2],
+    ) -> Result<Sheet<T>, String> {
+        let format = math::choose_format(&self.formats).ok_or("no 8-bit colour format")?;
+        let (chain, raw) = self.make_swapchain(format, size[0], size[1])?;
+        let sheet = Sheet::new(self.renderer.queue(), chain, raw, format, size).map_err(|e| {
+            (self.rt.api.destroy_swapchain)(chain);
+            format!("its pictures: {e}")
+        })?;
+        log!(
+            "headset: {} ready ({} x {})",
+            if size == dial::ROUNDS {
+                "the rounds beside the gun are"
+            } else {
+                "the watch on the wrist is"
+            },
+            size[0],
+            size[1]
+        );
+        Ok(sheet)
+    }
+
+    unsafe fn fill_sheet<T: Copy + PartialEq + Send + 'static>(
+        api: &Api,
+        queue: &ID3D12CommandQueue,
+        sheet: &mut Sheet<T>,
+        of: T,
+        draw: fn(&T, bool, bool) -> Vec<u8>,
+    ) -> Result<(), String> {
+        if !sheet.want(of, draw) || !sheet.free() {
+            return Ok(());
+        }
+        let mut index = 0u32;
+        check(
+            "xrAcquireSwapchainImage",
+            (api.acquire_swapchain_image)(sheet.chain, std::ptr::null(), &mut index),
+        )?;
+        // (It changes a few times a second at most: the image has long been let go of.)
+        let wait = xr::SwapchainImageWaitInfo {
+            ty: xr::StructureType::SWAPCHAIN_IMAGE_WAIT_INFO,
+            next: std::ptr::null(),
+            timeout: xr::Duration::from_nanos(500_000_000),
+        };
+        if check(
+            "xrWaitSwapchainImage",
+            (api.wait_swapchain_image)(sheet.chain, &wait),
+        )? == xr::Result::TIMEOUT_EXPIRED
+        {
+            return Err("xrWaitSwapchainImage: no image in half a second".into());
+        }
+        let put = sheet.put(queue, index as usize);
+        check(
+            "xrReleaseSwapchainImage",
+            (api.release_swapchain_image)(sheet.chain, std::ptr::null()),
+        )?;
+        match put {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("a picture that could not be put there".into()),
+            Err(e) => Err(format!("the picture: {e}")),
+        }
+    }
+
+    /// A quad with part of a sheet (its pixels) at `pose`, `size` metres.
+    fn sheet_quad(
+        &self,
+        swapchain: xr::Swapchain,
+        px: [u32; 4],
+        pose: Pose,
+        size: [f32; 2],
+    ) -> xr::CompositionLayerQuad {
+        xr::CompositionLayerQuad {
+            ty: xr::StructureType::COMPOSITION_LAYER_QUAD,
+            next: std::ptr::null(),
+            layer_flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+            space: self.local,
+            eye_visibility: xr::EyeVisibility::BOTH,
+            sub_image: xr::SwapchainSubImage {
+                swapchain,
+                image_rect: xr::Rect2Di {
+                    offset: xr::Offset2Di {
+                        x: px[0] as i32,
+                        y: px[1] as i32,
+                    },
+                    extent: xr::Extent2Di {
+                        width: px[2] as i32,
+                        height: px[3] as i32,
+                    },
+                },
+                image_array_index: 0,
+            },
+            pose: to_xr(pose),
+            size: xr::Extent2Df {
+                width: size[0],
+                height: size[1],
+            },
         }
     }
 
@@ -2811,6 +2970,36 @@ impl<'a> Session<'a> {
         if !rings.is_empty() {
             self.ensure_marks();
         }
+        // (0.5.167) The rounds beside the gun, and who speaks, for that same picture.
+        let of_frame = self
+            .shown
+            .filter(|_| self.vr && !shm::game_paused() && !shm::scene());
+        let gun_rounds = of_frame
+            .filter(|_| cfg.gun_rounds)
+            .and_then(|s| self.marks.rounds(s.pose_seq));
+        let speaker = of_frame
+            .filter(|_| cfg.ui_speaker)
+            .and_then(|s| self.marks.speaker(s.pose_seq));
+        // The left wrist, if it is looked at or the watch on it flashes.
+        let flash = if cfg.ui_watch && cfg.police_alert {
+            self.watch.flash(now)
+        } else {
+            0
+        };
+        let on_wrist = self
+            .wrist_hand
+            .filter(|_| cfg.ui_wrist || cfg.ui_watch)
+            .and_then(|h| {
+                let head = self.head.unwrap_or(Pose::IDENTITY);
+                math::wrist_pose(h, head, self.wrist_shown, flash != 0)
+            });
+        let watch_face = on_wrist
+            .filter(|_| cfg.ui_watch && of_frame.is_some())
+            .and_then(|_| self.watch.face(cfg.police_alert));
+        self.draw_sheets(watch_face, gun_rounds.map(|(_, r)| r));
+        let rounds_quad: xr::CompositionLayerQuad;
+        let dial_quad: xr::CompositionLayerQuad;
+        let spoken: [xr::CompositionLayerQuad; 5];
         let scope_quads: [xr::CompositionLayerQuad; 2];
         let ring_quads: Vec<xr::CompositionLayerQuad>;
         let laser_quads: [xr::CompositionLayerQuad; 2];
@@ -3100,6 +3289,39 @@ impl<'a> Session<'a> {
                     .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
             );
         }
+        // (0.5.167) The rounds beside the gun, and the watch: nearer than the interface's panel, so
+        // over it (added after it, below).
+        let mut near: [Option<*const xr::CompositionLayerBaseHeader>; 2] = [None; 2];
+        if let Some(((m, _), s)) = gun_rounds
+            .filter(|_| around_shown && !in_scope && !self.sheets_failed)
+            .zip(self.rounds.as_ref())
+            .filter(|(_, s)| s.shown().is_some())
+        {
+            let head = self.head.unwrap_or(Pose::IDENTITY).p;
+            let at = Pose {
+                q: crate::marks::facing(m.at, head),
+                p: m.at,
+            };
+            let [w, h] = s.size;
+            let high = 2.0 * m.radius;
+            let size = [high * w as f32 / h as f32, high];
+            rounds_quad = self.sheet_quad(s.chain, [0, 0, w, h], at, size);
+            near[0] = Some((&rounds_quad as *const xr::CompositionLayerQuad).cast());
+        }
+        let mut dial_shown = false;
+        if let Some((at, s, is)) = on_wrist
+            .filter(|_| watch_face.is_some() && !self.sheets_failed)
+            .filter(|_| around_shown && !in_scope)
+            .zip(self.dial.as_ref())
+            .and_then(|(at, s)| s.shown().map(|is| (at, s, is)))
+        {
+            let side = dial::DIAL;
+            let look = if is.alert { flash.min(2) } else { 0 };
+            let at = math::beside(at, [DIAL_AT, 0.0]);
+            dial_quad = self.sheet_quad(s.chain, [look * side, 0, side, side], at, [DIAL_WIDE; 2]);
+            near[1] = Some((&dial_quad as *const xr::CompositionLayerQuad).cast());
+            dial_shown = true;
+        }
         let ui_fresh = self.ui_drawn_at.is_some_and(|t| t.elapsed() < UI_FRESH);
         match self
             .ui_chain
@@ -3187,22 +3409,48 @@ impl<'a> Session<'a> {
                             .iter()
                             .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
                     );
+                    self.speech.none();
+                } else if let Some((who, wide)) = speaker.filter(|_| !in_scope) {
+                    // (0.5.167) The subtitles under who speaks; the panel keeps all round them.
+                    let (at, size) = self.speech.place(
+                        head,
+                        who,
+                        [cfg.ui_width, cfg.ui_distance],
+                        (aspect, wide),
+                        now,
+                    );
+                    let piece = |part: [f32; 4], (at, size): (Pose, [f32; 2])| {
+                        let (o, px) = math::part_of(chain.width, chain.height, part);
+                        let px = [o[0], o[1], px[0], px[1]].map(|v| v.max(0) as u32);
+                        self.sheet_quad(chain.handle, px, at, size)
+                    };
+                    let cut = crate::speech::strip(aspect, wide);
+                    let whole = [cfg.ui_width, cfg.ui_width * aspect];
+                    let [a, b, c, d] =
+                        crate::speech::round_it(cut).map(|p| piece(p, math::piece(pose, whole, p)));
+                    spoken = [a, b, c, d, piece(cut, (at, size))];
+                    layers.extend(
+                        spoken
+                            .iter()
+                            .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
+                    );
                 } else {
+                    self.speech.none();
                     layers.push((&panel as *const xr::CompositionLayerQuad).cast());
                 }
                 // The radar and the ammunition on the wrist (`ui_wrist`): parts of the same picture.
-                let face = self
-                    .wrist_hand
-                    .filter(|_| cfg.ui_wrist)
-                    .and_then(|h| math::wrist_pose(h, head, self.wrist_shown));
-                self.wrist_shown = face.is_some();
-                if let Some(face) = face {
+                if let Some(face) = on_wrist.filter(|_| cfg.ui_wrist) {
+                    // (0.5.167) Beside the watch, further up the arm.
+                    let face = if dial_shown {
+                        math::beside(face, [RADAR_AT, 0.0])
+                    } else {
+                        face
+                    };
                     let part = |part: [f32; 4], wide: f32, up: f32| {
                         let (at, size) =
                             math::part_of(chain.width, chain.height, math::part_in(part, aspect));
                         // Its pixels are as wide as they are high only in a picture of its shape.
                         let tall = aspect * chain.width as f32 / chain.height.max(1) as f32;
-                        let o = math::rotate(face.q, [0.0, up, 0.0]);
                         xr::CompositionLayerQuad {
                             sub_image: xr::SwapchainSubImage {
                                 swapchain: chain.handle,
@@ -3215,10 +3463,7 @@ impl<'a> Session<'a> {
                                 },
                                 image_array_index: 0,
                             },
-                            pose: to_xr(Pose {
-                                q: face.q,
-                                p: [face.p[0] + o[0], face.p[1] + o[1], face.p[2] + o[2]],
-                            }),
+                            pose: to_xr(math::beside(face, [0.0, up])),
                             size: xr::Extent2Df {
                                 width: wide,
                                 height: wide * tall * size[1] as f32 / size[0] as f32,
@@ -3256,6 +3501,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        layers.extend(near.into_iter().flatten());
         if let Some((n, d)) = self
             .cuts
             .empty
@@ -3267,6 +3513,9 @@ impl<'a> Session<'a> {
                 d.as_millis()
             );
         }
+        self.wrist_shown = on_wrist.is_some();
+        // (A runtime takes sixteen at least; with the game's own things there are never so many.)
+        layers.truncate(16);
         let end = xr::FrameEndInfo {
             ty: xr::StructureType::FRAME_END_INFO,
             next: std::ptr::null(),
@@ -3514,6 +3763,7 @@ impl Drop for Session<'_> {
             self.drop_chain();
             self.drop_eyes();
             self.drop_ui();
+            (self.dial, self.rounds) = (None, None);
             let api = &self.rt.api;
             for space in self
                 .hand_spaces
