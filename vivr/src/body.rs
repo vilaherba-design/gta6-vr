@@ -1472,6 +1472,12 @@ static N_STILL: AtomicU32 = AtomicU32::new(0);
 static STILL_SINCE: AtomicU64 = AtomicU64::new(0);
 const STAND_US: u64 = 600_000;
 const HOLD_STILL_US: u64 = 800_000;
+/// With no stance kept (after a fall, a seat, a pause), the head has to stay within this
+/// much (m) for this long before one is taken, or until this long has passed (walking it bobs):
+/// the body bent by a hard landing was kept, and held with the eyes 20 cm low until the next jump.
+const CALM_M: f32 = 0.04;
+const CALM_US: u64 = 500_000;
+const CALM_MOST_US: u64 = 2_500_000;
 /// Poses held in the kept stance with no lean; the squat's tip now and the most (radians).
 static N_HELD: AtomicU32 = AtomicU32::new(0);
 static LAST_TIP: AtomicU32 = AtomicU32::new(0);
@@ -1630,6 +1636,8 @@ const ZERO: Vec3 = Vec3 {
 struct Follow {
     /// The stance: the head and the pelvis of a pose that was the game's own.
     kept: bool,
+    /// With none kept: whether the head is at rest, so that this pose may give one.
+    calm: Calm,
     head: Vec3,
     pelvis: Xform,
     /// Whether the body follows now; its first pose; when it last stopped.
@@ -1677,6 +1685,7 @@ struct Follow {
 impl Follow {
     const NEW: Follow = Follow {
         kept: false,
+        calm: Calm::NEW,
         head: ZERO,
         pelvis: Xform::IDENTITY,
         on: false,
@@ -1755,6 +1764,39 @@ fn mix(a: Xform, b: Xform, w: f32) -> Xform {
     Xform {
         q: qnorm(q),
         t: a.t * (1.0 - w) + b.t * w,
+    }
+}
+
+/// How still the head is while there is no stance: see [`CALM_M`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Calm {
+    z: f32,
+    /// Since when (us) it is at `z`, and since when it is looked at (0: it is not).
+    since: u64,
+    from: u64,
+}
+
+impl Calm {
+    pub const NEW: Calm = Calm {
+        z: 0.0,
+        since: 0,
+        from: 0,
+    };
+
+    /// One pose with the head at `z`: whether its stance may be taken.
+    pub fn step(&mut self, z: f32, now_us: u64) -> bool {
+        if !z.is_finite() {
+            return false;
+        }
+        if self.from == 0 {
+            self.from = now_us.max(1);
+        }
+        if self.since == 0 || !((z - self.z).abs() <= CALM_M) {
+            self.z = z;
+            self.since = now_us.max(1);
+        }
+        now_us.saturating_sub(self.since) >= CALM_US
+            || now_us.saturating_sub(self.from) >= CALM_MOST_US
     }
 }
 
@@ -2927,8 +2969,17 @@ pub unsafe fn pose_body(skel: usize, buf: usize, n: u32, now_us: u64) {
     if !st.on {
         // (0.9.111) With the speed given, the stance is the pose of a ped that has stood still
         // for a moment, not one in the middle of a stride (the body was held in it afterwards);
-        // with none kept yet, any.
-        let settled = !speed_given || !st.kept || stood_us.is_some_and(|t| t >= STAND_US);
+        // with none kept yet, one with the head at rest (not the bend of a landing).
+        let settled = if st.kept {
+            st.calm = Calm::NEW;
+            !speed_given || stood_us.is_some_and(|t| t >= STAND_US)
+        } else if clean && upright(posed_head, rd_x(object(pelvis)).t) {
+            st.calm.step(posed_head.z, now_us)
+        } else {
+            // (Lying, falling: that is not a stance, and the time starts when it is up again.)
+            st.calm = Calm::NEW;
+            true
+        };
         if clean && settled && posed_head.is_finite() {
             // The game's own pose: its stance, when it stands or crouches. Lying or falling
             // there is none (and the one from before is no longer true).
@@ -4881,7 +4932,7 @@ fn bone_note() -> String {
 
 #[cfg(test)]
 mod stance_tests {
-    use super::stance_left;
+    use super::{stance_left, Calm, CALM_MOST_US};
 
     #[test]
     fn the_games_crouch_is_seen_under_a_low_headset() {
@@ -4894,5 +4945,36 @@ mod stance_tests {
         // As before: nothing lowered lately, and up again.
         assert!(stance_left(-0.20, 0.0, true) && !stance_left(-0.15, 0.0, true));
         assert!(stance_left(0.20, 0.40, false));
+    }
+
+    #[test]
+    fn the_bend_of_a_landing_is_not_taken_as_the_stance() {
+        let mut calm = Calm::NEW;
+        let (mut t, mut taken) = (1_000_000, None);
+        // Down to 0.31 in 0.2 s, there for 0.25 s, up to 0.55 in 0.6 s, then standing.
+        for k in 0..120 {
+            let s = k as f32 * 0.025;
+            let z = if s < 0.2 {
+                0.55 - 1.2 * s
+            } else if s < 0.45 {
+                0.31
+            } else {
+                (0.31 + 0.4 * (s - 0.45)).min(0.55)
+            };
+            if calm.step(z, t) {
+                taken = Some((s, z));
+                break;
+            }
+            t += 25_000;
+        }
+        let (s, z) = taken.unwrap();
+        assert!(z > 0.50 && s < 1.7, "{s} {z}");
+        // Walking, the head goes up and down: after a while any pose will do.
+        let mut calm = Calm::NEW;
+        let n = (0..400)
+            .find(|k| calm.step(if k / 10 % 2 == 0 { 0.5 } else { 0.6 }, 1 + k * 25_000))
+            .unwrap();
+        assert_eq!(n, CALM_MOST_US / 25_000);
+        assert!(!Calm::NEW.step(f32::NAN, 5));
     }
 }
