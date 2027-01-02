@@ -378,6 +378,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
         focus: false,
         b_over: false,
         chord: 0,
+        pick_up: false,
         radio: false,
     },
     last: None,
@@ -488,6 +489,7 @@ fn to_pad(g: &Gamepad) -> Pad {
         focus: false,
         b_over: false,
         chord: 0,
+        pick_up: false,
         radio: false,
     }
 }
@@ -657,7 +659,7 @@ unsafe extern "system" fn hook_get_state(slot: u32, state: *mut State) -> u32 {
             // With the parachute open too the right grip shoots; the triggers are its two brakes.
             let chute = on_foot && !menu_now && !paused && s.told(crate::shm::GAME_CHUTE);
             // In the weapon wheel it is RB, which changes to the items.
-            let wheel = quest.chord & crate::padmap::LEFT_SHOULDER != 0;
+            let wheel = quest.chord & crate::padmap::LEFT_SHOULDER != 0 && !quest.pick_up;
             if flying || chute || wheel {
                 keep &= !crate::padmap::RIGHT_SHOULDER;
             }

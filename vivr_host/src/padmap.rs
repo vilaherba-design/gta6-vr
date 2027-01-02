@@ -200,6 +200,8 @@ pub struct Pad {
     pub b_over: bool,
     /// LB / RB pressed as a grip with the right stick held: the game's, never the mod's.
     pub chord: u16,
+    /// (0.5.179) That LB is a tap to pick something up, not the weapon wheel.
+    pub pick_up: bool,
     /// (0.5.164) The radio's menu is held open: the right stick and the grips are its.
     pub radio: bool,
 }
@@ -510,7 +512,8 @@ impl Mapper {
         }
         // (0.5.48) The left grip held on with a free hand: the weapon wheel, as LB on a pad.
         // (0.5.179) And let go before that, next to something to pick up: a tap of LB.
-        let opened = !self.lb && t.left_free && t.pickup && self.held_since.is_some();
+        let short = |since| now_ms.saturating_sub(since) < WHEEL_MS;
+        let opened = !self.lb && t.left_free && t.pickup && self.held_since.is_some_and(short);
         if opened {
             self.pick_up_until = now_ms + PULSE_MS;
         }
@@ -654,6 +657,7 @@ impl Mapper {
             } else {
                 0
             },
+            pick_up,
             radio,
         }
     }
@@ -1120,6 +1124,7 @@ mod tests {
         m.map(&closed, 0, DEAD);
         assert_eq!(m.map(&closed, 100, DEAD).chord, 0);
         let p = m.map(&hand, 120, DEAD);
+        assert!(p.pick_up);
         assert_eq!((p.chord, p.buttons), (LEFT_SHOULDER, LEFT_SHOULDER));
         // (Picked up: nothing lies there any more.)
         let p = m.map(&Touch::default(), 120 + PULSE_MS - 1, DEAD);
@@ -1128,7 +1133,8 @@ mod tests {
         assert_eq!((p.chord, p.buttons), (0, 0));
         // Held on it is the wheel, and letting go of that is no tap.
         m.map(&closed, 1000, DEAD);
-        assert_eq!(m.map(&closed, 1000 + WHEEL_MS, DEAD).chord, LEFT_SHOULDER);
+        let p = m.map(&closed, 1000 + WHEEL_MS, DEAD);
+        assert_eq!((p.chord, p.pick_up), (LEFT_SHOULDER, false));
         assert_eq!(m.map(&hand, 1400, DEAD).chord, 0);
         // Nothing near, a hand that took something, or the right stick pressed in: none.
         let no = [
@@ -1163,6 +1169,11 @@ mod tests {
             DEAD,
         );
         assert_eq!(m.map(&hand, 5100, DEAD).chord, 0);
+        // Nor after a long press at the belt, where the wheel waits for a magazine.
+        let belt = |t: Touch| Touch { at_belt: true, ..t };
+        m.map(&belt(closed), 5500, DEAD);
+        m.map(&belt(closed), 5800, DEAD);
+        assert_eq!(m.map(&belt(hand), 5810, DEAD).chord, 0);
         let pressed = Touch {
             right_click: true,
             ..closed

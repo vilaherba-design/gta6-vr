@@ -14,8 +14,9 @@ use crate::ride::GAME_FLYING;
 /// The host is told by two flags that never go together otherwise: on foot (lib.rs puts that one),
 /// and the aircraft's.
 const GAME_PICKUP: u32 = GAME_FLYING;
-/// From the player's middle. Wider than the game's own prompt, so that there is none without it.
-const NEAR_M: f32 = 3.0;
+/// From the player's middle (a metre up). How near the game itself asks is not measured yet: the log
+/// line below says how far the thing was.
+const NEAR_M: f32 = 2.5;
 /// What was seen longer ago than this does not count.
 const FRESH_US: u64 = 500_000;
 
