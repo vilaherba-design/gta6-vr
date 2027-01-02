@@ -57,8 +57,8 @@
 //! the player's ped while fallen / ragdolling even if `hide_body` is off), `snap_turn` (0: degrees
 //! a flick of the right stick turns the view at once on foot, see snap.rs; 0 = smooth turn),
 //! `sharp` (true: no motion blur, depth of field, vignette, chromatic aberration, grain or lens
-//! distortion while VR is on, see sharp.rs), `postfx` (true: the game's motion blur off by its own
-//! settings manager while VR is on, see postfx.rs), `rt_ab` (0: seconds a phase of the ray-tracing
+//! distortion while VR is on, see sharp.rs), `postfx` (false; true: the game's motion blur off by its own
+//! settings manager while VR is on, which can close the game, see postfx.rs), `rt_ab` (0: seconds a phase of the ray-tracing
 //! test, postfx.rs) and `rt_ab_rounds` (3).
 //! Booleans take true/false,
 //! 1/0, si/no, yes/no, on/off or verdadero/falso, any case; numbers take a decimal point or a
@@ -1651,7 +1651,8 @@ struct Config {
     /// While VR is on, the game's motion blur, depth of field, vignette, chromatic aberration,
     /// grain and lens distortion are off (sharp.rs).
     sharp: bool,
-    /// While VR is on, the game's motion blur is off through its settings manager (postfx.rs).
+    /// While VR is on, the game's motion blur is off through its settings manager (postfx.rs: it
+    /// can close the game).
     postfx: bool,
     /// The ray-tracing test (postfx.rs): seconds a phase (0: none) and rounds of four phases.
     rt_ab: u32,
@@ -1804,7 +1805,7 @@ impl Config {
         sidestep_armed: true,
         aim_body_head: true,
         sharp: true,
-        postfx: true,
+        postfx: false,
         rt_ab: 0,
         rt_ab_rounds: 3,
         camera_lead: true,
@@ -1978,7 +1979,7 @@ impl Config {
             sidestep_armed: bool_setting(m, "sidestep_armed", true),
             aim_body_head: bool_setting(m, "aim_body_head", true),
             sharp: bool_setting(m, "sharp", true),
-            postfx: bool_setting(m, "postfx", true),
+            postfx: bool_setting(m, "postfx", false),
             rt_ab: f32_setting(m, "rt_ab", 0.0, 0.0, 120.0) as u32,
             rt_ab_rounds: f32_setting(m, "rt_ab_rounds", 3.0, 1.0, 20.0) as u32,
             camera_lead: bool_setting(m, "camera_lead", true),
