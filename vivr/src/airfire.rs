@@ -165,10 +165,10 @@ static NEXT: Relay = Relay::new(
 /// Its states: nothing in particular, and with a gun (makes the gun's task).
 const FOOT_IDLE: u32 = 1;
 const FOOT_GUN: u32 = 5;
-/// The gun's task's last state.
+/// The last state of the gun's task and of the weapon's.
 const GUN_DONE: i32 = 3;
-/// In one time in the air the gun is brought up, and held so, at most this often: past it something
-/// else is going on, and the game does as it likes.
+/// At most this often the gun is brought up after one pull of the trigger, and held so in one time
+/// in the air: past it something else is going on, and the game does as it likes.
 const DRAWS_MOST: u32 = 12;
 const HOLDS_MOST: u32 = 240;
 /// A task's word with its state in bits 18 to 24 (set by game+0x546c920).
@@ -279,11 +279,11 @@ static NO_US: AtomicU64 = AtomicU64::new(0);
 static FROM_Z: AtomicU32 = AtomicU32::new(0);
 static FROM_US: AtomicU64 = AtomicU64::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
-/// The gun's task ended while the on-foot controller was in its gun state: then it may leave it, to
+/// The gun's task, or the weapon's in it, ended while the on-foot controller was in its gun state: then it may leave it, to
 /// make another.
 static GUN_OVER: AtomicBool = AtomicBool::new(false);
-/// In this time in the air: how often the gun was brought up, and the controller held in its gun
-/// state.
+/// How often the gun was brought up since the trigger was pulled, and the controller held in its
+/// gun state in this time in the air.
 static DRAWN: AtomicU32 = AtomicU32::new(0);
 static HOLDS: AtomicU32 = AtomicU32::new(0);
 /// For the trace: how far the gun's hand is from where it should be, and the eyes' height (cm).
@@ -486,6 +486,7 @@ pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
         PULL_US.store(now_us, Ordering::Relaxed);
     }
     if pulled && !HELD.swap(pulled, Ordering::Relaxed) {
+        DRAWN.store(0, Ordering::Relaxed);
         keep(b'p', 1);
         PULLS.fetch_add(1, Ordering::Relaxed);
     } else if !pulled {
@@ -536,7 +537,6 @@ unsafe fn air(now_us: u64) -> Option<u64> {
             SHOTS.store(crate::pose::shots_mine(), Ordering::Relaxed);
             FIRST_US.store(0, Ordering::Relaxed);
             UP_SHOTS.store(0, Ordering::Relaxed);
-            DRAWN.store(0, Ordering::Relaxed);
             HOLDS.store(0, Ordering::Relaxed);
             let ab = AB.load(Ordering::Relaxed);
             if ab != 0 {
@@ -832,7 +832,11 @@ unsafe extern "system" fn set_detour(task: usize, state: i32, c: usize, d: usize
             let from = rd::<u32>(task + TASK_STATE) >> 18 & 0x7F;
             let to = (state & 0x7F) as u32;
             match vt {
-                GUN_VT if state == GUN_DONE => GUN_OVER.store(true, Ordering::Relaxed),
+                // The weapon's own too: seen over in the same frame it began, and with the
+                // controller held nothing made another.
+                GUN_VT | WEAPON_VT if state == GUN_DONE => {
+                    GUN_OVER.store(true, Ordering::Relaxed);
+                }
                 FOOT_VT if to == FOOT_GUN => GUN_OVER.store(false, Ordering::Relaxed),
                 FOOT_VT
                     if holds(from, to, GUN_OVER.load(Ordering::Relaxed), wanted())
