@@ -262,7 +262,8 @@ ui_wrist = true
 ui_watch = true
 # (0.5.167) A new wanted star: the watch flashes red and blue, and the left controller buzzes twice.
 police_alert = true
-# (0.5.167) With a quarter of your health or less, both controllers beat like a heart.
+# (0.5.167) With a quarter of your health or less, both controllers beat like a heart
+# (not while the game's own rumble goes on).
 heartbeat = true
 # (0.5.167) The rounds left in your gun, beside it, when you hold it up and look at it (never in the
 # sights).

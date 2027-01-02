@@ -3410,17 +3410,21 @@ impl<'a> Session<'a> {
                             .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
                     );
                     self.speech.none();
-                } else if let Some(who) = speaker.filter(|_| !in_scope) {
+                } else if let Some((who, wide)) = speaker.filter(|_| !in_scope) {
                     // (0.5.167) The subtitles under who speaks; the panel keeps all round them.
-                    let (at, size) =
-                        self.speech
-                            .place(head, who, [cfg.ui_width, cfg.ui_distance], aspect, now);
+                    let (at, size) = self.speech.place(
+                        head,
+                        who,
+                        [cfg.ui_width, cfg.ui_distance],
+                        (aspect, wide),
+                        now,
+                    );
                     let piece = |part: [f32; 4], (at, size): (Pose, [f32; 2])| {
                         let (o, px) = math::part_of(chain.width, chain.height, part);
                         let px = [o[0], o[1], px[0], px[1]].map(|v| v.max(0) as u32);
                         self.sheet_quad(chain.handle, px, at, size)
                     };
-                    let cut = crate::speech::strip(aspect);
+                    let cut = crate::speech::strip(aspect, wide);
                     let whole = [cfg.ui_width, cfg.ui_width * aspect];
                     let [a, b, c, d] =
                         crate::speech::round_it(cut).map(|p| piece(p, math::piece(pose, whole, p)));

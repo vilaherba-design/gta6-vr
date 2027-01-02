@@ -7,11 +7,14 @@ use std::time::Instant;
 use crate::math::{self, Pose};
 
 /// Where the game writes them on its 16:9 interface (left, top, right, bottom, 0 to 1): from the radar
-/// (to 449 of 1920) to the notices on the right (from 1492), which is as wide as the longest line seen
-/// (447 to 1475), three lines high (one more goes over the others), and
+/// (to 449 of 1920) to the notices on the right (from 1492), three lines high (one more goes over the
+/// others), and
 /// above the mission's objective, which has its own row from 0.947 down and stays on the panel.
 /// Their middle is the interface's. Measured in the game's pictures.
 const STRIP: [f32; 4] = [0.2333, 0.790, 0.7735, 0.932];
+/// The radar's icons stand out of it (to 475): this is the left of all but the widest words, which reach
+/// the radar (447 to 1475) and go over them.
+const LEFT: f32 = 0.2484;
 /// The middle of the last line, the only one most times.
 const LINE: f32 = 0.898;
 /// How near and how far they are put (m).
@@ -30,9 +33,11 @@ const UP: f32 = 0.16;
 /// How fast they follow (s).
 const EASE_S: f32 = 0.10;
 
-/// The strip in an interface whose height over width is `shape`.
-pub(crate) fn strip(shape: f32) -> [f32; 4] {
-    math::part_in(STRIP, shape)
+/// The strip in an interface whose height over width is `shape`. `wide`: the words are.
+pub(crate) fn strip(shape: f32, wide: bool) -> [f32; 4] {
+    let [left, top, right, bottom] = STRIP;
+    let left = if wide { left } else { LEFT };
+    math::part_in([left, top, right, bottom], shape)
 }
 
 /// The four parts of the panel round the strip: what it keeps.
@@ -58,13 +63,13 @@ impl Speech {
     }
 
     /// The strip's pose and size (m). `speaker`: their head; `panel`: how wide the panel is and how
-    /// far; `shape`: as in [`strip`].
+    /// far; `shape`, `long`: as in [`strip`].
     pub(crate) fn place(
         &mut self,
         head: Pose,
         speaker: [f32; 3],
         panel: [f32; 2],
-        shape: f32,
+        (shape, long): (f32, bool),
         now: Instant,
     ) -> (Pose, [f32; 2]) {
         let v: [f32; 3] = std::array::from_fn(|k| speaker[k] - head.p[k]);
@@ -96,7 +101,7 @@ impl Speech {
             None => want,
         };
         self.at = Some((is, now));
-        let [left, top, right, bottom] = strip(shape);
+        let [left, top, right, bottom] = strip(shape, long);
         // As large to the eye as on the panel, at any distance.
         let wide = panel[0] / panel[1].max(0.1) * is[2] * LARGER;
         let size = [(right - left) * wide, (bottom - top) * wide * shape];
@@ -126,7 +131,7 @@ mod tests {
 
     /// Where the words' middle is, seen from the head at the middle: to the right, up, ahead.
     fn words(p: &Pose, size: [f32; 2]) -> [f32; 3] {
-        let [left, top, right, bottom] = strip(SHAPE);
+        let [left, top, right, bottom] = strip(SHAPE, true);
         let whole = size[0] / (right - left);
         let o = [
             (0.5 - (left + right) * 0.5) * whole,
@@ -145,7 +150,7 @@ mod tests {
             ([-1.5, 0.0, -7.0], true),
             ([0.0, 0.0, -0.5], false),
         ] {
-            let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, SHAPE, t);
+            let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, (SHAPE, true), t);
             let w = words(&p, size);
             assert!((w[0] / w[2] - at[0] / at[2]).abs() < 0.02, "{at:?} {w:?}");
             let down = (w[1] / w[2].hypot(w[0])).atan() - (at[1] / at[2].hypot(at[0])).atan();
@@ -169,7 +174,7 @@ mod tests {
             [0.0, 2.0, 0.0],
             [0.0, -2.0, -0.01],
         ] {
-            let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, SHAPE, t);
+            let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, (SHAPE, true), t);
             let w = words(&p, size);
             let ahead = -w[2] / w[0].hypot(w[1]).hypot(w[2]);
             assert!(ahead > 0.85, "{at:?} {ahead}");
@@ -186,7 +191,7 @@ mod tests {
                 Pose::IDENTITY,
                 at,
                 PANEL,
-                SHAPE,
+                (SHAPE, true),
                 t + Duration::from_millis(ms),
             )
             .0
@@ -208,16 +213,17 @@ mod tests {
     /// Rows of a 1080 high picture of the game's, with their black edge.
     #[test]
     fn the_strip_has_the_words_and_not_the_objective() {
-        let [_, top, _, bottom] = strip(SHAPE).map(|v| v * 1080.0);
-        let [left, _, right, _] = strip(SHAPE).map(|v| v * 1920.0);
+        let [_, top, _, bottom] = strip(SHAPE, true).map(|v| v * 1080.0);
+        let [left, _, right, _] = strip(SHAPE, true).map(|v| v * 1920.0);
         assert!(left < 448.5 && right > 1478.0 && right < 1490.0);
+        assert!(strip(SHAPE, false)[0] * 1920.0 > 476.0);
         assert!(top < 905.0 - 48.0 && bottom > 989.0 + 10.0 && bottom < 1023.0 - 10.0);
     }
 
     #[test]
     fn the_panel_keeps_all_but_the_strip() {
         for shape in [SHAPE, 0.9] {
-            let s = strip(shape);
+            let s = strip(shape, false);
             let area = |p: [f32; 4]| (p[2] - p[0]) * (p[3] - p[1]);
             let all: f32 = round_it(s).into_iter().map(area).sum::<f32>() + area(s);
             assert!((all - 1.0).abs() < 1e-5);

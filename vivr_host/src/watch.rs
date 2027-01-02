@@ -101,6 +101,36 @@ pub(crate) struct Watch {
     at: Option<Instant>,
     alert: Option<Instant>,
     heart: Heart,
+    game: Going,
+}
+
+/// The game's own rumble, going on: for longer than a shot's or a knock's, with no longer pause than
+/// between its waves (with little health, after a crash or a fall, it has one every 330 ms).
+#[derive(Default)]
+struct Going {
+    from: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Going {
+    const FELT: f32 = 0.05;
+    const PAUSE: Duration = Duration::from_millis(300);
+    const LONG: Duration = Duration::from_millis(700);
+
+    fn step(&mut self, strength: f32, now: Instant) -> bool {
+        if self
+            .last
+            .is_none_or(|t| now.duration_since(t) > Self::PAUSE)
+        {
+            self.from = None;
+        }
+        if strength > Self::FELT {
+            self.last = Some(now);
+            self.from.get_or_insert(now);
+        }
+        self.from
+            .is_some_and(|t| now.duration_since(t) > Self::LONG)
+    }
 }
 
 impl Watch {
@@ -172,7 +202,9 @@ impl Watch {
             .said
             .filter(|s| heart && !still && s.alive)
             .map(|s| s.health);
-        let beat = self.heart.step(health, now) * vibration;
+        // (Two rhythms at once are neither: while the game's own rumble goes on, the heart is not felt.)
+        let busy = self.game.step(strength[0].max(strength[1]), now);
+        let beat = self.heart.step(health.filter(|_| !busy), now) * vibration;
         let left = if buzz { BUZZ * vibration } else { 0.0 };
         [strength[0].max(left).max(beat), strength[1].max(beat)]
     }
@@ -234,6 +266,23 @@ mod tests {
     }
 
     const BOTH: [bool; 2] = [true; 2];
+
+    #[test]
+    fn the_heart_waits_while_the_games_rumble_goes_on() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut g = Going::default();
+        // A shot, and another much later.
+        assert!(!(0..10).any(|k| g.step(0.8, at(k * 10))));
+        assert!(!(10..90).any(|k| g.step(0.0, at(k * 10))));
+        assert!(!g.step(0.8, at(900)));
+        // Waves with pauses of 200 ms.
+        let wave = |ms: u64| if ms % 330 < 130 { 0.5 } else { 0.0 };
+        assert!((90..160).all(|k| !g.step(wave(k * 10), at(k * 10))));
+        assert!((170..400).all(|k| g.step(wave(k * 10), at(k * 10))));
+        // And it is over.
+        assert!(!g.step(0.0, at(4400)));
+    }
 
     #[test]
     fn a_new_star_buzzes_twice_on_the_left_and_flashes() {

@@ -225,6 +225,10 @@ const P_RECORD: usize = 0x10;
 /// ped whose voice it is, as 0x2A919E0 puts it there, in scenes too; +0x30: what its sound goes
 /// with, 0x2A91980, which may be a thing), and the flag that the line is on the screen.
 const R_TEXT: usize = 0x10;
+/// The text is the game's string (as 0x47EB00 copies one): a pointer and, at +8, how many bytes (u16);
+/// or, with the top bit of the byte at +0xF, the bytes themselves and how many in that byte.
+const S_LEN: usize = 8;
+const S_SHORT: usize = 0xF;
 const R_WHO: usize = 0x2C;
 const R_SHOWN: u32 = 0x400;
 /// More blocks than this is no such table.
@@ -246,7 +250,14 @@ struct Line {
     shown: bool,
     who: [u32; 2],
     text: usize,
+    /// How many bytes the text has.
+    len: u32,
 }
+
+/// The mark's kind also says that the words are wide (bit 20): from so many bytes on. (64 took 1028 of
+/// the interface's 1920 columns; 966 are free beside the radar's icons.)
+pub const WIDE: u32 = 1 << 20;
+const WIDE_BYTES: u32 = 52;
 
 /// The lines in the table at `m` (the manager), up to `out`'s length. `can`: whether so many bytes at
 /// a place can be read.
@@ -280,10 +291,16 @@ unsafe fn lines(
         for (k, _) in used.iter().enumerate().filter(|(_, u)| **u & 0x80 == 0) {
             let r = at + B_PLACES + k * P_SIZE + P_RECORD;
             let flags = engine::rd::<u32>(r + g::subtitle::FLAGS);
+            let short = engine::rd::<u8>(r + R_TEXT + S_SHORT);
             *out.next()? = Some(Line {
                 shown: flags & R_SHOWN != 0,
                 who: engine::rd::<[u32; 2]>(r + R_WHO),
                 text: engine::rd::<usize>(r + R_TEXT),
+                len: if short & 0x80 != 0 {
+                    u32::from(short & 0x7F)
+                } else {
+                    u32::from(engine::rd::<u16>(r + R_TEXT + S_LEN))
+                },
             });
         }
     }
@@ -321,7 +338,7 @@ fn whose<T: PartialEq + Copy>(
     lines: &[Option<Line>],
     of: impl Fn(u32) -> Option<T>,
     player: T,
-) -> Option<T> {
+) -> Option<(T, u32)> {
     let only = |shown: bool| {
         let mut all = lines.iter().flatten().filter(|l| l.shown == shown);
         match (all.next(), all.next()) {
@@ -340,7 +357,7 @@ fn whose<T: PartialEq + Copy>(
         [voice, _] if voice & H_INDEX != H_INDEX => of(voice)?,
         [_, with] => of(with)?,
     };
-    (who != player).then_some(who)
+    (who != player).then_some((who, line.len))
 }
 
 /// Where the speaker's head is (world) and when it was seen there.
@@ -350,6 +367,8 @@ static HEAD_US: AtomicU64 = AtomicU64::new(0);
 const LAST_US: u64 = 300_000;
 /// Further than this nobody is heard (m).
 const FAR_M: f32 = 45.0;
+/// Whether their words are wide ([`WIDE`], or 0).
+static HEAD_WIDE: AtomicU32 = AtomicU32::new(0);
 static SPOKEN: AtomicU32 = AtomicU32::new(0);
 
 /// Each 30 ms or so, on the home thread.
@@ -378,7 +397,7 @@ pub fn listen() {
         }
     };
     note_lines(&found, player);
-    let Some(who) = who else {
+    let Some((who, len)) = who else {
         // Another line is on the screen, of the player or of nobody there: its place is the panel.
         if found.iter().flatten().any(|l| l.shown) {
             HEAD_US.store(0, Ordering::Release);
@@ -395,16 +414,20 @@ pub fn listen() {
     for (to, v) in HEAD.iter().zip([at.x, at.y, at.z]) {
         to.store(v.to_bits(), Ordering::Relaxed);
     }
+    HEAD_WIDE.store(if len >= WIDE_BYTES { WIDE } else { 0 }, Ordering::Relaxed);
     HEAD_US.store(viper_rt::sys::now_us(), Ordering::Release);
     SPOKEN.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The head of who speaks now (world).
-pub fn speaker(now_us: u64) -> Option<Vec3> {
+/// The head of who speaks now (world), and their mark's kind.
+pub fn speaker(now_us: u64) -> Option<(Vec3, u32)> {
     let at = HEAD_US.load(Ordering::Acquire);
     (at != 0 && now_us.saturating_sub(at) < LAST_US).then(|| {
         let [x, y, z] = [0, 1, 2].map(|i| f32::from_bits(HEAD[i].load(Ordering::Relaxed)));
-        Vec3::new(x, y, z)
+        (
+            Vec3::new(x, y, z),
+            SPEAKER | HEAD_WIDE.load(Ordering::Relaxed),
+        )
     })
 }
 
@@ -464,13 +487,14 @@ mod tests {
             shown,
             who: [a, b],
             text: 0,
+            len: 0,
         })
     }
 
     #[test]
     fn a_line_is_put_by_who_says_it_and_only_then() {
         let of = |h: u32| (h != NOBODY).then_some(h);
-        let who = |l: &[Option<Line>]| whose(l, of, 1);
+        let who = |l: &[Option<Line>]| whose(l, of, 1).map(|(w, _)| w);
         assert_eq!(who(&[]), None);
         assert_eq!(who(&[line(true, 7, NOBODY), None]), Some(7));
         assert_eq!(who(&[line(true, 7, 1)]), Some(7));
@@ -524,6 +548,17 @@ mod tests {
             read(&m, true),
             Some([line(true, 0x42_0007, NOBODY), None, None, None])
         );
+        // How long its words are: a long text, kept elsewhere; a short one, in its place.
+        let len = |v: [u32; 2]| {
+            put(r + R_TEXT + S_LEN, v[0]);
+            put(r + R_TEXT + 12, v[1]);
+            let mut out = [None; 4];
+            unsafe { lines(m.as_ptr() as usize, &mut out, |_, _| true) }.unwrap();
+            out[0].unwrap().len
+        };
+        assert_eq!(len([0x0048_0040, 0]), 64);
+        assert_eq!(len([0xFFFF_FFFF, 0x8700_0000]), 7);
+        put(r + R_TEXT + 12, 0);
         assert_eq!(read(&m, false), None);
         m[M_BLOCKS / 8] = 9000 | 1 << 32;
         assert_eq!(read(&m, true), None);

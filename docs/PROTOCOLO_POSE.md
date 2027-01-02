@@ -168,7 +168,7 @@ y los subtítulos de quien habla.
 
 `kind`, en su byte bajo: 0 anillo «ve ahí», 1 anillo «ya estás», 2 mira telescópica (encima, el aumento por 100),
 3 punto de impacto, 4 balas del arma (bits 8 a 19, cuántas; bit 20, quedan pocas), 5 la cabeza de quien dice la
-línea que hay en pantalla. Un mod de antes sigue valiendo con este host, y un host de antes con este mod: el mod
+línea que hay en pantalla (bit 20, es una línea larga). Un mod de antes sigue valiendo con este host, y un host de antes con este mod: el mod
 mira la versión y no escribe lo que el host no conoce.
 
 ## VRW1: el reloj de la muñeca (`Local\VivrWatch1`, 64 bytes)

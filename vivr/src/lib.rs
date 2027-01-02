@@ -4716,19 +4716,21 @@ impl Frame {
                     });
                 // (Not with a menu on the panel: their strip would be cut out of it.)
                 let free = self.wheel == wheel::Phase::Off && !vrmenu::is_open();
-                gauge[1] = gauges::speaker(now_us).filter(|_| free).map(|head| {
-                    let [r, f, u] = axes;
-                    // SAFETY: as above.
-                    let camera = unsafe { viper_rt::engine::position(t.ped) }
-                        + r * eyes.x
-                        + f * eyes.y
-                        + u * eyes.z;
-                    guide::Mark {
-                        at: place(head - camera),
-                        radius: 0.1,
-                        kind: gauges::SPEAKER,
-                    }
-                });
+                gauge[1] = gauges::speaker(now_us)
+                    .filter(|_| free)
+                    .map(|(head, kind)| {
+                        let [r, f, u] = axes;
+                        // SAFETY: as above.
+                        let camera = unsafe { viper_rt::engine::position(t.ped) }
+                            + r * eyes.x
+                            + f * eyes.y
+                            + u * eyes.z;
+                        guide::Mark {
+                            at: place(head - camera),
+                            radius: 0.1,
+                            kind,
+                        }
+                    });
             }
             // The rings of light (guide.rs): from the eyes, as the picture shows things.
             if guide::on() && !vrmenu::is_open() && in_scope.is_none() {
