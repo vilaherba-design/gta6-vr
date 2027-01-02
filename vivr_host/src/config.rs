@@ -335,7 +335,7 @@ impl Config {
         ui_capture: true,
         start_fixes: true,
         hdr_off: true,
-        engine_pacing: true,
+        engine_pacing: false,
         ui_distance: 1.5,
         ui_width: 1.4,
         ui_height: -0.05,
@@ -832,7 +832,8 @@ pub(crate) fn hdr_off() {
 /// (0.5.166) From `DllMain`, as [`hdr_off`]. VODKA and vodka-continued (`framepace.rs` there, on unless
 /// its `frame_pacing` setting is off) hold each picture back until the time the last ones took has
 /// gone by, for an even pace on a monitor that is slower than the game's limit. In the headset the
-/// runtime does that, and `fps_lock` when it is on: the picture only gets there later.
+/// runtime does that, and `fps_lock` when it is on: the picture only gets there later (measured in the
+/// game at 38 fps, 90 Hz: 17 ms later, 2 ms with `fps_lock = "half"`; as many fps without it).
 pub(crate) fn engine_pacing() {
     let c = get();
     if c.enabled && !c.engine_pacing {
@@ -891,7 +892,7 @@ mod tests {
         assert!(c.dlss_center == 0.0 && !c.dlss_timing && !c.dlss_center_show);
         assert!(!parse("start_fixes = false\n").0.start_fixes && parse("").0.start_fixes);
         assert!(!parse("hdr_off = false\n").0.hdr_off && parse("").0.hdr_off);
-        assert!(!parse("engine_pacing = off\n").0.engine_pacing && parse("").0.engine_pacing);
+        assert!(parse("engine_pacing = on\n").0.engine_pacing && !parse("").0.engine_pacing);
         assert_eq!(parse("").0.move_dir, MoveDir::Hand);
         assert_eq!(
             parse("direccion_paso = \"cabeza\"").0.move_dir,

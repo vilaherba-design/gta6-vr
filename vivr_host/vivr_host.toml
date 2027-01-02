@@ -165,8 +165,8 @@ puredark_near_fix = true
 # Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
 fps_lock = "off"
 # false = the runtime (VODKA, vodka-continued) does not pace the game's pictures by itself: that is for a
-# monitor, and in the headset each one may only get there later. Read only when the game starts.
-engine_pacing = true
+# monitor, and in the headset each one only gets there later. Read only when the game starts.
+engine_pacing = false
 
 # Only to force an OpenXR runtime other than the one active in Windows:
 # runtime_json = "C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"
