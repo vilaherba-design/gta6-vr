@@ -67,7 +67,11 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
         if !engine::plausible(ped) {
             return Ok(());
         }
-        let alive = engine::death_state(ped) == g::death_state::ALIVE;
+        // (With little health the game has other states before the last ones, down on the ground too:
+        // alive all the same.)
+        let state = engine::death_state(ped);
+        let alive = state < g::death_state::DYING;
+        note_state(state, health);
         let armour =
             grab::there(&[VITAL, VITAL_MAX], &KNOWN, "no armour on the watch").then(|| {
                 let ask =
@@ -98,6 +102,18 @@ pub fn tick(game: &Game<'_>) -> Result<()> {
     unsafe { write(b, &words) };
     TOLD.fetch_add(1, Ordering::Relaxed);
     Ok(())
+}
+
+/// The first changes of the player's state go to the log.
+fn note_state(state: u8, health: i32) {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static LEFT: AtomicU32 = AtomicU32::new(12);
+    if LAST.swap(state.into(), Ordering::Relaxed) != u32::from(state)
+        && LEFT.load(Ordering::Relaxed) > 0
+    {
+        LEFT.fetch_sub(1, Ordering::Relaxed);
+        viper::log!("vr watch: the player's state is {state} now, health {health}");
+    }
 }
 
 /// Times the block was written, for the log.
@@ -205,15 +221,24 @@ const B_PLACES: usize = 16;
 const B_SIZE: usize = B_PLACES + B_PLACES * P_SIZE;
 const P_SIZE: usize = 0x70;
 const P_RECORD: usize = 0x10;
-/// In the record: the two people's handles (one after the other), a text for the log, how long it is, and the flag that the
-/// line is on the screen.
+/// In the record: its text (to know one from the next), two handles one after the other (+0x2C: the
+/// ped whose voice it is, as 0x2A919E0 puts it there, in scenes too; +0x30: what its sound goes
+/// with, 0x2A91980, which may be a thing), and the flag that the line is on the screen.
 const R_TEXT: usize = 0x10;
 const R_WHO: usize = 0x2C;
 const R_SHOWN: u32 = 0x400;
 /// More blocks than this is no such table.
 const MOST_BLOCKS: u32 = 16;
-/// In a person's handle: their place in the pool; the rest is the place's generation.
+/// A handle there (made in 0x2A919E0, read in 0x35F200): the place in its pool, 17 bits (all of them:
+/// nobody); the kind of thing, which says the pool, 5 bits; and the place's generation, 10 bits.
 const H_INDEX: u32 = 0x1_FFFF;
+
+/// The place and the generation of a ped's handle, `None` if it is of nobody or of something else.
+fn ped_place(handle: u32) -> Option<(u32, u32)> {
+    let index = handle & H_INDEX;
+    (index != H_INDEX && handle >> 17 & 0x1F == u32::from(g::entity_type::PED))
+        .then_some((index, handle >> 22))
+}
 
 /// A line that lives: on the screen or about to be, and the handles in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -267,6 +292,7 @@ unsafe fn lines(
 
 /// The live ped of a handle as the subtitles keep it.
 fn ped_of(handle: u32) -> Option<usize> {
+    let (index, generation) = ped_place(handle)?;
     let p = engine::Pool::Peds.object();
     if !engine::plausible(p) {
         return None;
@@ -279,12 +305,13 @@ fn ped_of(handle: u32) -> Option<usize> {
             engine::rd::<u32>(p + pool::CAPACITY),
         )
     };
-    let index = handle & H_INDEX;
     if index >= most || stride == 0 {
         return None;
     }
     let ptr = first + stride * index as usize;
-    (engine::Pool::Peds.raw_handle_of(ptr) == Some(handle)).then_some(ptr)
+    // (`slot_of`: the place, and its generation from bit 17 on.)
+    let slot = engine::Pool::Peds.slot_of(ptr)?;
+    (slot & pool::GENERATION_MASK == generation << 17).then_some(ptr)
 }
 
 /// Whose line is to be shown by them: the only one on the screen (or, with none there, the only one
@@ -308,9 +335,11 @@ fn whose<T: PartialEq + Copy>(
         Ok(None) => only(false).ok()??,
         Err(()) => return None,
     };
-    // (The first is who speaks, the second who they speak to: so the game's dialogue seems to have
-    // them, see `note_lines`. A voice of nobody there, a phone's, is not put by who hears it.)
-    let who = of(line.who[0])?;
+    // (Where the voice is no ped's own, the sound may still go with one.)
+    let who = match line.who {
+        [voice, _] if voice & H_INDEX != H_INDEX => of(voice)?,
+        [_, with] => of(with)?,
+    };
     (who != player).then_some(who)
 }
 
@@ -379,26 +408,33 @@ pub fn speaker(now_us: u64) -> Option<Vec3> {
     })
 }
 
-/// The first lines of a session go to the log, each once: who is in them, not what they say.
+/// The first lines of each kind of a session go to the log, each once: who is in them, not what they
+/// say.
 fn note_lines(found: &[Option<Line>], player: usize) {
     static LAST: AtomicUsize = AtomicUsize::new(0);
-    static LEFT: AtomicU32 = AtomicU32::new(24);
+    static SEEN: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+    const WORDS: [&str; 4] = ["the player", "a person", "something", "nobody"];
     let Some(l) = found.iter().flatten().find(|l| l.shown) else {
         return;
     };
-    if LAST.swap(l.text, Ordering::Relaxed) == l.text || LEFT.load(Ordering::Relaxed) == 0 {
+    if LAST.swap(l.text, Ordering::Relaxed) == l.text {
         return;
     }
-    LEFT.fetch_sub(1, Ordering::Relaxed);
-    let word = |h: u32| match ped_of(h) {
-        Some(p) if p == player => "the player",
-        Some(_) => "a person",
-        None => "nobody",
-    };
+    let [voice, with] = l.who.map(|h| match ped_of(h) {
+        Some(p) if p == player => 0,
+        Some(_) => 1,
+        None if h & H_INDEX != H_INDEX => 2,
+        None => 3,
+    });
+    if SEEN[voice * 4 + with].fetch_add(1, Ordering::Relaxed) >= 4 {
+        return;
+    }
     viper::log!(
-        "vr subtitles: a line of {}, to {} ({} live)",
-        word(l.who[0]),
-        word(l.who[1]),
+        "vr subtitles: the voice of {}, the sound with {} ({:#x}, {:#x}; {} live)",
+        WORDS[voice],
+        WORDS[with],
+        l.who[0],
+        l.who[1],
         found.iter().flatten().count()
     );
 }
@@ -438,7 +474,7 @@ mod tests {
         assert_eq!(who(&[]), None);
         assert_eq!(who(&[line(true, 7, NOBODY), None]), Some(7));
         assert_eq!(who(&[line(true, 7, 1)]), Some(7));
-        assert_eq!(who(&[line(true, NOBODY, 7)]), None);
+        assert_eq!(who(&[line(true, NOBODY, 7)]), Some(7));
         // The player's own, said to somebody; a voice of nobody (a phone).
         assert_eq!(who(&[line(true, 1, 7)]), None);
         assert_eq!(who(&[line(true, NOBODY, NOBODY)]), None);
@@ -447,6 +483,16 @@ mod tests {
         assert_eq!(who(&[line(false, 8, 1), line(true, 7, 1)]), Some(7));
         assert_eq!(who(&[line(false, 8, 1)]), Some(8));
         assert_eq!(who(&[line(false, 8, 1), line(false, 7, 1)]), None);
+    }
+
+    #[test]
+    fn a_handle_says_the_kind_the_place_and_the_generation() {
+        assert_eq!(ped_place(5 << 22 | 3 << 17 | 0x42), Some((0x42, 5)));
+        assert_eq!(ped_place(1023 << 22 | 3 << 17), Some((0, 1023)));
+        // A vehicle's, and nobody's.
+        assert_eq!(ped_place(5 << 22 | 2 << 17 | 0x42), None);
+        assert_eq!(ped_place(NOBODY), None);
+        assert_eq!(ped_place(3 << 17 | H_INDEX), None);
     }
 
     /// A table as the game has it, made here.
