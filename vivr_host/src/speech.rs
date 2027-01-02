@@ -6,11 +6,12 @@ use std::time::Instant;
 
 use crate::math::{self, Pose};
 
-/// Where the game writes them on its 16:9 interface (left, top, right, bottom, 0 to 1): right of the
-/// radar with its icons, left of the buttons, three lines high (one more goes over the others), and
+/// Where the game writes them on its 16:9 interface (left, top, right, bottom, 0 to 1): from the radar
+/// (to 449 of 1920) to the notices on the right (from 1492), which is as wide as the longest line seen
+/// (447 to 1475), three lines high (one more goes over the others), and
 /// above the mission's objective, which has its own row from 0.947 down and stays on the panel.
 /// Their middle is the interface's. Measured in the game's pictures.
-const STRIP: [f32; 4] = [0.255, 0.790, 0.845, 0.932];
+const STRIP: [f32; 4] = [0.2333, 0.790, 0.7735, 0.932];
 /// The middle of the last line, the only one most times.
 const LINE: f32 = 0.898;
 /// How near and how far they are put (m).
@@ -154,7 +155,7 @@ mod tests {
             if near {
                 assert!((far - at[0].hypot(at[1]).hypot(at[2])).abs() < 0.02);
             }
-            assert!((size[0] / far - 0.59 * 1.54 / 1.5 * LARGER).abs() < 0.01);
+            assert!((size[0] / far - 0.5402 * 1.54 / 1.5 * LARGER).abs() < 0.01);
         }
     }
 
@@ -208,6 +209,8 @@ mod tests {
     #[test]
     fn the_strip_has_the_words_and_not_the_objective() {
         let [_, top, _, bottom] = strip(SHAPE).map(|v| v * 1080.0);
+        let [left, _, right, _] = strip(SHAPE).map(|v| v * 1920.0);
+        assert!(left < 448.5 && right > 1478.0 && right < 1490.0);
         assert!(top < 905.0 - 48.0 && bottom > 989.0 + 10.0 && bottom < 1023.0 - 10.0);
     }
 
