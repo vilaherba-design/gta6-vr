@@ -7,20 +7,24 @@ use std::time::Instant;
 use crate::math::{self, Pose};
 
 /// Where the game writes them on its 16:9 interface (left, top, right, bottom, 0 to 1): right of the
-/// radar with its icons, above the edge, left of the buttons. Their middle is the interface's.
-const STRIP: [f32; 4] = [0.255, 0.820, 0.845, 0.965];
+/// radar with its icons, left of the buttons, three lines high (one more goes over the others), and
+/// above the mission's objective, which has its own row from 0.947 down and stays on the panel.
+/// Their middle is the interface's. Measured in the game's pictures.
+const STRIP: [f32; 4] = [0.255, 0.790, 0.845, 0.932];
+/// The middle of the last line, the only one most times.
+const LINE: f32 = 0.898;
 /// How near and how far they are put (m).
-const NEAR_M: f32 = 0.9;
+const NEAR_M: f32 = 0.6;
 const FAR_M: f32 = 12.0;
 /// How much larger than on the panel.
 const LARGER: f32 = 1.12;
-/// From the head's joint down to the middle of the strip: as far as from the head to the chest, and
-/// this much as seen from here (radians).
-const BELOW_M: f32 = 0.22;
+/// From the head's joint down to the last line: as far as from the head to the chest, and this much
+/// as seen from here (radians).
+const BELOW_M: f32 = 0.27;
 const BELOW: f32 = 0.055;
-/// As far from the look as they go: to a side, down and up (radians: 19, 17 and 9 degrees).
-const SIDE: f32 = 0.33;
-const DOWN: f32 = 0.30;
+/// As far from the look as they go: to a side, down and up (radians: 23, 22 and 9 degrees).
+const SIDE: f32 = 0.40;
+const DOWN: f32 = 0.38;
 const UP: f32 = 0.16;
 /// How fast they follow (s).
 const EASE_S: f32 = 0.10;
@@ -96,8 +100,14 @@ impl Speech {
         let wide = panel[0] / panel[1].max(0.1) * is[2] * LARGER;
         let size = [(right - left) * wide, (bottom - top) * wide * shape];
         let mut pose = math::panel_pose(head.p, (is[0], is[1]), is[2], 0.0);
-        // The words are in the interface's middle, which is not the strip's.
-        let o = math::rotate(pose.q, [((left + right) * 0.5 - 0.5) * wide, 0.0, 0.0]);
+        // The words are in the interface's middle and on their line, which are not the strip's.
+        let line = math::part_in([0.5, LINE, 0.5, LINE], shape)[1];
+        let o = [
+            ((left + right) * 0.5 - 0.5) * wide,
+            (line - (top + bottom) * 0.5) * wide * shape,
+            0.0,
+        ];
+        let o = math::rotate(pose.q, o);
         for (p, o) in pose.p.iter_mut().zip(o) {
             *p += o;
         }
@@ -115,9 +125,14 @@ mod tests {
 
     /// Where the words' middle is, seen from the head at the middle: to the right, up, ahead.
     fn words(p: &Pose, size: [f32; 2]) -> [f32; 3] {
-        let [left, _, right, _] = strip(SHAPE);
+        let [left, top, right, bottom] = strip(SHAPE);
         let whole = size[0] / (right - left);
-        let o = math::rotate(p.q, [(0.5 - (left + right) * 0.5) * whole, 0.0, 0.0]);
+        let o = [
+            (0.5 - (left + right) * 0.5) * whole,
+            ((top + bottom) * 0.5 - LINE) * whole * SHAPE,
+            0.0,
+        ];
+        let o = math::rotate(p.q, o);
         std::array::from_fn(|k| p.p[k] + o[k])
     }
 
@@ -127,13 +142,13 @@ mod tests {
         for (at, near) in [
             ([0.3f32, 0.05, -2.0], true),
             ([-1.5, 0.0, -7.0], true),
-            ([0.0, 0.0, -0.8], false),
+            ([0.0, 0.0, -0.5], false),
         ] {
             let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, SHAPE, t);
             let w = words(&p, size);
             assert!((w[0] / w[2] - at[0] / at[2]).abs() < 0.02, "{at:?} {w:?}");
             let down = (w[1] / w[2].hypot(w[0])).atan() - (at[1] / at[2].hypot(at[0])).atan();
-            assert!((-0.35..-0.07).contains(&down), "{at:?} {down}");
+            assert!((-0.39..-0.07).contains(&down), "{at:?} {down}");
             // As far as they are, and the same size to the eye.
             let far = w[0].hypot(w[1]).hypot(w[2]);
             if near {
@@ -156,7 +171,7 @@ mod tests {
             let (p, size) = Speech::default().place(Pose::IDENTITY, at, PANEL, SHAPE, t);
             let w = words(&p, size);
             let ahead = -w[2] / w[0].hypot(w[1]).hypot(w[2]);
-            assert!(ahead > 0.88, "{at:?} {ahead}");
+            assert!(ahead > 0.85, "{at:?} {ahead}");
         }
     }
 
@@ -187,6 +202,13 @@ mod tests {
         // The next conversation starts where it is.
         s.none();
         assert!((x(&mut s, a, 800) - first).abs() < 1e-3);
+    }
+
+    /// Rows of a 1080 high picture of the game's, with their black edge.
+    #[test]
+    fn the_strip_has_the_words_and_not_the_objective() {
+        let [_, top, _, bottom] = strip(SHAPE).map(|v| v * 1080.0);
+        assert!(top < 905.0 - 48.0 && bottom > 989.0 + 10.0 && bottom < 1023.0 - 10.0);
     }
 
     #[test]
