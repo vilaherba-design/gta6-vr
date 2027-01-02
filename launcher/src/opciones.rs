@@ -175,6 +175,9 @@ pub static PAGINAS: &[Pagina] = &[
                 op(&["own_other_eye"], G, SI, OFF,
                     ("Segundo ojo hecho por el mod", "Second eye made by the mod"),
                     ("Manos y coches más enteros al moverse, sin depender de PureDark.", "Hands and cars stay whole as they move, without needing PureDark.")).con(Con::Alternos),
+                op(&["own_shine"], G, SI, ON,
+                    ("Reflejos sin parpadeo", "Reflections without flicker"),
+                    ("Charcos, calles mojadas y cristales quietos. Con el segundo ojo hecho por el mod.", "Puddles, wet streets and windows that stand still. With the second eye made by the mod.")).con(Con::Alternos),
             ]},
             Grupo { nombre: ("Escenas y pantalla plana", "Scenes and the flat screen"), opciones: &[
                 op(&["scenes_3d"], M, SI, ON,

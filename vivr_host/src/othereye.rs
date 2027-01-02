@@ -47,6 +47,8 @@ const KEPT_BEFORE: u32 = 8;
 const KEPT_FITS: u32 = 16;
 /// The last picture is read with Catmull-Rom between its pixels (`fine_filter`; 0.5.103).
 const FINE: u32 = 32;
+/// What shines in smooth things that stand still is the made eye's own (`own_shine`; 0.5.178).
+const SHINE: u32 = 64;
 /// What was kept this many frames before is still gone on with (a hitch or two).
 const KEPT_FOR: u32 = 8;
 
@@ -348,6 +350,9 @@ impl OtherEye {
         }
         if cfg.fine_filter {
             consts.flags |= FINE;
+        }
+        if cfg.own_shine {
+            consts.flags |= SHINE;
         }
         let now = Source {
             color: &frame.tex,

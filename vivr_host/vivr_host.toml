@@ -141,6 +141,9 @@ dlss_timing = false
 # for smoother movement and whole edges round the gun, the hands and the cars. Goes before puredark,
 # except while the game's markers or weapon wheel blur the picture, and needs no other file.
 own_other_eye = false
+# With own_other_eye: what shines in puddles, wet streets, windows and smooth walls that stand still keeps
+# its place in each eye, and does not jump to the side and back (a flicker). Not at speed, in a car.
+own_shine = true
 # Reads the picture with a finer filter (Catmull-Rom): when it is resized for the headset, and with
 # own_other_eye also what comes from the eye's last picture (hands, gun, the car's inside: sharper).
 fine_filter = true

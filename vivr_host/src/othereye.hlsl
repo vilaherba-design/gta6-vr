@@ -26,7 +26,8 @@ cbuffer C : register(b0) {
     uint flags;          // 1: there is a last picture, 2: the motion leads to it, 4: colours show what was used,
                          // 8: something was kept before,
                          // 16: what is kept fits the last picture's view,
-                         // 32: the last picture is read with Catmull-Rom
+                         // 32: the last picture is read with Catmull-Rom,
+                         // 64: what shines is the made eye's own (`own_shine`)
     float4 old_right;    // the last picture's camera seen from the made eye's (rows; w: the way there)
     float4 old_up;
     float4 old_back;
@@ -668,6 +669,21 @@ float2 held_past(float2 pf, float4 went) {
     return -1;
 }
 
+// (0.5.178) Whether what the frame shows at a point is smooth: ground, water, glass, a car's side. Along a line
+// over a flat thing the depth (near / distance) changes evenly, however steep it is. At a thing's edge one
+// side will do. (Not leaves, grass or hair, which move a little by themselves and have no shine to look at.)
+bool smooth_at(int2 c) {
+    float z = guide.Load(int3(c, 0));
+    int k = max(4, int(size.x) / 480);
+    [loop] for (int i = 0; i < 2; i++) {
+        int2 by = i == 0 ? int2(k, 0) : int2(0, k);
+        float a = guide.Load(int3(inside(c - by), 0)), b = guide.Load(int3(inside(c + by), 0));
+        float a2 = guide.Load(int3(inside(c - 2 * by), 0)), b2 = guide.Load(int3(inside(c + 2 * by), 0));
+        if (min(abs(a + b - 2 * z), min(abs(2 * a - a2 - z), abs(2 * b - b2 - z))) > 0.004 * z) return false;
+    }
+    return true;
+}
+
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
 // something did are not slowed down by what only the others need. (The whole of it in the pass itself,
 // not in a function they share: the Windows compiler loses a `return` out of two loops there.)
@@ -1265,6 +1281,30 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 return;
             }
         }
+#ifndef HOLES // (Never run there, but the compiler would take a minute and a half more over it.)
+        // (0.5.178) A puddle, a wet street, a window: what shines in it is much farther than it is, so the frame,
+        // moved as far to the side as the puddle is, has it where the other eye sees it. In every second
+        // picture of this eye it jumped to the side and back. This eye's own last picture has it in its
+        // place. Only for what stands still, and while the head went less far since that picture than the
+        // eyes are apart: what shines does not move as the puddle does then either.
+        [branch] if ((flags & 65) == 65 && abs(shift) * z > 1) {
+            float2 still = with_head(pf, z);
+            float2 m = moved(p);
+            float2 q = pf + m;
+            float part = 1 - smoothstep(0.6, 1.1, length(still - with_head(pf, 0)) / (abs(shift) * z));
+            float near_by = z * (0.03 + 0.07 * z / near_plane);
+            [branch] if (part > 0 && in_old(q) && all(abs(m - still) < 1.5 + 0.02 * length(still)) && abs(old_z(q) - z) < near_by) {
+                float3 mine = frame_at(p), off = abs(old_at(q) - mine);
+                // (Where both have the same, the newer one.)
+                part *= smoothstep(0.012, 0.035, max(off.r, max(off.g, off.b)));
+                // (And nothing nearer beside it then, whose soft edge would be left here.)
+                [branch] if (part > 0 && old_wide(q).y < z + near_by && smooth_at(int2(int(landed.Load(int3(p, 0)) & 4095u), p.y))) {
+                    result[p] = show(lerp(mine, old_sharp(q), part), float3(0, 0.5, 1));
+                    return;
+                }
+            }
+        }
+#endif
         // (Only what is so near that it can be.)
         float slant = 0;
         [branch] if ((flags & 1) && abs(shift) * z > 24) {

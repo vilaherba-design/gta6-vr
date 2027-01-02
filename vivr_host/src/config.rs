@@ -104,6 +104,9 @@ pub(crate) struct Config {
     /// fall in one headset pixel when it is made smaller. render.rs. (0.5.103) With `own_other_eye`,
     /// the made eye's last picture too (othereye.hlsl, `old_sharp`); there it is read live.
     pub fine_filter: bool,
+    /// (0.5.178) The second eye made by us (`own_other_eye`): what shines in puddles, wet streets and windows
+    /// that stand still is taken from that eye's own last picture (othereye.hlsl), read live.
+    pub own_shine: bool,
     /// (0.5.18) Sharpening (CAS), 0 (off) to 1. render.rs. (0.5.166) Read live.
     pub sharpen: f32,
     /// (0.5.166) The look of the game's picture in the headset (render.rs, `look`), read live. 0: as
@@ -299,6 +302,7 @@ impl Config {
         reflex_queue: Some(2),
         stereo_depth_nearest: true,
         fine_filter: true,
+        own_shine: true,
         sharpen: 0.3,
         contrast: 0.0,
         colour: 0.0,
@@ -528,6 +532,7 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 parse_bool(v).map(|x| c.stereo_depth_nearest = x).is_some()
             }
             "fine_filter" | "filtro_fino" => parse_bool(v).map(|x| c.fine_filter = x).is_some(),
+            "own_shine" => parse_bool(v).map(|x| c.own_shine = x).is_some(),
             "contrast" | "contraste" => parse_f32(v, -0.5, 1.0).map(|x| c.contrast = x).is_some(),
             "colour" | "color" => parse_f32(v, -1.0, 1.0).map(|x| c.colour = x).is_some(),
             "shadows" | "sombras" => parse_f32(v, -0.5, 1.0).map(|x| c.shadows = x).is_some(),
