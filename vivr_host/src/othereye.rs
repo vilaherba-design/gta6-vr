@@ -9,9 +9,10 @@
 //!
 //! What this has against the add-on: the holes beside near things are not filled with repeated
 //! pieces of them, soft edges go with their own thing, and there is no closed file to download.
-//! The work is in `othereye.hlsl`, five compute passes, and one before them (0.5.87) that keeps
-//! what each eye saw behind the hands: a hand that goes far from one picture to the next uncovers
-//! what neither the frame nor the last picture shows.
+//! The work is in `othereye.hlsl`, five compute passes, two after them (0.5.184) that take out the
+//! loose bits in what was filled, and one before them (0.5.87) that keeps what each eye saw behind
+//! the hands: a hand that goes far from one picture to the next uncovers what neither the frame nor
+//! the last picture shows.
 //!
 //! Runs on the headset thread only, recording into the renderer's list; the caller makes sure
 //! the card has finished the last list this was recorded into (one set of textures and
@@ -81,23 +82,28 @@ struct Constants {
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
 
-/// Textures read (t0 to t10), then written (u0 to u5).
-const READ: usize = 11;
-const WRITTEN: usize = 6;
+/// Textures read (t0 to t12), then written (u0 to u7).
+const READ: usize = 13;
+const WRITTEN: usize = 8;
 /// Ours: guide, way, shaped, landed, and the picture (in the order of u0 to u4).
 const OURS: usize = 5;
 /// The passes, and what goes before the shader's text for each.
-const PASSES: [(PCSTR, &str); 6] = [
+const PASSES: [(PCSTR, &str); 8] = [
     (s!("keep_cs"), ""),
     (s!("guide_cs"), ""),
     (s!("edges_cs"), ""),
     (s!("scatter_cs"), ""),
     (s!("fill_cs"), ""),
     (s!("fill_cs"), "#define HOLES\n"),
+    (s!("agree_cs"), ""),
+    (s!("mend_cs"), ""),
 ];
 
 /// What is kept: the colour, and the depth in alpha.
 const KEPT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+/// From where a hole was filled: the way there, two halves.
+const FROM: DXGI_FORMAT = DXGI_FORMAT_R32_UINT;
 
 /// The state textures are read in here.
 const READABLE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
@@ -114,6 +120,8 @@ struct Gpu {
     /// What each eye saw behind the hands: two for the left eye (one is written from
     /// the other), two for the right one.
     kept: Vec<ID3D12Resource>,
+    /// (0.5.184) From where in the last picture each hole was filled, and that once its neighbours had a say.
+    from: Vec<ID3D12Resource>,
     /// Which of an eye's two is the newest, and the picture last put in it (its stamp and camera).
     newest: [usize; 2],
     kept_of: [Option<(u32, Cam)>; 2],
@@ -574,6 +582,7 @@ impl Gpu {
             increment,
             ours: Vec::new(),
             kept: Vec::new(),
+            from: Vec::new(),
             newest: [0; 2],
             kept_of: [None; 2],
             made_for: (0, 0, DXGI_FORMAT_UNKNOWN),
@@ -584,6 +593,7 @@ impl Gpu {
     fn forget(&mut self) {
         self.ours.clear();
         self.kept.clear();
+        self.from.clear();
         self.kept_of = [None; 2];
     }
 
@@ -600,7 +610,11 @@ impl Gpu {
     /// Our textures for pictures of this size and format; whether they are new. (The card has
     /// finished with the old ones: see the module's text.)
     unsafe fn ensure(&mut self, width: u32, height: u32, f: DXGI_FORMAT) -> Result<bool, String> {
-        if self.made_for == (width, height, f) && self.ours.len() == OURS && self.kept.len() == 4 {
+        if self.made_for == (width, height, f)
+            && self.ours.len() == OURS
+            && self.kept.len() == 4
+            && self.from.len() == 2
+        {
             return Ok(false);
         }
         self.forget();
@@ -609,6 +623,9 @@ impl Gpu {
         }
         for _ in 0..4 {
             self.kept.push(self.texture(width, height, KEPT)?);
+        }
+        for _ in 0..2 {
+            self.from.push(self.texture(width, height, FROM)?);
         }
         self.made_for = (width, height, f);
         Ok(true)
@@ -693,6 +710,8 @@ impl Gpu {
             (&self.ours[3], ours[3]),
             (kept_old, KEPT),
             (kept, KEPT),
+            (&self.from[0], FROM),
+            (&self.from[1], FROM),
         ];
         let cpu = self.heap.GetCPUDescriptorHandleForHeapStart().ptr;
         let at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
@@ -702,7 +721,9 @@ impl Gpu {
             self.device
                 .CreateShaderResourceView(tex, Some(&render::srv_desc(f)), at(i));
         }
-        let written = self.ours.iter().zip(ours).chain([(kept, KEPT)]);
+        let written = (self.ours.iter().zip(ours))
+            .chain([(kept, KEPT)])
+            .chain(self.from.iter().map(|t| (t, FROM)));
         for (i, (tex, format)) in written.enumerate() {
             self.device.CreateUnorderedAccessView(
                 tex,
@@ -776,10 +797,20 @@ impl Gpu {
         };
         list.ResourceBarrier(&[done(2), settle]);
         go(3);
-        list.ResourceBarrier(&[done(3), write(4)]);
+        let access = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let [from, agreed] = [0, 1].map(|i: usize| &self.from[i]);
+        list.ResourceBarrier(&[done(3), write(4), transition(from, READABLE, access)]);
         // (Each writes the points the other leaves out.)
         go(4);
         go(5);
+        list.ResourceBarrier(&[
+            transition(from, access, READABLE),
+            transition(agreed, READABLE, access),
+            done(4),
+        ]);
+        go(6);
+        list.ResourceBarrier(&[transition(agreed, access, READABLE), write(4)]);
+        go(7);
         list.ResourceBarrier(&[done(4)]);
         turn(READABLE, pixel);
         if let (true, Some(o)) = (keep, then) {

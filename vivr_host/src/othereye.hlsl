@@ -8,6 +8,8 @@
 // 3. scatter: every point of the frame lands where the other eye sees it; the nearest stays.
 // 4. fill:    the made picture where something landed.
 // 5. holes:   where nothing did: the made eye's own last picture at the place that point had in it.
+// 6. agree:   a hole's point that was filled from elsewhere than those around it takes their way, looked at wide;
+// 7. mend:    and once more close by, and that is read from the last picture.
 //
 // Depth is reversed (near / distance): 0 is the sky.
 //
@@ -56,6 +58,8 @@ Texture2D<float>  shaped    : register(t7);
 Texture2D<uint>   landed    : register(t8);
 Texture2D<float4> kept_old  : register(t9);
 Texture2D<float4> kept      : register(t10);
+Texture2D<uint>   from_old  : register(t11);
+Texture2D<uint>   agreed    : register(t12);
 
 RWTexture2D<float>  out_guide  : register(u0);
 RWTexture2D<float2> out_way    : register(u1);
@@ -63,6 +67,8 @@ RWTexture2D<float>  out_shaped : register(u2);
 RWTexture2D<uint>   out_landed : register(u3);
 RWTexture2D<float4> result     : register(u4);
 RWTexture2D<float4> out_kept   : register(u5);
+RWTexture2D<uint>   out_from   : register(u6);
+RWTexture2D<uint>   out_agreed : register(u7);
 
 SamplerState edge : register(s0);
 
@@ -810,6 +816,14 @@ static const bool hole = false;
 // the thing over it as the frame has there, where the thing is for this eye.
 float3 soft_outside(int2 p, float z, float3 under) {
     static const int2 RING[8] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, -1), int2(1, -1), int2(-1, 1)};
+    // (Most points have nothing nearer around them: four looks say so.)
+    static const int2 CORNER[4] = {int2(-1, -1), int2(2, -1), int2(-1, 2), int2(2, 2)};
+    uint most = 0;
+    [unroll] for (int g = 0; g < 4; g++) {
+        uint4 v = landed.GatherRed(edge, (float2(p) + float2(CORNER[g])) / float2(size));
+        most = max(most, max(max(v.x, v.y), max(v.z, v.w)));
+    }
+    if (asfloat((most >> 12) << 10) <= max(z, 0) * 1.05 + 1e-5) return under;
     float unit = max(1, float(size.x) / 3840);
     float cz = -1, far = 0;
     int2 c = p;
@@ -852,6 +866,22 @@ float3 soft_outside(int2 p, float z, float3 under) {
     }
     return lerp(under, own, much * weight * (far > 2 ? 0.5 : 1));
 }
+
+// (0.5.184) Where in the last picture that was taken from (the next two passes ask for it).
+static float2 took_from = 1e5;
+float3 old_sharp_told(float2 q) { took_from = q; return old_sharp(q); }
+// A crack in one thing, mixed of both its sides: when it goes by, nobody around it knows better. (One that stands
+// still this eye had whole.)
+float3 both_sides(int2 p) {
+    float2 by = moved(p) - with_head(float2(p), max(made_z(p), 0));
+    took_from = length(by) * 3840 > 1.5 * float(size.x) ? 2e5 : 1e5;
+    return frame_at(p);
+}
+float3 old_at_told(float2 q) { took_from = q; return old_at(q); }
+// The way from a point to where it was taken from in the last picture, in a hole.
+static const uint NO_HOLE = 0xffffffff, NO_WAY = 0xfffffffe;
+uint way_packed(float2 by) { return f32tof16(by.x) | (f32tof16(by.y) << 16); }
+float2 way_there(uint v) { return float2(f16tof32(v & 0xffff), f16tof32(v >> 16)); }
 
 static float4 made;
 void fill(int2 p, float z) {
@@ -909,7 +939,7 @@ void fill(int2 p, float z) {
     }
     [branch] if (next.x >= 0) {
         float2 o = pf + moved(next);
-        if (in_old(o) && old_wide(o).y <= max(next_z * 1.06 + 1e-5, (next_z + thing_z) * 0.5)) made = show(old_sharp(o), float3(0.5, 0, 0));
+        if (in_old(o) && old_wide(o).y <= max(next_z * 1.06 + 1e-5, (next_z + thing_z) * 0.5)) made = show(old_sharp_told(o), float3(0.5, 0, 0));
         else made = show(frame_at(next), float3(1, 0, 0));
         return;
     }
@@ -997,7 +1027,7 @@ void fill(int2 p, float z) {
                     if (in_old(o) && abs(old_z(o) - there) <= 0.03 * there && could_be(p, there)) found = o;
                 }
                 [branch] if (found.x >= 0) {
-                    made = show(old_at(found), float3(0.6, 0, 1));
+                    made = show(old_at_told(found), float3(0.6, 0, 1));
                     return;
                 }
             }
@@ -1021,7 +1051,7 @@ void fill(int2 p, float z) {
             sides = its;
             mark = float3(1, 0.3, 0.6);
         }
-        made = show(old_sharp(sides), mark);
+        made = show(old_sharp_told(sides), mark);
         return;
     }
 
@@ -1102,7 +1132,7 @@ void fill(int2 p, float z) {
                         else another = hole && (d < rim_z * 0.7 || d > rim_z * 1.5);
                     }
                     if (!another) {
-                        made = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
+                        made = show(old_at_told(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                         return;
                     }
                 }
@@ -1174,7 +1204,7 @@ void fill(int2 p, float z) {
             [branch] if (cz > near_plane / 1.5) {
                 float2 part = held_part(pf, its, cz);
                 if (part.x >= 0 && tall_there) {
-                    made = show(old_sharp(part), float3(0.6, 1, 0.2));
+                    made = show(old_sharp_told(part), float3(0.6, 1, 0.2));
                     return;
                 }
                 // (Before a car behind it, that moved too.)
@@ -1189,7 +1219,7 @@ void fill(int2 p, float z) {
             }
             float2 finer = pf + with_head(pf, there) + its * (there / cz);
             if (in_old(finer) && abs(old_z(finer) - there) < 0.05 * there) q = finer;
-            made = show(old_sharp(q), float3(0.6, 1, 0.2));
+            made = show(old_sharp_told(q), float3(0.6, 1, 0.2));
             return;
         }
         // It was at this place then, and has gone on: what is behind it, from just beside where it was.
@@ -1199,20 +1229,20 @@ void fill(int2 p, float z) {
                 float2 q = o + gone_by * (i * 0.5);
                 if (!in_old(q)) break;
                 if (old_wide(q).y < 0.85 * (held_gone ? old_z(o) : gone_z)) {
-                    made = show(old_at(q), float3(0.9, 0.9, 0.2));
+                    made = show(old_at_told(q), float3(0.9, 0.9, 0.2));
                     return;
                 }
             }
         }
         if (found) {
-            made = show(old_sharp(o), float3(0.2, 0.4, 1));
+            made = show(old_sharp_told(o), float3(0.2, 0.4, 1));
             return;
         }
         // (The head's turn brings in what neither picture has: the edge of this eye's own, drawn out. What
         // follows would put a piece of something near the border there.)
         o = pf + with_head(pf, 0);
         if (any(o < 0) || any(o > float2(size) - 1)) {
-            made = show(old_at(clamp(o, 0, float2(size) - 1)), float3(0.4, 0.4, 0.4));
+            made = show(old_at_told(clamp(o, 0, float2(size) - 1)), float3(0.4, 0.4, 0.4));
             return;
         }
     }
@@ -1324,26 +1354,26 @@ void fill(int2 p, float z) {
                     // (0.5.124: not when it was found above to be no part of it, nor another thing much nearer, as a
                     // gun's stock that the forearm's way leads to in some rows: black stripes.)
                     if ((aside == 0 || (near_z > 0 && d < near_z * 2)) && d > max(near_plane / 1.5, far_z * 1.12) && past_border(p.x, d)) {
-                        made = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
+                        made = show(old_at_told(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                         return;
                     }
                     if (near_z > 0 && (hole ? could_be(p, d) : d > behind_z)) {
                         if (goes_on(float2(hi, p.y) + near_way, q, near_z, behind_z, step)) {
-                            made = show(old_at(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
+                            made = show(old_at_told(q), hole ? float3(0, 0.5, 1) : float3(1, 1, 0));
                             return;
                         }
                     }
                     // Its edge, softer than its depth: as this eye had it.
                     if ((hole ? held : abs(hi - p.x) <= 12) && could_be(p, old_range(q).y)
                         && old_range(q).y > max(behind_z, near_z * 0.5) && apart < 12) {
-                        made = show(old_at(q), float3(1, 0.7, 0.3));
+                        made = show(old_at_told(q), float3(1, 0.7, 0.3));
                         return;
                     }
                     // What is behind, where this eye had the near thing's edge before it moved that little:
                     // from beside it, as it moved.
                     if (hole && held && apart > 0.75 && apart < 12 && abs(d - far_z) < 0.06 * far_z + 1e-5
                         && old_wide(pf + back_way).y > max(far_z * 1.12, near_plane / 1.5)) {
-                        made = show(old_at(q), float3(0.7, 0.5, 0.3));
+                        made = show(old_at_told(q), float3(0.7, 0.5, 0.3));
                         return;
                     }
                 }
@@ -1355,14 +1385,14 @@ void fill(int2 p, float z) {
                         if (p.y + v < int(size.y) && abs(made_z(p + int2(0, v)) - near_z) < 0.1 * near_z) down = v;
                     }
                     if (up > 0 && down > 0) {
-                        made = show(lerp(frame_at(p - int2(0, up)), frame_at(p + int2(0, down)), float(up) / float(up + down)), float3(1, 1, 1));
+                        made = show(lerp(both_sides(p - int2(0, up)), frame_at(p + int2(0, down)), float(up) / float(up + down)), float3(1, 1, 1));
                         return;
                     }
                     [loop] for (int c = 1; c <= 3; c++) {
                         int2 o = int2(p.x - dir * c, p.y);
                         if (o.x < 0 || o.x >= width || abs(hi - p.x) > 3 || abs(made_z(o) - near_z) > 0.1 * near_z) continue;
                         float t = float(c) / float(c + abs(hi - p.x));
-                        made = show(lerp(frame_at(o), frame_at(int2(hi, p.y)), t), float3(1, 1, 1));
+                        made = show(lerp(both_sides(o), frame_at(int2(hi, p.y)), t), float3(1, 1, 1));
                         return;
                     }
                     // All still, or nearly (a breath moves the gun), the gun and what is behind it: this eye's
@@ -1375,7 +1405,7 @@ void fill(int2 p, float z) {
                         if (old_range(o).y > near_z * 0.4 && any(abs(near_way - m) > 0.75)) o = q;
                         float d = old_z(o);
                         if (abs(d - z) < 0.04 * z + 1e-5 || (d > near_z * 0.4 && d < near_z * 1.1)) {
-                            made = show(old_at(o), float3(0.3, 1, 0.8));
+                            made = show(old_at_told(o), float3(0.3, 1, 0.8));
                             return;
                         }
                     }
@@ -1406,7 +1436,7 @@ void fill(int2 p, float z) {
                 q = pf + m;
                 // (Well inside it: at its edge it can have moved from here.)
                 if (in_old(q) && old_range(q).x > least && could_be(p, old_z(q))) {
-                    made = show(old_at(q), float3(1, 0.3, 0.6));
+                    made = show(old_at_told(q), float3(1, 0.3, 0.6));
                     return;
                 }
             }
@@ -1434,14 +1464,14 @@ void fill(int2 p, float z) {
             if (!in_old(q)) continue;
             float again = old_z(q);
             if (abs(again - there) <= 0.05 * there && old_range(q).x > least && could_be(p, again)) {
-                made = show(old_at(q), float3(1, 0.6, 0.8));
+                made = show(old_at_told(q), float3(1, 0.6, 0.8));
                 return;
             }
         }
     }
     if (crack) {
         float t = float(p.x - away) / float(toward - away);
-        made = show(lerp(frame_at(int2(away, p.y)), frame_at(int2(toward, p.y)), t), float3(1, 1, 1));
+        made = show(lerp(both_sides(int2(away, p.y)), frame_at(int2(toward, p.y)), t), float3(1, 1, 1));
         return;
     }
 
@@ -1488,7 +1518,7 @@ void fill(int2 p, float z) {
                     return;
                 }
 #endif
-                made = show(old_sharp(q), float3(1, 0, 1));
+                made = show(old_sharp_told(q), float3(1, 0, 1));
                 return;
             }
         }
@@ -1554,7 +1584,7 @@ void fill(int2 p, float z) {
         float2 o = pf + with_head(pf, 0);
         [branch] if (in_old(o)) {
             float2 nearer = pf + with_head(pf, old_z(o));
-            made = show(old_at(in_old(nearer) ? nearer : o), float3(0, 0.3, 0));
+            made = show(old_at_told(in_old(nearer) ? nearer : o), float3(0, 0.3, 0));
             return;
         }
         made = show(frame_px(p), float3(1, 0, 0));
@@ -1581,7 +1611,7 @@ void fill(int2 p, float z) {
             if (as_same(m, with_head(float2(c), cz))) continue;
             float2 o = pf + m;
             if (in_old(o) && abs(old_z(o) - cz) < 0.12 * cz && could_be(p, cz)) {
-                made = show(old_at(o), float3(0.4, 0.2, 0));
+                made = show(old_at_told(o), float3(0.4, 0.2, 0));
                 return;
             }
         }
@@ -1598,13 +1628,13 @@ void fill(int2 p, float z) {
     [branch] if (hole && aside != 0 && other_x < 0 && far_z > near_plane / 1.5 && far_x >= 0) {
         float2 part = held_part(pf, behind_way - with_head(float2(far_x, p.y), far_z), far_z);
         if (part.x >= 0 && past_border(p.x, old_z(part))) {
-            made = show(old_sharp(part), float3(0.1, 0.8, 0.5));
+            made = show(old_sharp_told(part), float3(0.1, 0.8, 0.5));
             return;
         }
     }
     if (none_held && seen && old_z(q) > near_plane / 1.5) deeper = true;
     if (behind && !deeper) {
-        made = show(old_sharp(q), float3(0, 1, 0));
+        made = show(old_sharp_told(q), float3(0, 1, 0));
         return;
     }
     // What is behind says how near what is seen there can be; not if it is the hand too, that moved.
@@ -1650,7 +1680,7 @@ void fill(int2 p, float z) {
             if (abs(there - made_z(pick)) < 0.15 * there && (there <= limit || !mover) && could_be(p, there)) {
                 alike = o;
                 if (gone || mover) {
-                    made = show(old_at(o), float3(0, 1, 1));
+                    made = show(old_at_told(o), float3(0, 1, 1));
                     return;
                 }
                 break;
@@ -1667,7 +1697,7 @@ void fill(int2 p, float z) {
         }
     }
     if (as_one && !gone && could_be(p, old_z(q))) {
-        made = show(old_at(q), float3(0, 0.6, 0.6));
+        made = show(old_at_told(q), float3(0, 0.6, 0.6));
         return;
     }
     // Something else that stood still: where the cameras say it was, if what is there is as far as
@@ -1683,7 +1713,7 @@ void fill(int2 p, float z) {
                 float most = far_limit > near_plane / 1.5 ? max(min(near_plane / 0.8, far_limit * 0.65), still_z) : far_limit;
                 if (old_wide(o).y > most) break;
                 if (!could_be(p, old_wide(o).y)) break;
-                made = show(old_at(o), float3(0, 0.3, 0));
+                made = show(old_at_told(o), float3(0, 0.3, 0));
                 return;
             }
             d = there;
@@ -1697,7 +1727,7 @@ void fill(int2 p, float z) {
             float2 wide = float2(4, 0) * float2(size) / float2(active);
             float most = max(r.y, max(old_z(n + wide), old_z(n - wide)));
             if (most > near_z * 0.7 && r.y < near_z * 1.1 && could_be(p, r.y)) {
-                made = show(old_at(n), float3(1, 0.5, 0));
+                made = show(old_at_told(n), float3(1, 0.5, 0));
                 return;
             }
         }
@@ -1731,7 +1761,7 @@ void fill(int2 p, float z) {
             if (!in_old(q + by)) continue;
             float2 r = old_wide(q + by);
             if (r.y <= far_z * 1.06 + 1e-5 && r.x >= far_z * 0.8) {
-                made = show(old_at(q + by), float3(0.5, 1, 0.5));
+                made = show(old_at_told(q + by), float3(0.5, 1, 0.5));
                 return;
             }
         }
@@ -1743,16 +1773,16 @@ void fill(int2 p, float z) {
             float2 by = float2(k & 2 ? 0 : (k & 1 ? -1 : 1), k & 2 ? (k & 1 ? -1 : 1) : 0) * OUT[k >> 2];
             float2 o = pf + with_head(pf, 0) + by;
             if (!in_old(o) || old_wide(o).y > near_plane / 0.8) continue;
-            made = show(old_at(o), float3(0.6, 0.3, 1));
+            made = show(old_at_told(o), float3(0.6, 0.3, 1));
             return;
         }
     }
     if (alike.x >= 0) {
-        made = show(old_at(alike), float3(0, 1, 1));
+        made = show(old_at_told(alike), float3(0, 1, 1));
         return;
     }
     if (behind) {
-        made = show(old_at(q), float3(0, 0.6, 0));
+        made = show(old_at_told(q), float3(0, 0.6, 0));
         return;
     }
     // Whatever this eye had there, if it was not the near thing itself: a little out of place is
@@ -1768,7 +1798,7 @@ void fill(int2 p, float z) {
             float2 by = q + float2(k & 2 ? 0 : (k & 1 ? -1 : 1), k & 2 ? (k & 1 ? -1 : 1) : 0) * unit * (k < 4 ? 2 : 4);
             if (in_old(by) && old_range(by).y < thing && could_be(p, old_range(by).y)) o = by;
         }
-        made = show(old_at(o), float3(0.6, 0.3, 1));
+        made = show(old_at_told(o), float3(0.6, 0.3, 1));
         return;
     }
     // From beside it, away from the near thing: what this eye saw there was that thing.
@@ -1778,7 +1808,7 @@ void fill(int2 p, float z) {
             float2 o = q + float2(far_x > p.x ? ASIDE[k] : -ASIDE[k], 0);
             if (!in_old(o)) break;
             if (old_range(o).y < thing && could_be(p, old_range(o).y)) {
-                made = show(old_at(o), float3(0.6, 0.3, 1));
+                made = show(old_at_told(o), float3(0.6, 0.3, 1));
                 return;
             }
         }
@@ -1802,5 +1832,54 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     fill(p, z);
     made.rgb = soft_outside(p, z, made.rgb);
     result[p] = made;
+    out_from[p] = !hole || took_from.x > 1.5e5 ? NO_HOLE : took_from.x > 9e4 ? NO_WAY : way_packed(took_from - float2(p));
 }
 
+// --- 6 and 7 ---
+
+// (0.5.184) What fills a hole is looked for point by point, and beside something that goes by (a car, and what is
+// seen through its windows) some find another thing than all those around them: loose bits, in every second picture.
+// So each asks the 24 around it, first wide and then close: where most of them agree on one way to the last picture
+// and it stands nearly alone, it takes theirs.
+uint asked(Texture2D<uint> from, int2 p, int step, int need) {
+    uint own = from.Load(int3(p, 0));
+    if (own == NO_HOLE) return own;
+    float2 mine = own == NO_WAY ? 1e6 : way_there(own);
+    float2 ways[24];
+    int count = 0, with_me = 0;
+    [loop] for (int i = 0; i < 25; i++) {
+        int2 c = p + (int2(i % 5, i / 5) - 2) * step;
+        if (i == 12 || any(c < 0) || any(c >= int2(size))) continue;
+        uint v = from.Load(int3(c, 0));
+        if (v >= NO_WAY) continue;
+        float2 by = way_there(v);
+        ways[count++] = by;
+        with_me += all(abs(by - mine) < 1) ? 1 : 0;
+    }
+    [branch] if (count < need || with_me * 2 >= count) return own;
+    int most = 0;
+    float2 best = mine;
+    [loop] for (int a = 0; a < count; a++) {
+        int alike = 0;
+        [loop] for (int b = 0; b < count; b++) alike += all(abs(ways[a] - ways[b]) < 1) ? 1 : 0;
+        if (alike > most) { most = alike; best = ways[a]; }
+    }
+    return most >= need && with_me * 2 < most ? way_packed(best) : own;
+}
+
+[numthreads(8, 8, 1)]
+void agree_cs(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= size)) return;
+    out_agreed[id.xy] = asked(from_old, int2(id.xy), max(1, int(3 * size.x + 1920) / 3840), 10);
+}
+
+[numthreads(8, 8, 1)]
+void mend_cs(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= size)) return;
+    int2 p = int2(id.xy);
+    uint way_now = asked(agreed, p, 1, 6);
+    if (way_now >= NO_WAY || way_now == from_old.Load(int3(p, 0))) return;
+    float2 q = float2(p) + way_there(way_now);
+    if (!in_old(q)) return;
+    result[p] = float4(soft_outside(p, -1, show(old_sharp(q), float3(1, 1, 1)).rgb), 1);
+}
