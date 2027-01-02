@@ -447,9 +447,43 @@ pub(crate) fn radar_top(shape: f32) -> [f32; 4] {
 }
 
 /// The rows the panel's images have below the interface's own `height`, for the markers without
-/// what is written, and that alone.
+/// what is written, and that alone, and the wrist's parts.
 pub(crate) fn markers_room(height: u32) -> u32 {
-    height + (height as f32 * (CARD[3] - CARD[1])).ceil() as u32 + 2 * PARTS_GAP + 2
+    let [radar, corner] = WRIST_PARTS.map(|p| p[3] - p[1]);
+    wrist_row(height) - height + (height as f32 * radar.max(corner)).ceil() as u32 + 2
+}
+
+/// (0.5.176) What of the game's interface is shown on the left wrist: the radar with what sticks out of it,
+/// and the corner with the stars, the rounds and the gun.
+pub(crate) const WRIST_PARTS: [[f32; 4]; 2] = [
+    [0.0, 790.0 / 1080.0, 481.0 / 1920.0, 1.0],
+    [
+        1640.0 / 1920.0,
+        11.0 / 1080.0,
+        1901.0 / 1920.0,
+        197.0 / 1080.0,
+    ],
+];
+/// That corner's height with no stars in it.
+pub(crate) const CORNER_LOW: f32 = 0.110;
+/// What is then left out of the panel: each of those, and the health (the watch's).
+pub(crate) const OFF_RADAR: u32 = 1;
+pub(crate) const OFF_CORNER: u32 = 2;
+pub(crate) const OFF_HEALTH: u32 = 4;
+
+/// The first row of the wrist's parts, under the markers'.
+fn wrist_row(height: u32) -> u32 {
+    height + height + (height as f32 * (CARD[3] - CARD[1])).ceil() as u32 + 3 * PARTS_GAP
+}
+
+/// Where the wrist's parts are in the panel's images, as `markers_at`.
+pub(crate) fn wrist_at(width: u32, height: u32, shape: f32) -> [[i32; 4]; 2] {
+    let y = wrist_row(height) as i32;
+    let [radar, corner] = WRIST_PARTS.map(|p| part_of(width, height, part_in(p, shape)).1);
+    [
+        [0, y, radar[0], radar[1]],
+        [radar[0] + PARTS_GAP as i32, y, corner[0], corner[1]],
+    ]
 }
 
 /// Where those two, and `radar_top`, are in the panel's images (pixels: left, top, width, height), for an interface

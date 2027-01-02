@@ -52,10 +52,11 @@ const GAME_FOV_MAX: f32 = 120.0;
 const MODE_STREAK: u32 = 3;
 const STATS_EVERY: Duration = Duration::from_secs(10);
 /// The panel is shown while its last interface is this recent (the game draws one with every picture).
-/// Where the game draws the radar and the gun with its rounds (left, top, right, bottom of its
-/// interface, 0 to 1).
-const WRIST_RADAR: [f32; 4] = [0.012, 0.750, 0.240, 0.985];
-const WRIST_AMMO: [f32; 4] = [0.860, 0.010, 0.990, 0.120];
+/// How wide the game's interface would be on the wrist (m), and there, from its face: where the middle of
+/// the radar is above it and the foot of the corner with the stars and the gun (`math::WRIST_PARTS`).
+const WRIST_WIDE: [f32; 2] = [0.57, 0.615];
+const WRIST_RADAR_UP: f32 = 0.0032;
+const WRIST_CORNER_UP: f32 = 0.0390;
 /// (0.5.167) The watch's width, and how far from where the radar alone is shown it and the radar beside
 /// it are (m, towards the fingers).
 const DIAL_WIDE: f32 = 0.062;
@@ -668,6 +669,9 @@ struct Session<'a> {
     /// (0.5.86) Its images have rows for the markers' parts below; its last one has them drawn; and
     /// whether the markers are open.
     ui_room: u32,
+    /// (0.5.176) What is left out of the panel now, being on the wrist (`math::OFF_*`).
+    ui_off: u32,
+    ui_off_said: bool,
     ui_markers: bool,
     markers: math::Markers,
     /// (0.5.95) The picture whose interface is in its last image: the game's next one may come
@@ -678,6 +682,8 @@ struct Session<'a> {
     ui_shape: f32,
     /// The left controller, for what is shown on the wrist, and whether it was shown.
     wrist_hand: Option<Pose>,
+    /// (0.5.176) When it was last there: what the wrist shows is left out of the panel only then.
+    wrist_seen: Option<Instant>,
     /// (0.5.42) The rings of light (marks.rs): what the mod says, and their picture (made once;
     /// `marks_failed`: it cannot be).
     marks: crate::marks::Marks,
@@ -920,12 +926,15 @@ impl<'a> Session<'a> {
             eye_key: (0, 0, 0),
             ui_chain: None,
             ui_room: 0,
+            ui_off: 0,
+            ui_off_said: false,
             ui_markers: false,
             markers: math::Markers::default(),
             ui_of: None,
             ui_drawn_at: None,
             ui_shape: math::UI_SHAPE,
             wrist_hand: None,
+            wrist_seen: None,
             marks: Default::default(),
             marks_chain: None,
             marks_failed: false,
@@ -1705,6 +1714,9 @@ impl<'a> Session<'a> {
                 q: hands[0].orient,
                 p: hands[0].pos,
             });
+        if self.wrist_hand.is_some() {
+            self.wrist_seen = Some(Instant::now());
+        }
         let any = hands.iter().any(|h| h.flags != 0);
         if any && !self.hands_seen {
             self.hands_seen = true;
@@ -1852,6 +1864,32 @@ impl<'a> Session<'a> {
             .set_ui_targets(&raw, DXGI_FORMAT(format as i32), w, h, room)?;
         log!("headset: interface panel: swapchain of {w}x{h}, format {format}, {} images, for the game's interface of {width}x{height}", raw.len());
         Ok(())
+    }
+
+    /// (0.5.176) What to leave out of the panel because the left wrist shows it (`math::OFF_*`): only with
+    /// that hand there, and not in the game's menus nor with the weapon wheel open, which put other things
+    /// in those places.
+    fn off_panel(&mut self, cfg: &config::Config, markers: bool) -> u32 {
+        const HERE: Duration = Duration::from_secs(5);
+        let here = self.wrist_seen.is_some_and(|t| t.elapsed() < HERE);
+        let plain = markers || !crate::pad::weapon_wheel();
+        let off = if cfg.ui_wrist_only && here && plain && self.ui_room > 0 && !shm::game_paused() {
+            let parts = if cfg.ui_wrist {
+                math::OFF_RADAR | math::OFF_CORNER
+            } else {
+                0
+            };
+            let health = cfg.ui_watch && self.watch.face(false).is_some();
+            parts | if health { math::OFF_HEALTH } else { 0 }
+        } else {
+            0
+        };
+        if off != self.ui_off && (off == 0) != (self.ui_off == 0) && !self.ui_off_said {
+            self.ui_off_said = true;
+            log!("headset: what the wrist shows is left out of the panel ({off})");
+        }
+        self.ui_off = off;
+        off
     }
 
     /// (0.5.151) The laser this frame: where the right controller points on the flat screen.
@@ -2649,8 +2687,11 @@ impl<'a> Session<'a> {
             let tan = math::fov_tangents(fov_deg, f.aspect, cfg.fov_horizontal, 1.0);
             f.cam.map(|c| (c, tan))
         });
+        let off = self.off_panel(cfg, markers);
         let look = UiLook {
             markers,
+            wrist: cfg.ui_wrist,
+            off,
             view,
             alpha: cfg.ui_alpha,
             brightness: cfg.ui_brightness,
@@ -3397,21 +3438,25 @@ impl<'a> Session<'a> {
                     );
                     let [all_px, card_px, radar_px] =
                         math::markers_at(chain.width, chain.height, aspect);
+                    // (0.5.176) With the radar left out, what sticks out of it goes too.
+                    let edge = self.ui_off & math::OFF_RADAR == 0;
                     marked = [
                         quad(all, all_px),
                         kept([0.0, 0.0, 1.0, top]),
                         kept([0.0, bottom, 1.0, 1.0]),
-                        quad(there(math::radar_top(aspect)), radar_px),
                         quad(card, card_px),
+                        quad(there(math::radar_top(aspect)), radar_px),
                     ];
                     layers.extend(
-                        marked
+                        marked[..if edge { 5 } else { 4 }]
                             .iter()
                             .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
                     );
                     self.speech.none();
                 } else if let Some((who, wide)) = speaker.filter(|_| !in_scope) {
                     // (0.5.167) The subtitles under who speaks; the panel keeps all round them.
+                    // (Without the radar there is nothing in the way of the widest.)
+                    let wide = wide || self.ui_off & math::OFF_RADAR != 0;
                     let (at, size) = self.speech.place(
                         head,
                         who,
@@ -3446,19 +3491,23 @@ impl<'a> Session<'a> {
                     } else {
                         face
                     };
-                    let part = |part: [f32; 4], wide: f32, up: f32| {
-                        let (at, size) =
-                            math::part_of(chain.width, chain.height, math::part_in(part, aspect));
-                        // Its pixels are as wide as they are high only in a picture of its shape.
-                        let tall = aspect * chain.width as f32 / chain.height.max(1) as f32;
+                    // (0.5.176) Drawn apart below the panel's own picture, which may be without them.
+                    let drawn = self.ui_room > 0;
+                    let places = math::wrist_at(chain.width, chain.height, aspect);
+                    // Its pixels are as wide as they are high only in a picture of its shape.
+                    let tall = aspect * chain.width as f32 / chain.height.max(1) as f32;
+                    let part = |n: usize, px: [i32; 4], up: f32, by_foot: bool| {
+                        let each = WRIST_WIDE[n] / chain.width.max(1) as f32;
+                        let (wide, high) = (each * px[2] as f32, each * tall * px[3] as f32);
+                        let up = if by_foot { up + high * 0.5 } else { up };
                         xr::CompositionLayerQuad {
                             sub_image: xr::SwapchainSubImage {
                                 swapchain: chain.handle,
                                 image_rect: xr::Rect2Di {
-                                    offset: xr::Offset2Di { x: at[0], y: at[1] },
+                                    offset: xr::Offset2Di { x: px[0], y: px[1] },
                                     extent: xr::Extent2Di {
-                                        width: size[0],
-                                        height: size[1],
+                                        width: px[2],
+                                        height: px[3],
                                     },
                                 },
                                 image_array_index: 0,
@@ -3466,12 +3515,30 @@ impl<'a> Session<'a> {
                             pose: to_xr(math::beside(face, [0.0, up])),
                             size: xr::Extent2Df {
                                 width: wide,
-                                height: wide * tall * size[1] as f32 / size[0] as f32,
+                                height: high,
                             },
                             ..panel
                         }
                     };
-                    wrist = [part(WRIST_RADAR, 0.13, 0.0), part(WRIST_AMMO, 0.08, 0.058)];
+                    let [radar, mut corner] = if drawn {
+                        places
+                    } else {
+                        math::WRIST_PARTS.map(|p| {
+                            let p = math::part_in(p, aspect);
+                            let (at, size) = math::part_of(chain.width, chain.height, p);
+                            [at[0], at[1], size[0], size[1]]
+                        })
+                    };
+                    // (Without stars the gun is higher up: no empty rows between it and the radar.)
+                    if !self.watch.wanted() {
+                        let p = math::WRIST_PARTS[1];
+                        let share = (math::CORNER_LOW - p[1]) / (p[3] - p[1]);
+                        corner[3] = ((corner[3] as f32 * share) as i32).max(1);
+                    }
+                    wrist = [
+                        part(0, radar, WRIST_RADAR_UP, false),
+                        part(1, corner, WRIST_CORNER_UP, true),
+                    ];
                     layers.extend(
                         wrist
                             .iter()

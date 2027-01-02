@@ -341,6 +341,69 @@ float4 without_bar(float4 c, float y) {
     return c;
 }
 
+// (0.5.176) What is shown on the left wrist is left out of the panel. `eye` says what (the bits of
+// `math::OFF_*`): the radar, the corner with the stars, the rounds and the gun, the health. The game moves
+// these things, so where they are is read from its picture. Places here are columns and rows of a 1920 x
+// 1080 interface (measured in the game's own); `fill`: as above.
+float cover(float x, float y) {
+    float v = y / 1080.0;
+    v = v < 0.5 ? v * fill : 1.0 - (1.0 - v) * fill;
+    float a = saturate(src.SampleLevel(smp, float2(x / 1920.0, v), 0).a);
+    return view == 2 ? 1.0 - a : a;
+}
+bool filled(float x, float y) { return cover(x, y) > 0.02; }
+
+// The radar's top with the icons on its edge. The name of a place may be written just over it (rows 772 to
+// 808), which stays.
+float radar_from() {
+    return filled(40.0, 790.0) && filled(90.0, 790.0) ? 809.0 : 790.0;
+}
+
+// The money: two round icons under one another (36 wide, in columns 1853 to 1888, 37 apart), the first from
+// row `y` on. Nothing else there is filled and empty at all these places.
+bool money_at(float y) {
+    if (!filled(1856.0, y + 18.0) || !filled(1886.0, y + 18.0)) return false;
+    bool is = true;
+    [unroll] for (int n = 0; n < 2; n++) {
+        float top = y + 37.0 * n;
+        is = is && filled(1856.0, top + 18.0) && filled(1886.0, top + 18.0)
+            && filled(1870.5, top + 4.0) && filled(1870.5, top + 31.0)
+            && !filled(1854.5, top + 2.0) && !filled(1887.0, top + 2.0)
+            && !filled(1854.5, top + 33.5) && !filled(1887.0, top + 33.5);
+    }
+    return is;
+}
+
+// Where in that corner the money begins, which is not on the wrist: alone, or under the gun, the stars or
+// both (each pushes what follows down). Far below: there is none.
+float money_from() {
+    float at = 1080.0;
+    if (money_at(197.0)) at = 197.0;
+    if (money_at(155.0)) at = 155.0;
+    if (money_at(122.0)) at = 122.0;
+    if (money_at(102.0)) at = 102.0;
+    if (money_at(80.0)) at = 80.0;
+    if (money_at(27.0)) at = 27.0;
+    return at;
+}
+
+// The health's bar is there: its round icon is in rows 23 to 48. Without it the other bars move up, and the
+// first one's is in rows 32 to 57.
+bool health_there() {
+    return filled(44.5, 26.0) && filled(36.0, 35.5) && filled(53.0, 35.5);
+}
+
+bool on_wrist(float2 uv) {
+    uint off = (uint)(eye + 0.5);
+    if (off == 0) return false;
+    float v = uv.y < 0.5 ? uv.y / fill : 1.0 - (1.0 - uv.y) / fill;
+    float2 p = float2(uv.x * 1920.0, v * 1080.0);
+    if ((off & 1) != 0 && p.x < 481.0 && p.y > 789.0) return p.y > radar_from() && radar() > 0.0;
+    if ((off & 2) != 0 && p.x > 1640.0 && p.y < 200.0) return p.y < money_from() - 1.5;
+    if ((off & 4) != 0 && p.x > 28.0 && p.x < 292.0 && p.y > 20.5 && p.y < 50.5) return health_there();
+    return false;
+}
+
 float4 ps_ui(V i) : SV_Target {
     float there = 1.0;
     float behind = 0.0;
@@ -354,6 +417,14 @@ float4 ps_ui(V i) : SV_Target {
     } else if (steps == 3) {
         i.uv = lerp(float2(0.0, depth_used.y - RADAR_OVER * fill), float2(RADAR_WIDE, depth_used.y), i.uv);
         there = radar();
+    } else if (steps == 5 || steps == 6) {
+        // (0.5.176) The wrist's own parts: the radar, the corner without the money.
+        i.uv = lerp(float2(alt, hist), float2(hist_used_x, hist_used_y), i.uv);
+        float v = i.uv.y < 0.5 ? i.uv.y / fill : 1.0 - (1.0 - i.uv.y) / fill;
+        if (steps == 5 && v * 1080.0 < radar_from()) return float4(0.0, 0.0, 0.0, 0.0);
+        if (steps == 6 && v * 1080.0 > money_from() - 1.5) return float4(0.0, 0.0, 0.0, 0.0);
+    } else if (on_wrist(i.uv)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
     if (there <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
     // (0.5.16) The game's centre reticle: a small round hole in the middle of the interface
@@ -705,6 +776,10 @@ pub(crate) struct UiLook {
     pub fades: bool,
     /// (0.5.86) The markers are open: their parts are drawn too, below (`math::markers_at`).
     pub markers: bool,
+    /// (0.5.176) The wrist's parts are drawn too, below (`math::wrist_at`), and what of it is left out of
+    /// the panel (`math::OFF_*`).
+    pub wrist: bool,
+    pub off: u32,
     /// (0.5.95) The camera the interface was drawn for, and the tangents of its view (to a side,
     /// up); None: not known, and the markers behind what is written are not shown.
     pub view: Option<(crate::cam::Cam, (f32, f32))>,
@@ -1648,8 +1723,19 @@ impl Renderer {
         constants[10] = f32::from(u8::from(fades)).to_bits();
         constants[5] = look.brightness.clamp(0.2, 3.0).to_bits();
         constants[6] = look.hide_center.clamp(0.0, 0.2).to_bits();
+        let whole = crate::math::card_part(crate::math::UI_SHAPE);
+        let card = crate::math::card_part(src.shape);
+        let rows = crate::math::markers_rows(src.shape);
+        for (to, v) in constants[8..10].iter_mut().zip(rows) {
+            *to = v.to_bits();
+        }
+        constants[12] = ((card[3] - card[1]) / (whole[3] - whole[1])).to_bits();
+        // (Its parts are below: without room there, all of it stays.)
+        let off = if self.ui_room > 0 { look.off } else { 0 };
+        constants[4] = (off as f32).to_bits();
         let own = [0, 0, t.width as i32, t.height as i32];
         self.fill_part(t, index, &constants, own);
+        constants[4] = 0;
         if self.ui_room == 0 {
             return Ok(());
         }
@@ -1665,17 +1751,21 @@ impl Renderer {
         };
         self.list
             .ClearRenderTargetView(rtv, &[0.0; 4], Some(&[below]));
-        if look.markers {
-            let card = crate::math::card_part(src.shape);
-            let rows = crate::math::markers_rows(src.shape);
-            for (to, v) in constants[8..10].iter_mut().zip(rows) {
-                *to = v.to_bits();
+        if look.wrist {
+            let parts = crate::math::wrist_at(t.width, t.height, src.shape);
+            for (n, (at, part)) in parts.into_iter().zip(crate::math::WRIST_PARTS).enumerate() {
+                let part = crate::math::part_in(part, src.shape);
+                for (to, v) in constants[16..20].iter_mut().zip(part) {
+                    *to = v.to_bits();
+                }
+                constants[3] = n as u32 + 5;
+                self.fill_part(t, index, &constants, at);
             }
+        }
+        if look.markers {
             for (to, v) in constants[16..20].iter_mut().zip(card) {
                 *to = v.to_bits();
             }
-            let whole = crate::math::card_part(crate::math::UI_SHAPE);
-            constants[12] = ((card[3] - card[1]) / (whole[3] - whole[1])).to_bits();
             if let (Some(m), Some((cam, tan))) = (memory, look.view) {
                 let rows = [(0, tan.0), (4, tan.1), (8, 1.0)];
                 for (to, (row, last)) in constants[20..32].chunks_exact_mut(4).zip(rows) {
@@ -2396,6 +2486,8 @@ pub(crate) mod tests {
                     no_bars: bars,
                     fades,
                     markers: false,
+                    wrist: false,
+                    off: 0,
                     view: None,
                 };
                 let stereo = Stereo {
@@ -2552,6 +2644,7 @@ pub(crate) mod tests {
             let mut value = 0;
             let mut view = None;
             let no_bars = std::cell::Cell::new(false);
+            let off = std::cell::Cell::new(0);
             let mut draw = |data: &[u8], markers: bool, view| -> Vec<u8> {
                 let tex = upload(&device, &queue, W as u32, H as u32, rgba, data);
                 let frame = Frame {
@@ -2586,6 +2679,8 @@ pub(crate) mod tests {
                     no_bars: no_bars.get(),
                     fades: false,
                     markers,
+                    wrist: off.get() != 0,
+                    off: off.get(),
                     view,
                 };
                 value += 1;
@@ -2755,6 +2850,85 @@ pub(crate) mod tests {
             assert_eq!(draw(&made(true), false, None)[..W * H * 4], made(true)[..]);
             no_bars.set(false);
 
+            // (0.5.176) Without what is on the wrist: a picture with round icons (36 or 25 wide), bars and boxes
+            // where the game has them, each with its colour.
+            const HEART: [u8; 4] = [240, 170, 190, 255];
+            const ENERGY: [u8; 4] = [110, 230, 210, 255];
+            const MONEY: [u8; 4] = [60, 50, 90, 255];
+            const GUN: [u8; 4] = [90, 90, 120, 255];
+            const MAP: [u8; 4] = [90, 110, 90, 255];
+            const NAME: [u8; 4] = [30, 30, 50, 255];
+            let hud = |health: bool, money: usize, map: bool, name: bool| {
+                let mut p = vec![0u8; W * H * 4];
+                let mut put =
+                    |x0: usize, y0: usize, w: usize, h: usize, round: bool, c: [u8; 4]| {
+                        for (y, x) in (y0..y0 + h).flat_map(|y| (x0..x0 + w).map(move |x| (y, x))) {
+                            let r = w as f32 * 0.5;
+                            let far = (x as f32 + 0.5 - x0 as f32 - r)
+                                .hypot(y as f32 + 0.5 - y0 as f32 - h as f32 * 0.5);
+                            if !round || far < r {
+                                p[(y * W + x) * 4..][..4].copy_from_slice(&c);
+                            }
+                        }
+                    };
+                let first = if health { 53 } else { 32 };
+                for (there, y, c) in [(health, 23, HEART), (true, first, ENERGY)] {
+                    if there {
+                        put(32, y, 26, 26, true, c);
+                        put(62, y + 5, 140, 15, false, c);
+                    }
+                }
+                if money > 100 {
+                    // The rounds and the gun, and lower with the stars over them.
+                    put(1833, 30, 50, 24, false, GUN);
+                    put(1711, money - 52, 177, 44, false, GUN);
+                }
+                for y in [money, money + 37] {
+                    put(1853, y, 36, 36, true, MONEY);
+                    put(1753, y + 5, 90, 25, false, MONEY);
+                }
+                if map {
+                    put(32, 820, 416, 231, false, MAP);
+                    put(460, 900, 15, 15, false, MAP);
+                }
+                if name {
+                    put(32, 772, 302, 36, false, NAME);
+                }
+                p
+            };
+            let has =
+                |p: &[u8], c: [u8; 4]| p[..W * H * 4].chunks_exact(4).filter(|v| *v == c).count();
+            for (health, money, map, name) in [
+                (true, 122, true, true),
+                (false, 197, true, false),
+                (true, 27, false, false),
+                (false, 102, true, false),
+            ] {
+                let p = hud(health, money, map, name);
+                off.set(7);
+                let d = draw(&p, false, None);
+                let what = format!("{health} {money} {map} {name}");
+                assert_eq!(has(&d, HEART), 0, "{what}");
+                assert_eq!(has(&d, GUN), 0, "{what}");
+                assert_eq!(has(&d, MAP), 0, "{what}");
+                for c in [ENERGY, MONEY, NAME] {
+                    assert_eq!(has(&d, c), has(&p, c), "{what} {c:?}");
+                }
+                // On the wrist: the radar whole, the gun whole, and no money.
+                let below = d[W * H * 4..].chunks_exact(4);
+                let count = |c: [u8; 4]| below.clone().filter(|v| *v == c).count();
+                assert!(count(MAP).abs_diff(has(&p, MAP)) < 20, "{what}");
+                assert!(count(GUN).abs_diff(has(&p, GUN)) < 20, "{what}");
+                assert_eq!(count(MONEY), 0, "{what}");
+                // Each alone.
+                off.set(crate::math::OFF_HEALTH);
+                let d = draw(&p, false, None);
+                assert_eq!((has(&d, HEART), has(&d, GUN)), (0, has(&p, GUN)), "{what}");
+                assert_eq!(has(&d, MAP), has(&p, MAP), "{what}");
+                off.set(0);
+                assert_eq!(draw(&p, false, None)[..W * H * 4], p[..], "{what}");
+            }
+
             for e in std::env::var("VR_UI")
                 .into_iter()
                 .flat_map(|d| std::fs::read_dir(d).unwrap())
@@ -2762,7 +2936,11 @@ pub(crate) mod tests {
                 let path = e.unwrap().path();
                 if path.extension().is_some_and(|x| x == "rgba") {
                     let data = std::fs::read(&path).unwrap();
-                    std::fs::write(path.with_extension("parts"), draw(&data, true, None)).unwrap();
+                    // (`VR_OFF`: closed, without what is on the wrist.)
+                    let apart = std::env::var("VR_OFF").ok().and_then(|v| v.parse().ok());
+                    off.set(apart.unwrap_or(0));
+                    let p = draw(&data, apart.is_none(), None);
+                    std::fs::write(path.with_extension("parts"), p).unwrap();
                 }
             }
         }

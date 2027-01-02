@@ -296,6 +296,8 @@ static HUD: &[Item] = &[
 
 /// What tells you things without the panel (0.9.258).
 static TELLING: &[Item] = &[
+    flag("Only on the wrist", "ui_wrist_only", H, true,
+        "What your wrist shows (radar, stars, ammo, health) is left out of the panel. The rest stays there."),
     flag("Watch on wrist", "ui_watch", H, true,
         "On that same wrist, a watch with the game's hour, your health (outer ring), your armour (blue ring) and your wanted stars."),
     flag("Police alert", "police_alert", H, true,
