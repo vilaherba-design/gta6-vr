@@ -71,6 +71,7 @@ extern crate alloc;
 
 mod action;
 mod adjust;
+mod airfire;
 mod arsenal;
 mod barrels;
 mod blade;
@@ -4396,6 +4397,15 @@ impl Frame {
         let own = self.car_hands(now_us, t);
         let eased = self.car_ease.step(own, now_us);
         let mine = own != [carhands::Whose::Game; 2];
+        // Before the pause below: in a fall the arms may be the game's.
+        let pulled = self.hands.read(now_us / 1000).map_or(0.0, |h| {
+            h.buttons
+                .iter()
+                .flatten()
+                .fold(0.0_f32, |most, b| most.max(b.trigger))
+        });
+        // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped right now.
+        unsafe { airfire::frame(now_us, t.ped, t.on_foot && t.armed, pulled) };
         // Before the pause below: who swims flat counts as fallen there.
         if swim::on() && pedask::SWIMMING.yes(now_us) {
             let hands = self.hands.read(now_us / 1000);
@@ -7027,6 +7037,8 @@ fn register(m: &mut Mod) {
     recoil::set_on(bool_setting(m, "recoil_off", true));
     recoil::set_early(bool_setting(m, "shake_early", true));
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
+    airfire::set_on(bool_setting(m, "air_fire", true));
+    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 127.0) as u32);
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
     let fire_rate = bool_setting(m, "fire_rate", true);
     cadence::set_on(fire_rate);
@@ -7251,6 +7263,8 @@ fn register(m: &mut Mod) {
                     unsafe { spread::start() },
                     unsafe { recoil::start() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr air fire: {}", unsafe { airfire::start() });
                 start_dot(g);
                 g.notify("VR: arms test ON")
             }
@@ -7965,6 +7979,7 @@ fn register(m: &mut Mod) {
         sidestep::unload();
         screen::unload();
         spread::unload();
+        airfire::unload();
         recoil::unload();
         lamps::unload();
         menulaser::unload();
@@ -8114,6 +8129,8 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
                     unsafe { spread::start() },
                     unsafe { recoil::start() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr air fire: {}", unsafe { airfire::start() });
                 start_dot(g);
             }
             Err(e) => viper::log!("vr arms: off: {e}"),
@@ -9189,6 +9206,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     let thread = viper_rt::sys::thread_id();
     let gp = gameplay_rotation();
     recoil::tick(now_us, gp.yaw, gp.pitch, pose::shots_mine());
+    airfire::tick(now_us);
     let vehicle = me.vehicle().ok().flatten();
     let cabin = vehicle
         .as_ref()
