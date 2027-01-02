@@ -89,9 +89,10 @@ float3 encode(float3 c) {
     return c;
 }
 
-// (0.5.166) The look (`tone`), on encoded values. Black stays black and white stays white, and every
-// curve only rises, so nothing is cut off: shadows lifted or sunk, an S curve through 0.6 (the
-// game's daylight is bright: about its middle), then the dull colours moved more than the strong ones.
+// (0.5.166) The look (`tone`), on encoded values (not for HDR10 ones). Black stays black, white stays
+// white and a lighter grey is never made the darker one: shadows lifted or sunk, an S curve through
+// 0.6 (the game's daylight is bright: about its middle), then the dull colours moved more than the
+// strong ones (far up, strong colours reach their limit).
 float3 look(float3 c, float2 at) {
     if (!any(tone.xyz)) return c;
     if (src_linear != 0) c = to_srgb(saturate(c));
@@ -921,8 +922,8 @@ pub(crate) fn alt_of(stereo: &Stereo, frame: &Frame, other: Option<&Frame>, i: u
     }
 }
 
-/// (0.5.166) The look of the game's picture, for the shaders (`tone`): read again for each picture, so
-/// that a change is seen at once.
+/// (0.5.166) The look of the game's picture, for the shaders (`tone`): read again for each picture; the
+/// settings file is looked at once a second.
 fn tone(cfg: &crate::config::Config) -> [u32; 4] {
     [cfg.contrast, cfg.colour, cfg.shadows, cfg.sharpen].map(f32::to_bits)
 }
@@ -2554,7 +2555,7 @@ pub(crate) mod tests {
             // Every grey across; the lower half a dull brown.
             let mut data = Vec::new();
             for y in 0..H {
-                for x in 0..W as u8 {
+                for x in 0..=u8::MAX {
                     data.extend(if y < H / 2 {
                         [x, x, x, 255]
                     } else {
