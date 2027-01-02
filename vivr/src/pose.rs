@@ -655,6 +655,8 @@ static MINE_AT: Seq<Kept> = Seq::new(Kept {
 static FOLLOW: AtomicU32 = AtomicU32::new(0);
 /// What the looks have gathered ([`follow_step`]), and the bones found to follow.
 static TRACK: Locked<Track> = Locked::new(Track::NEW);
+/// How the flashlight lies in the hand (tool.rs).
+static TORCH: Locked<crate::tool::Torch> = Locked::new(crate::tool::Torch::NEW);
 static EXTRA: Seq<Extra> = Seq::new(Extra {
     skel: 0,
     bones: 0,
@@ -5409,6 +5411,30 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                     car_wrote(hx, Xform { q, t });
                 }
                 GRIP_SET[k].fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        // (0.9.276) The flashlight stays in the hand as it lies there lowered (tool.rs).
+        if let Some(gr) = grip
+            .as_ref()
+            .filter(|_| k == 1 && wheel.is_none() && crate::tool::is_torch(now))
+            .filter(|g| g.ok[1] != 0 && u32::from(g.bone[1]) < n && u32::from(g.parent[1]) < n)
+        {
+            let (b, pb) = (gr.bone[1], gr.parent[1]);
+            let (hx, cur) = (rd_x(object(arm.hand)), rd_x(object(b)));
+            let back = conj(hx.q);
+            let lies = unit_q(qmul(back, cur.q)).map(|q| (q, rotate(back, cur.t - hx.t)));
+            let kept =
+                lies.and_then(|l| TORCH.with(64, |t| crate::tool::torch(t, now, l)).flatten());
+            if let Some((rel_q, rel_t)) = kept {
+                let (q, t) = (qmul(hx.q, rel_q), hx.t + rotate(hx.q, rel_t));
+                let p = rd_x(object(pb));
+                let lq = unit_q(qmul(conj(p.q), q));
+                if let (Some(q), Some(lq), true) = (unit_q(q), lq, t.is_finite()) {
+                    wr_q(object(b), q);
+                    wr_t(object(b), t);
+                    wr_q(local(b), lq);
+                    wr_t(local(b), rotate(conj(p.q), t - p.t));
+                }
             }
         }
         // The fingers as the controller's trigger, grip and buttons say (fingers.rs).

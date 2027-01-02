@@ -31,6 +31,8 @@ static TOLD: AtomicU32 = AtomicU32::new(0);
 static LINE_US: AtomicU64 = AtomicU64::new(0);
 static LOOKS_US: AtomicU64 = AtomicU64::new(0);
 static BUSY_US: AtomicU64 = AtomicU64::new(0);
+/// When the left trigger was last pulled.
+static PULL_US: AtomicU64 = AtomicU64::new(0);
 
 /// An answer older than this (us) does not count.
 const FRESH_US: u64 = 1_000_000;
@@ -127,6 +129,7 @@ pub fn look(me: &Ped<'_>, weapon: u32, now_us: u64) {
             0
         }
     };
+    tell_turn(now_us);
     HASH.store(tool, Ordering::Relaxed);
     ASKED_US.store(now_us.max(1), Ordering::Relaxed);
 }
@@ -175,6 +178,10 @@ pub fn busy(now_us: u64) -> bool {
 /// For the game's own aim (reload.rs `Menu`): the binoculars raised are a scope.
 pub fn is_optic(now_us: u64) -> bool {
     in_hand(now_us) == Some(Tool::Binoculars)
+}
+
+pub fn is_torch(now_us: u64) -> bool {
+    in_hand(now_us) == Some(Tool::Flashlight)
 }
 
 /// What the controllers say: the triggers, B, and whether the player walks (the left stick pushed and
@@ -260,6 +267,114 @@ impl Line {
         let out = self.step(now_us, rod, p, at);
         say(&LINE_US, out, now_us);
         say(&BUSY_US, out || p.left > LET_GO, now_us);
+        if p.left > LET_GO {
+            PULL_US.store(now_us, Ordering::Relaxed);
+        }
+    }
+}
+
+/// How a thing lies in the hand: its turn and place in the hand's axes.
+pub type Lies = ([f32; 4], Vec3);
+
+/// (0.9.276) The flashlight as it lies in the hand before it is raised. The game raises it turned
+/// round, in a fist at the shoulder; the hand here is the controller's, and the light fell on the
+/// player's own arm (seen in the game with 0.9.274). So it stays as it was. Learnt each time it is
+/// drawn, with the trigger open and the thing still; until then, as it was the last time.
+#[derive(Clone, Copy, Debug)]
+pub struct Torch {
+    kept: Option<Lies>,
+    /// Learnt since it was drawn.
+    learnt: bool,
+    /// What was seen last, and since when it has been so.
+    seen: Option<Lies>,
+    since_us: u64,
+    last_us: u64,
+}
+
+/// The trigger is open for this long (us) before it is learnt: it comes down again meanwhile.
+const LOWERED_US: u64 = 1_000_000;
+/// And still for this long (us): this near to it in turn (the cosine of half of 3 degrees) and place (m).
+const STILL_US: u64 = 300_000;
+const STILL_COS: f32 = 0.99966;
+const STILL_M: f32 = 0.005;
+/// Not asked for this long (us), it was out of the hand.
+const GONE_US: u64 = 1_000_000;
+
+impl Torch {
+    pub const NEW: Torch = Torch {
+        kept: None,
+        learnt: false,
+        seen: None,
+        since_us: 0,
+        last_us: 0,
+    };
+
+    /// Each pose with it in the hand: `lies`, as the game has it; `pull_us`, when the left trigger was
+    /// last pulled. How it is to lie; `None`: as it does.
+    pub fn step(&mut self, now_us: u64, pull_us: u64, lies: Lies) -> Option<Lies> {
+        if now_us.saturating_sub(self.last_us) > GONE_US {
+            *self = Torch {
+                kept: self.kept,
+                since_us: now_us,
+                ..Torch::NEW
+            };
+        }
+        self.last_us = now_us;
+        let finite = lies.0.iter().all(|v| v.is_finite()) && lies.1.is_finite();
+        if !finite {
+            return self.kept;
+        }
+        if !self.seen.is_some_and(|s| same(s, lies)) {
+            self.seen = Some(lies);
+            self.since_us = now_us;
+        }
+        // (The pull may be of a clock read a moment later than this one.)
+        let lowered = now_us.saturating_sub(pull_us) > LOWERED_US && pull_us <= now_us;
+        if !self.learnt && lowered && now_us.saturating_sub(self.since_us) > STILL_US {
+            self.kept = Some(lies);
+            self.learnt = true;
+        }
+        self.kept
+    }
+}
+
+/// The cosine of half the turn between two.
+fn alike(a: [f32; 4], b: [f32; 4]) -> f32 {
+    a.iter().zip(&b).map(|(x, y)| x * y).sum::<f32>().abs()
+}
+
+fn same(a: Lies, b: Lies) -> bool {
+    alike(a.0, b.0) > STILL_COS && (a.1 - b.1).length() < STILL_M
+}
+
+/// How far (degrees, and one more; 0: not kept) the game has it turned from how it is kept, the most
+/// since the log last said so.
+static TURNED_DEG: AtomicU32 = AtomicU32::new(0);
+
+/// [`Torch::step`] for the pose.
+pub fn torch(torch: &mut Torch, now_us: u64, lies: Lies) -> Option<Lies> {
+    let kept = torch.step(now_us, PULL_US.load(Ordering::Relaxed), lies)?;
+    let deg = 2.0 * libm::acosf(alike(kept.0, lies.0).min(1.0)).to_degrees();
+    if deg.is_finite() {
+        TURNED_DEG.fetch_max(deg as u32 + 1, Ordering::Relaxed);
+    }
+    Some(kept)
+}
+
+/// Said this many times at the most.
+const TURN_LINES: u32 = 12;
+
+/// On the home thread: the log of it, once for each time it is raised.
+fn tell_turn(now_us: u64) {
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let pull = PULL_US.load(Ordering::Relaxed);
+    if now_us.saturating_sub(pull) < LOWERED_US || SAID.swap(pull, Ordering::Relaxed) == pull {
+        return;
+    }
+    let deg = TURNED_DEG.swap(0, Ordering::Relaxed);
+    if deg > 0 && LINES.fetch_add(1, Ordering::Relaxed) < TURN_LINES {
+        viper::log!("vr tool: raised, the game turned the flashlight {} degrees in the hand: kept as it was", deg - 1);
     }
 }
 
@@ -469,6 +584,35 @@ mod tests {
         // By the hand, with room to move once there.
         assert!(!step(&mut o, 0.0, Some(0.25)) && step(&mut o, 0.0, Some(0.15)));
         assert!(step(&mut o, 0.0, Some(0.25)) && !step(&mut o, 0.0, Some(0.30)));
+    }
+
+    #[test]
+    fn the_flashlight_raised_lies_as_it_did_before() {
+        let low = ([0.0, 0.0, 0.0, 1.0], Vec3::new(0.05, 0.02, 0.0));
+        let high = ([1.0, 0.0, 0.0, 0.0], Vec3::new(0.05, -0.02, 0.0));
+        let mut t = Torch::NEW;
+        let mut now = 5_000_000;
+        let mut hold = |t: &mut Torch, lies: Lies, pulled: bool, ms: u64| {
+            let pull = now;
+            let mut out = None;
+            for _ in 0..ms / 20 {
+                now += 20_000;
+                out = t.step(now, if pulled { now } else { pull.min(1) }, lies);
+            }
+            out
+        };
+        // Drawn already raised: not known yet.
+        assert_eq!(hold(&mut t, high, true, 2000), None);
+        // Lowered and still, it is learnt; raised, it stays so.
+        assert_eq!(hold(&mut t, low, false, 1500), Some(low));
+        assert_eq!(hold(&mut t, high, true, 1500), Some(low));
+        assert_eq!(hold(&mut t, high, false, 1500), Some(low));
+        // Out of the hand and back, raised: as the last time.
+        let back = 60_000_000;
+        assert_eq!(t.step(back, back, high), Some(low));
+        // A value that is no number is not kept.
+        let bad = ([f32::NAN; 4], low.1);
+        assert_eq!(Torch::NEW.step(back, 1, bad), None);
     }
 
     #[test]
