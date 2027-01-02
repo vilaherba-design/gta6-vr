@@ -333,6 +333,7 @@ chooses by hand).
 | VR on | VR on / off |
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D |
+| Picture > Look | Contrast, colour, shadows and sharpening |
 | HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
 | Controllers | Vibration (and each gun its own), stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |

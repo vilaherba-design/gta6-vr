@@ -31,16 +31,12 @@ const SHADER: &str = r#"
 // (0.5.18) Settings put in front as #defines too (ideas from larp-vr's vrstereo.hlsl, GPL-3.0,
 // github.com/egaliTechnology/larp-vr, crates/larp-gpu/src/vr/vrstereo.hlsl, v0.9.8):
 // DEPTH_NEAREST (`stereo_depth_nearest`): the nearest depth of the 2 x 2 around each point;
-// FINE_FILTER (`fine_filter`): Catmull-Rom, or the footprint averaged when made smaller;
-// SHARPEN (`sharpen`): CAS sharpening, 0 off to 1.
+// FINE_FILTER (`fine_filter`): Catmull-Rom, or the footprint averaged when made smaller.
 #ifndef DEPTH_NEAREST
 #define DEPTH_NEAREST 0
 #endif
 #ifndef FINE_FILTER
 #define FINE_FILTER 0
-#endif
-#ifndef SHARPEN
-#define SHARPEN 0.0
 #endif
 Texture2D src : register(t0);
 Texture2D<float> dep : register(t1);
@@ -59,6 +55,9 @@ cbuffer C : register(b0) {
     // (0.5.95) For the markers: the camera the interface was drawn for (world, Z up). `cam_right.w`,
     // `cam_forward.w`: the view's tangents to a side and up; `cam_up.w`: there is a memory (t2).
     float4 cam_right; float4 cam_forward; float4 cam_up;
+    // (0.5.166) The look of the game's picture: contrast, colour, shadows (`look`) and the CAS
+    // sharpening (`sharpen`, 0 off to 1). All 0: the picture as the game made it.
+    float4 tone;
 };
 
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -88,6 +87,24 @@ float3 encode(float3 c) {
     if (src_linear != 0 && dst_srgb == 0) c = to_srgb(c);
     if (src_linear == 0 && dst_srgb != 0) c = to_linear(c);
     return c;
+}
+
+// (0.5.166) The look (`tone`), on encoded values. Black stays black and white stays white, and every
+// curve only rises, so nothing is cut off: shadows lifted or sunk, an S curve through 0.6 (the
+// game's daylight is bright: about its middle), then the dull colours moved more than the strong ones.
+float3 look(float3 c, float2 at) {
+    if (!any(tone.xyz)) return c;
+    if (src_linear != 0) c = to_srgb(saturate(c));
+    c = saturate(c);
+    c += tone.z * c * (1.0 - c) * (1.0 - c);
+    c += tone.x * c * (1.0 - c) * (c - 0.6) * (5.0 / 3.0);
+    float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float vivid = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    c = lerp(grey.xxx, c, 1.0 + (tone.y > 0.0 ? tone.y * (1.0 - vivid) : tone.y));
+    // Half a step of 8 bits of noise (interleaved gradient noise), or skies would show bands.
+    c += (frac(52.9829189 * frac(dot(at, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    c = saturate(c);
+    return src_linear != 0 ? to_linear(c) : c;
 }
 
 // (0.5.17) 1 inside, falling to 0 at the picture's edges (idea from larp-vr's window edge fade).
@@ -147,7 +164,7 @@ float3 fine(Texture2D t, float2 uv, float2 px) {
 
 // (0.5.18) CAS sharpening of `c` (read at `uv`) from its 4 neighbours a pixel (or a footprint) away.
 float3 sharpen(Texture2D t, float2 uv, float2 px, float3 c) {
-    if (SHARPEN <= 0.0) return c;
+    if (tone.w <= 0.0) return c;
     float w, h;
     t.GetDimensions(w, h);
     float2 st = max(1.0 / float2(w, h), px);
@@ -158,7 +175,7 @@ float3 sharpen(Texture2D t, float2 uv, float2 px, float3 c) {
     float3 mn = min(c, min(min(nn, so), min(we, ea)));
     float3 mx = max(c, max(max(nn, so), max(we, ea)));
     float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1e-5)));
-    float3 wgt = amp * (-1.0 / lerp(8.0, 5.0, saturate(SHARPEN)));
+    float3 wgt = amp * (-1.0 / lerp(8.0, 5.0, saturate(tone.w)));
     return saturate((c + (nn + so + we + ea) * wgt) / (1.0 + 4.0 * wgt));
 }
 
@@ -169,7 +186,7 @@ float3 fine_sharp(Texture2D t, float2 uv, float2 px) {
 float4 ps(V i) : SV_Target {
     float2 px = abs(float2(ddx(i.uv.x), ddy(i.uv.y)));
     float3 c = fine_sharp(src, i.uv, px);
-    return float4(encode(c) * edge_fade(i.uv), 1.0);
+    return float4(encode(look(c, i.pos.xy)) * edge_fade(i.uv), 1.0);
 }
 
 // The game's interface for its panel: alpha kept. c.alpha mode (`view`): 0 the colour is already
@@ -449,13 +466,13 @@ float4 ps_stereo(V i) : SV_Target {
                 if (keep < 1.0) o = lerp(fine_sharp(src, i.uv, px), o, keep);
             }
         }
-        return float4(encode(saturate(o)) * edge_fade(i.uv), 1.0);
+        return float4(encode(look(saturate(o), i.pos.xy)) * edge_fade(i.uv), 1.0);
     }
     if (alt == 1.0 || alt == 3.0) {
         // Drawn from this eye (3: its own last picture, pure alternate eyes): nothing to move,
         // no gap.
         float3 o = alt == 3.0 ? fine_sharp(hsrc, i.uv, px) : fine_sharp(src, i.uv, px);
-        o = encode(saturate(o));
+        o = encode(look(saturate(o), i.pos.xy));
         if (view == 1) {
             float g = shift_at(u, v) / max(max_shift, 1e-6);
             o = float3(g, g, g);
@@ -531,7 +548,7 @@ float4 ps_stereo(V i) : SV_Target {
         }
         if (n > 0.0) c = sum / n;
     }
-    c = encode(c);
+    c = encode(look(c, i.pos.xy));
     if (view == 1) {
         // The depth as the eye would use it: white near, black far.
         float g = shift_at(u, v) / max(max_shift, 1e-6);
@@ -785,7 +802,9 @@ pub(crate) unsafe fn serialize_root(
 }
 
 /// 32-bit values of the shaders' constants.
-const CONSTANTS: usize = 32;
+const CONSTANTS: usize = 36;
+/// Where the look starts in them (`tone` in the shader).
+const TONE: usize = 32;
 
 unsafe fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, String> {
     // The game's picture (t0) and its depth (t1); this eye's own last picture (t2) and its depth (t3).
@@ -902,6 +921,12 @@ pub(crate) fn alt_of(stereo: &Stereo, frame: &Frame, other: Option<&Frame>, i: u
     }
 }
 
+/// (0.5.166) The look of the game's picture, for the shaders (`tone`): read again for each picture, so
+/// that a change is seen at once.
+fn tone(cfg: &crate::config::Config) -> [u32; 4] {
+    [cfg.contrast, cfg.colour, cfg.shadows, cfg.sharpen].map(f32::to_bits)
+}
+
 /// The shader constants of one eye's picture (`eye`: -1 left, +1 right).
 fn stereo_constants(
     frame: &Frame,
@@ -1002,11 +1027,10 @@ impl Renderer {
         // (0.5.17) The edge fade goes in as a #define (the shaders are made once a session).
         let cfg = crate::config::get();
         let source = format!(
-            "#define EDGE_FADE {:.4}\n#define DEPTH_NEAREST {}\n#define FINE_FILTER {}\n#define SHARPEN {:.4}\n#define RADAR_WIDE {:.4}\n#define RADAR_OVER {:.4}\n{SHADER}",
+            "#define EDGE_FADE {:.4}\n#define DEPTH_NEAREST {}\n#define FINE_FILTER {}\n#define RADAR_WIDE {:.4}\n#define RADAR_OVER {:.4}\n{SHADER}",
             cfg.edge_fade,
             u32::from(cfg.stereo_depth_nearest),
             u32::from(cfg.fine_filter),
-            cfg.sharpen,
             crate::math::RADAR_WIDE,
             crate::math::RADAR_OVER
         );
@@ -1509,6 +1533,7 @@ impl Renderer {
         let mut constants = [0u32; CONSTANTS];
         constants[0] = u32::from(is_linear_source(frame.format));
         constants[1] = u32::from(is_srgb_target(t.format));
+        constants[TONE..].copy_from_slice(&tone(&crate::config::get()));
         self.fill(t, index, &constants);
         Ok(())
     }
@@ -1765,6 +1790,7 @@ impl Renderer {
             ptr: self.srv_heap.GetGPUDescriptorHandleForHeapStart().ptr
                 + ((a * VIEWS + k) * self.srv_size) as u64,
         };
+        let tone = tone(&crate::config::get());
         for (i, t) in eyes.iter().enumerate() {
             self.list.SetPipelineState(&t.pso);
             let alt = match &warped {
@@ -1779,7 +1805,7 @@ impl Renderer {
                     alt_of(stereo, frame, other, i)
                 }
             };
-            let constants = stereo_constants(
+            let mut constants = stereo_constants(
                 frame,
                 t.format,
                 (t.width, t.height),
@@ -1787,6 +1813,7 @@ impl Renderer {
                 if i == 0 { -1.0 } else { 1.0 },
                 alt,
             );
+            constants[TONE..].copy_from_slice(&tone);
             self.fill(t, indices[i], &constants);
         }
         Ok(())
@@ -2481,6 +2508,147 @@ pub(crate) mod tests {
             for eye in &gone[..2] {
                 assert!(close(*eye, [0, 0, 0, 255]), "{gone:?}");
             }
+        }
+    }
+
+    /// (0.5.166) The look (`contrast`, `colour`, `shadows`): at 0 the game's picture as it is; else
+    /// black and white stay, the greys go only up, and a grey has no colour put on it.
+    #[test]
+    fn the_look_keeps_black_and_white() {
+        const W: u32 = 256;
+        const H: u32 = 8;
+        let _turn = one_software_device();
+        // SAFETY: Direct3D 12 calls on objects made here.
+        unsafe {
+            LoadLibraryW(w!("d3d12.dll")).unwrap();
+            let factory: windows::Win32::Graphics::Dxgi::IDXGIFactory4 =
+                windows::Win32::Graphics::Dxgi::CreateDXGIFactory1().unwrap();
+            let adapter: windows::Win32::Graphics::Dxgi::IDXGIAdapter =
+                factory.EnumWarpAdapter().unwrap();
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(
+                &adapter,
+                windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0,
+                &mut device,
+            )
+            .unwrap();
+            let device = device.unwrap();
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())
+                .unwrap();
+            let rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+            let mut renderer = Renderer::new(&device).unwrap();
+            let target = || {
+                committed(
+                    &device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &tex_desc(W, H, rgba, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                )
+            };
+            let (left, right) = (target(), target());
+            renderer
+                .set_eye_targets([&[left.as_raw()], &[right.as_raw()]], rgba, W, H)
+                .unwrap();
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            // Every grey across; the lower half a dull brown.
+            let mut data = Vec::new();
+            for y in 0..H {
+                for x in 0..W as u8 {
+                    data.extend(if y < H / 2 {
+                        [x, x, x, 255]
+                    } else {
+                        [130, 110, 90, 255]
+                    });
+                }
+            }
+            let frame = Frame {
+                tex: upload(&device, &queue, W, H, rgba, &data),
+                slot: 0,
+                fence_value: 0,
+                serial: 1,
+                width: W,
+                height: H,
+                format: rgba,
+                head_driven: true,
+                pose_seq: 0,
+                ui: None,
+                fov_deg: 99.0,
+                depth: None,
+                eye: 0,
+                stamp: 0,
+                cam: None,
+                aspect: 1.411,
+                shift: [0.0; 2],
+            };
+            let stereo = Stereo {
+                k: 0.0,
+                max_shift: 0.0,
+                steps: 1,
+                inverted: true,
+                show_depth: false,
+                bars: 0.0,
+                fill: 0.0,
+                fill_margin_px: 0.0,
+                fill_blur_px: 0.0,
+                alternate: false,
+                pure: false,
+                aim: 0.0,
+                afw_baseline: 0.0,
+                blurred: false,
+            };
+            let mut value = 0;
+            // The greys (red, green and blue apart) and the brown, in both eyes alike.
+            let mut draw = |contrast: f32, colour: f32, shadows: f32| {
+                crate::config::update(|c| {
+                    (c.contrast, c.colour, c.shadows, c.sharpen) = (contrast, colour, shadows, 0.0)
+                });
+                value += 1;
+                assert!(renderer.ready());
+                renderer
+                    .draw_stereo([0, 0], &frame, None, &stereo, None, &fence, value)
+                    .unwrap();
+                assert!(renderer.wait_idle(20_000));
+                let of = |t| download(&device, &queue, t, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                let p = of(&left);
+                assert!(p == of(&right));
+                let at = |x: u32, y: u32| {
+                    let i = ((y * W + x) * 4) as usize;
+                    [p[i], p[i + 1], p[i + 2]].map(i32::from)
+                };
+                let greys: Vec<[i32; 3]> = (0..W).map(|x| at(x, 2)).collect();
+                (greys, at(128, H - 2))
+            };
+            let same = draw(0.0, 0.0, 0.0);
+            assert!(same.0.iter().enumerate().all(|(x, g)| *g == [x as i32; 3]));
+            assert_eq!(same.1, [130, 110, 90]);
+            for (contrast, colour, shadows) in [
+                (0.35, 0.2, 0.0),
+                (1.0, 1.0, -0.5),
+                (-0.5, -1.0, 1.0),
+                (1.0, 0.0, 1.0),
+            ] {
+                let (greys, _) = draw(contrast, colour, shadows);
+                assert!(greys[0][0] <= 1 && greys[255][0] >= 254, "{greys:?}");
+                for g in greys.windows(2) {
+                    assert!(g[1][0] >= g[0][0] - 1, "{greys:?}");
+                    assert!(g[0].iter().all(|v| v.abs_diff(g[0][0]) <= 1), "{greys:?}");
+                }
+            }
+            let (greys, brown) = draw(0.5, 0.0, 0.0);
+            assert!(greys[50][0] < 45 && greys[210][0] > 212, "{greys:?}");
+            assert!(brown[0] - brown[2] > 40, "{brown:?}");
+            let (_, vivid) = draw(0.0, 0.5, 0.0);
+            assert!(vivid[0] - vivid[2] > 50, "{vivid:?}");
+            let (_, grey) = draw(0.0, -1.0, 0.0);
+            assert!(grey[0].abs_diff(grey[2]) <= 1, "{grey:?}");
+            let (lifted, _) = draw(0.0, 0.0, 0.5);
+            assert!(lifted[40][0] > 50 && lifted[240][0] < 243, "{lifted:?}");
+            crate::config::update(|c| {
+                let d = crate::config::Config::DEFAULT;
+                (c.contrast, c.colour, c.shadows, c.sharpen) =
+                    (d.contrast, d.colour, d.shadows, d.sharpen)
+            });
         }
     }
 

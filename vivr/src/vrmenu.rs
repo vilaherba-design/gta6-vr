@@ -164,6 +164,8 @@ const fn act(label: &'static str, a: Act, desc: &'static str) -> Item {
 
 /// The page of the weapon in the hand.
 const PAGE_ADJUST: u8 = 8;
+/// The look of the picture.
+const PAGE_LOOK: u8 = 11;
 
 const H: Src = Src::Host;
 const M: Src = Src::Mod;
@@ -260,6 +262,47 @@ static PICTURE: &[Item] = &[
     num("Screen width", "screen_width", H, (0.5, 20.0, 0.1, 1), "m", 3.2, "The width of the flat screen."),
     flag("Scenes in 3D", "scenes_3d", M, true,
         "You are inside the game's cutscenes and look round with your head. Off: the flat screen."),
+    page("Look", PAGE_LOOK, "Contrast, colour, shadows and sharpening. You see each change at once."),
+];
+
+/// The look of the game's picture in the headset (the host's render.rs, `look`).
+static LOOK: &[Item] = &[
+    num(
+        "Contrast",
+        "contrast",
+        H,
+        (-0.5, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More makes dark things darker and light ones lighter. 0: as the game draws it.",
+    ),
+    num(
+        "Colour",
+        "colour",
+        H,
+        (-1.0, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More makes colours stronger, the dull ones most. 0: as the game draws it.",
+    ),
+    num(
+        "Shadows",
+        "shadows",
+        H,
+        (-0.5, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More lets you see better in the dark; less makes it deeper. 0: as the game draws it.",
+    ),
+    num(
+        "Sharpening",
+        "sharpen",
+        H,
+        (0.0, 1.0, 0.05, 2),
+        "",
+        0.3,
+        "More looks crisper; too much draws hard edges and makes leaves and wires shimmer.",
+    ),
 ];
 
 static HUD: &[Item] = &[
@@ -502,6 +545,7 @@ fn page_items(n: u8) -> &'static [Item] {
         8 => ADJUST,
         9 => HOLDING,
         10 => TESTING,
+        PAGE_LOOK => LOOK,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -522,6 +566,7 @@ fn page_title(n: u8) -> &'static str {
         8 => "Weapon in hand",
         9 => "Holding them",
         10 => "Being tested",
+        PAGE_LOOK => "Look",
         _ => "VR",
     }
 }
@@ -2269,7 +2314,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..11 {
+        for p in 0..=PAGE_LOOK {
             let items = page_items(p);
             // (All of them at once at the smallest size; larger, the page scrolls.)
             assert!(items.len() <= visible_rows(1.0), "page {p}");

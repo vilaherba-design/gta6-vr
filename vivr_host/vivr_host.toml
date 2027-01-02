@@ -144,6 +144,14 @@ own_other_eye = false
 # Reads the picture with a finer filter (Catmull-Rom): when it is resized for the headset, and with
 # own_other_eye also what comes from the eye's last picture (hands, gun, the car's inside: sharper).
 fine_filter = true
+# The look of the game's picture in the headset (VR menu > Picture > Look), seen at once. 0: as the game
+# draws it. Contrast (-0.5 to 1), stronger colours (-1 to 1, the dull ones most) and lighter shadows (-0.5
+# to 1). The HUD and the menus on their panel keep their own colours.
+contrast = 0
+colour = 0
+shadows = 0
+# Sharpening, 0 to 1. Too much draws hard edges and makes leaves and wires shimmer.
+sharpen = 0.3
 # With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
 # PDAFWPlugin.dll beside this file (not included: it is not ours).
 puredark = false
@@ -156,6 +164,9 @@ puredark_near_fix = true
 
 # Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
 fps_lock = "off"
+# false = the runtime (VODKA, vodka-continued) does not pace the game's pictures by itself: that is for a
+# monitor, and in the headset each one may only get there later. Read only when the game starts.
+engine_pacing = true
 
 # Only to force an OpenXR runtime other than the one active in Windows:
 # runtime_json = "C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"

@@ -204,6 +204,7 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | VR encendida | Activar o apagar la VR |
 | Recentrar | Recentrar la vista, como Num 5 |
 | Imagen | Campo de visión, tamaño de imagen, 3D y pantalla plana |
+| Imagen > Aspecto | Contraste, color, sombras y nitidez |
 | HUD | Tamaño de este menú, panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
 | Mandos | Vibración (y propia de cada arma), zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
 | Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
