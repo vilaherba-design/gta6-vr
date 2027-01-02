@@ -718,6 +718,67 @@ float stirs(int2 p, float z) {
     return alike >= 3 ? 0 : by;
 }
 
+// The frame's colour at a place between its pixels.
+float3 frame_mid(float2 p) {
+    p = clamp(p, 0, float2(size) - 1);
+    return color.SampleLevel(edge, (p + float2(0.5 + bar, 0.5)) / float2(full, size.y), 0).rgb;
+}
+
+// (0.5.182) The soft edge of a thing that goes by, a car: this eye's last picture has it mixed with what was
+// behind it then, a thread of another colour round all of it in every second picture. So the frame's own edge,
+// where the thing is for this eye, with what is behind it here in place of what is behind it there.
+// `s`: the frame's point; rgb, and how much of it to take (a: 0 where hardly anything went on behind it).
+float4 edge_now(int2 p, int2 s, float z, float2 m) {
+    static const int2 RING[8] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, -1), int2(1, -1), int2(-1, 1)};
+    float unit = max(1, float(size.x) / 3840);
+    int reach = int(round(4 * unit));
+    float2 to = 0;
+    [loop] for (int i = 0; i < 8; i++) {
+        float there = guide.Load(int3(inside(s + RING[i] * (i < 4 ? reach : reach * 3 / 4)), 0));
+        if (there < z * 0.95 - 1e-5) to += normalize(float2(RING[i]));
+    }
+    if (dot(to, to) < 0.01) return 0;
+    to = normalize(to);
+    int2 out_s = inside(s + int2(round(to * reach)));
+    float out_z = guide.Load(int3(out_s, 0));
+    if (out_z >= z * 0.95 - 1e-5) return 0;
+    float2 behind = way.Load(int3(out_s, 0));
+    // (Only beside what moves by itself: what stands still is as good from this eye's last picture.)
+    float by_itself = max(length(m - with_head(float2(p), z)), length(behind - with_head(float2(float(out_s.x) + over(out_z), out_s.y), out_z)));
+    float weight = smoothstep(1, 2.5, min(by_itself, length(m - behind)) / unit);
+    [branch] if (weight <= 0) return 0;
+    // What is inside of it: as far in as it goes on.
+    float in_by = 0;
+    [loop] for (int k = 3; k >= 1 && in_by == 0; k--) {
+        float in_z = guide.Load(int3(inside(s - int2(round(to * k * unit))), 0));
+        if (in_z >= z * 0.95 && in_z <= z * 1.05 + 1e-5) in_by = k * unit;
+    }
+    if (in_by == 0) return 0;
+    float2 at = float2(float(p.x) - over(z), p.y);
+    float3 here = frame_mid(at), within = frame_mid(at - to * in_by), beyond = frame_mid(at + to * reach);
+    float3 by = within - beyond;
+    float covered = saturate(dot(here - beyond, by) / max(dot(by, by), 1e-4));
+    // (A grey car on a grey road: their colours do not tell which of them this is. The depth does.)
+    float solid = guide.Load(int3(s, 0)) >= z * 0.95 ? 1 : 0;
+    covered = lerp(solid, covered, smoothstep(0.05, 0.15, length(by)));
+    // What is behind it for this eye: where it landed, or as this eye had it; else as in the frame.
+    float3 behind_it = beyond;
+    int2 c = p;
+    float cz = -1;
+    [loop] for (int n = 1; n <= reach + 1 && !(cz >= 0 && cz < z * 0.95); n++) {
+        c = inside(p + int2(round(to * n)));
+        cz = made_z(c);
+    }
+    [branch] if (cz >= 0 && cz < z * 0.95) behind_it = frame_at(c);
+    else {
+        float2 q = float2(c) + behind;
+        if (in_old(q) && old_wide(q).y <= max(out_z * 1.06 + 1e-5, (out_z + z) * 0.5)) behind_it = old_at(q);
+    }
+    // (What is neither, a car's dark trim, stays; a little of it is only what is behind, that is not plain.)
+    float neither = smoothstep(0.3, 0.6, length(here - lerp(beyond, within, covered)) / (length(by) + 0.02));
+    return float4(lerp(lerp(behind_it, within, covered), here, neither), weight);
+}
+
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
 // something did are not slowed down by what only the others need. (The whole of it in the pass itself,
 // not in a function they share: the Windows compiler loses a `return` out of two loops there.)
@@ -754,6 +815,45 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             else other_x = away;
         }
         far_z = far_x >= 0 ? made_z(int2(far_x, p.y)) : 0;
+    // (0.5.182) Just above or below a thing's edge (a car's roof): a row or two of what is behind it is left
+    // out (step 2), all along it, and what is at the far ends of that row says nothing of it. What is behind is
+    // in the next row: as it moved, if this eye saw it, or as it is there.
+#ifdef HOLES
+    int2 next = -1;
+    float next_z = -1, thing_z = -1;
+    int rows = max(3, 3 * int(size.x) / 3840);
+    bool wide_gap = toward < 0 || away < 0 || abs(toward - away) * 160 > width;
+    [loop] for (int g = 1; wide_gap && g <= rows && next.x < 0; g++) {
+        [loop] for (int side = -1; side <= 1; side += 2) {
+            int2 c = int2(p.x, p.y + side * g);
+            if (c.y < 0 || c.y >= int(size.y)) continue;
+            float cz = made_z(c);
+            if (cz < 0) continue;
+            float oz = -1;
+            int2 thing = c;
+            [loop] for (int h = 1; h <= rows && oz < 0; h++) {
+                thing = inside(int2(p.x, p.y - side * h));
+                oz = made_z(thing);
+            }
+            if (next.x >= 0 || oz <= cz * 1.05 + 1e-5 || oz >= near_plane / 1.5) continue;
+            // (What stands still: this eye had it all, edge and what is behind.)
+            float2 goes = moved(c), thing_goes = moved(thing);
+            float by_itself = max(length(goes - with_head(float2(c), cz)), length(thing_goes - with_head(float2(thing), oz)));
+            if (min(by_itself, length(goes - thing_goes)) * 3840 < 1.5 * float(size.x)) continue;
+            // (From a little farther on: just beside the edge its colour and its way can be the near thing's.)
+            int2 on = inside(c + int2(0, side * 2));
+            next = abs(made_z(on) - cz) < 0.05 * cz + 1e-5 ? on : c;
+            next_z = cz;
+            thing_z = oz;
+        }
+    }
+    [branch] if (next.x >= 0) {
+        float2 o = pf + moved(next);
+        if (in_old(o) && old_wide(o).y <= max(next_z * 1.06 + 1e-5, (next_z + thing_z) * 0.5)) result[p] = show(old_sharp(o), float3(0.5, 0, 0));
+        else result[p] = show(frame_at(next), float3(1, 0, 0));
+        return;
+    }
+#endif
         // A crack in one thing: what is at both sides of it (below, if it is not a near thing's side).
         crack = other_x >= 0 && abs(toward - away) <= 4
              && abs(made_z(int2(other_x, p.y)) - far_z) <= 0.1 * far_z + 1e-5;
@@ -1318,6 +1418,16 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                     least_of -= still;
                     most_of += still;
                 }
+#ifndef HOLES
+                float4 now = 0;
+                [branch] if (z < near_plane / 1.5) now = edge_now(p, int2(s, p.y), z, m);
+                // (Not the hand nor what it holds: what is behind them is somewhere else for each eye.)
+                [branch] if (now.a > 0) {
+                    float3 was = now.a < 1 ? clamp(old_sharp(q), least_of, most_of) : 0;
+                    result[p] = show(lerp(was, now.rgb, now.a), float3(1, 0.5, 0));
+                    return;
+                }
+#endif
                 result[p] = show(old_sharp(q), float3(1, 0, 1));
                 return;
             }
