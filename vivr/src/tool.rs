@@ -1,4 +1,4 @@
-//! Things in the hand that are no weapon (`hand_tools`, 0.9.268): the binoculars, the fishing rod, the
+//! Things in the hand that are no weapon (`hand_tools`, 0.9.269): the binoculars, the fishing rod, the
 //! flashlight. The game answers that the player is not armed with them, and this mod took the hands
 //! for empty: the triggers made fists and the game never saw them, so nothing could be raised, cast
 //! or lit. Here: which one is in the hand, the line in the water, and what is seen in the binoculars.

@@ -1555,7 +1555,7 @@ mod game {
             let carried = unsafe { carried(h, ped, now_us, g) };
             h.slots = assign(&carried, h.slots);
             FILLED.store(mask(h.slots), Ordering::Relaxed);
-            // (0.9.268) The binoculars, the rod or the flashlight go away as a weapon does.
+            // (0.9.269) The binoculars, the rod or the flashlight go away as a weapon does.
             let in_hand = me
                 .weapon_in_hand()
                 .ok()

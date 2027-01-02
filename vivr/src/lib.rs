@@ -1051,7 +1051,7 @@ impl GameLink {
             }
             | if on_foot && blade { GAME_BLADE } else { 0 }
             | if phone { GAME_PHONE } else { 0 }
-            // (0.9.268) Without the phone: fishing, and with GAME_USING it says so; or at the binoculars,
+            // (0.9.269) Without the phone: fishing, and with GAME_USING it says so; or at the binoculars,
             // where the right stick is their zoom. The host keeps the right grip, closed on them.
             | if on_foot
                 && (phone && pedask::HELD_UP.just_no()
@@ -1067,7 +1067,7 @@ impl GameLink {
             } else {
                 0
             }
-            // (0.9.268) Fishing, the sticks and buttons are the game's (tool.rs).
+            // (0.9.269) Fishing, the sticks and buttons are the game's (tool.rs).
             | if on_foot
                 && (pedask::ROAMING.no(now_us)
                     || pedask::LADDER.yes(now_us)
@@ -3447,7 +3447,7 @@ impl Frame {
         }
         // 0.9.188: with the weapon wheel open the stick chooses, and the game's camera is on screen
         // as far as the game knows: whatever it turns, the view stays.
-        // (0.9.268) Fishing too: there the right stick goes round and round.
+        // (0.9.269) Fishing too: there the right stick goes round and round.
         let held = self.wheel != wheel::Phase::Off || tool::fishing(now_us);
         if let (true, true, Some(h)) = (can, held, self.steady_held) {
             self.steady_off = wrap_angle(h - gp_yaw);
@@ -4249,7 +4249,7 @@ impl Frame {
         let seated = self
             .target
             .is_some_and(|t| !t.on_foot && viper_rt::engine::local_ped() == t.ped);
-        // 0.9.268: nor with the binoculars, the rod or the flashlight in the hand (tool.rs).
+        // 0.9.269: nor with the binoculars, the rod or the flashlight in the hand (tool.rs).
         let fists = cfg.fists
             && cfg.arms
             && me.is_some_and(|t| !t.armed)
@@ -4901,7 +4901,7 @@ impl Frame {
             let body_eyes = eyes + self.wall_ped;
             // On a ladder the grips hold on to it: no gun comes out of a holster.
             let climbing = climb::on() && pedask::LADDER.yes(now_us);
-            // (0.9.268) A cast goes over the shoulder with the grip closed on the rod.
+            // (0.9.269) A cast goes over the shoulder with the grip closed on the rod.
             let works = tool::busy(now_us) || tool::looking(now_us);
             self.tool_grip =
                 works || self.tool_grip && self.hands.grip(1).is_some_and(|g| g > tool::GRIP_OPEN);
