@@ -27,7 +27,7 @@ A quick update for faults found while playing 0.9.270 on a real Quest 3. **None 
 
 - **Edges of lamp posts, walls and cars should no longer flicker** with the experimental second eye turned on (`own_other_eye`, off by default). It came from our own fix in 0.9.270 for the dark specks around leaves.
 - **Messages with buttons should no longer jump from side to side** with alternate eyes. In exchange, what is on the panel, except the radar, is renewed in every second picture. "Steady button prompts" in the launcher turns it off (`ui_steady` in `vivr_host.toml`).
-- **Pick up a weapon from the ground** with a short press of the left grip, with that hand empty. Held, the grip still opens the weapon wheel.
+- **Picking up a weapon from the ground** should now work with a short press of the left grip, with that hand empty. Not tried in the game yet. Held, the grip still opens the weapon wheel.
 - **The lock-pick gun should now answer to the right trigger**: pull it again and again with your hand still. The first pull does nothing (the first two with somebody beside you). VR menu > Weapons > Holding them > "Minigame trigger" turns it off (`minigame_trigger` in `vivr.toml`).
 
 **Upgrading from 0.9.270:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept, and the new ones start turned on.
