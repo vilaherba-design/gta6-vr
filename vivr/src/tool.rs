@@ -267,7 +267,7 @@ impl Line {
         let out = self.step(now_us, rod, p, at);
         say(&LINE_US, out, now_us);
         say(&BUSY_US, out || p.left > LET_GO, now_us);
-        if p.left > LET_GO {
+        if p.left > TOUCHED && is_torch(now_us) {
             PULL_US.store(now_us, Ordering::Relaxed);
         }
     }
@@ -288,9 +288,14 @@ pub struct Torch {
     /// What was seen last, and since when it has been so.
     seen: Option<Lies>,
     since_us: u64,
+    drawn_us: u64,
     last_us: u64,
 }
 
+/// The left trigger pulled more than this may raise it.
+const TOUCHED: f32 = 0.05;
+/// It lies still in the hand only this long (us) after it was drawn.
+const DRAWN_US: u64 = 1_200_000;
 /// The trigger is open for this long (us) before it is learnt: it comes down again meanwhile.
 const LOWERED_US: u64 = 1_000_000;
 /// And still for this long (us): this near to it in turn (the cosine of half of 3 degrees) and place (m).
@@ -306,6 +311,7 @@ impl Torch {
         learnt: false,
         seen: None,
         since_us: 0,
+        drawn_us: 0,
         last_us: 0,
     };
 
@@ -316,12 +322,14 @@ impl Torch {
             *self = Torch {
                 kept: self.kept,
                 since_us: now_us,
+                drawn_us: now_us,
                 ..Torch::NEW
             };
         }
         self.last_us = now_us;
         let finite = lies.0.iter().all(|v| v.is_finite()) && lies.1.is_finite();
-        if !finite {
+        // (Just as it is kept, it may be this mod's own, which the game did not pose anew.)
+        if !finite || self.kept.is_some_and(|k| own(k, lies)) {
             return self.kept;
         }
         if !self.seen.is_some_and(|s| same(s, lies)) {
@@ -330,7 +338,8 @@ impl Torch {
         }
         // (The pull may be of a clock read a moment later than this one.)
         let lowered = now_us.saturating_sub(pull_us) > LOWERED_US && pull_us <= now_us;
-        if !self.learnt && lowered && now_us.saturating_sub(self.since_us) > STILL_US {
+        let drawn = now_us.saturating_sub(self.drawn_us) > DRAWN_US;
+        if !self.learnt && drawn && lowered && now_us.saturating_sub(self.since_us) > STILL_US {
             self.kept = Some(lies);
             self.learnt = true;
         }
@@ -343,6 +352,11 @@ fn alike(a: [f32; 4], b: [f32; 4]) -> f32 {
     a.iter().zip(&b).map(|(x, y)| x * y).sum::<f32>().abs()
 }
 
+/// Within half a degree and 2 mm.
+fn own(a: Lies, b: Lies) -> bool {
+    alike(a.0, b.0) > 0.999_990 && (a.1 - b.1).length() < 0.002
+}
+
 fn same(a: Lies, b: Lies) -> bool {
     alike(a.0, b.0) > STILL_COS && (a.1 - b.1).length() < STILL_M
 }
@@ -353,7 +367,11 @@ static TURNED_DEG: AtomicU32 = AtomicU32::new(0);
 
 /// [`Torch::step`] for the pose.
 pub fn torch(torch: &mut Torch, now_us: u64, lies: Lies) -> Option<Lies> {
-    let kept = torch.step(now_us, PULL_US.load(Ordering::Relaxed), lies)?;
+    let pull = PULL_US.load(Ordering::Relaxed);
+    let kept = torch.step(now_us, pull, lies)?;
+    if now_us.saturating_sub(pull) > SAID_US {
+        return Some(kept);
+    }
     let deg = 2.0 * libm::acosf(alike(kept.0, lies.0).min(1.0)).to_degrees();
     if deg.is_finite() {
         TURNED_DEG.fetch_max(deg as u32 + 1, Ordering::Relaxed);
@@ -604,7 +622,7 @@ mod tests {
         // Drawn already raised: not known yet.
         assert_eq!(hold(&mut t, high, true, 2000), None);
         // Lowered and still, it is learnt; raised, it stays so.
-        assert_eq!(hold(&mut t, low, false, 1500), Some(low));
+        assert_eq!(hold(&mut t, low, false, 2000), Some(low));
         assert_eq!(hold(&mut t, high, true, 1500), Some(low));
         assert_eq!(hold(&mut t, high, false, 1500), Some(low));
         // Out of the hand and back, raised: as the last time.

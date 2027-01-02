@@ -5417,6 +5417,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
         if let Some(gr) = grip
             .as_ref()
             .filter(|_| k == 1 && wheel.is_none() && crate::tool::is_torch(now))
+            .filter(|_| !crate::phone::out(now))
             .filter(|g| g.ok[1] != 0 && u32::from(g.bone[1]) < n && u32::from(g.parent[1]) < n)
         {
             let (b, pb) = (gr.bone[1], gr.parent[1]);
@@ -5427,6 +5428,12 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
                 lies.and_then(|l| TORCH.with(64, |t| crate::tool::torch(t, now, l)).flatten());
             if let Some((rel_q, rel_t)) = kept {
                 let (q, t) = (qmul(hx.q, rel_q), hx.t + rotate(hx.q, rel_t));
+                let (q, t) = if fade >= 1.0 {
+                    (q, t)
+                } else {
+                    let d = part(qmul(q, conj(cur.q)), fade);
+                    (qmul(d, cur.q), cur.t + (t - cur.t) * fade)
+                };
                 let p = rd_x(object(pb));
                 let lq = unit_q(qmul(conj(p.q), q));
                 if let (Some(q), Some(lq), true) = (unit_q(q), lq, t.is_finite()) {
