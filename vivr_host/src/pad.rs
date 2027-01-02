@@ -283,6 +283,15 @@ pub(crate) fn left_free() -> bool {
     s.told(GAME_ON_FOOT) && !s.told(busy)
 }
 
+/// (0.5.179) On foot next to something the game lets the player pick up, with a tap of LB. Not with
+/// `left_grip`: there every press of that grip is LB already.
+pub(crate) fn pickup_near() -> bool {
+    let s = shared();
+    !crate::config::get().left_grip
+        && s.told(crate::shm::GAME_ON_FOOT)
+        && s.told(crate::shm::GAME_FLYING)
+}
+
 /// (0.5.155) What the easy layout (`easy_controls`) may take of the controllers now.
 pub(crate) fn easy() -> Easy {
     if !crate::config::get().easy_controls {

@@ -190,6 +190,10 @@ pub fn start(g: &Game<'_>) {
         let _ = crate::gauges::tick(g);
         Ok(Flow::Continue)
     });
+    g.every(200, |g| {
+        let _ = crate::ground::tick(g);
+        Ok(Flow::Continue)
+    });
 }
 
 fn step(g: &Game<'_>) -> Result<()> {

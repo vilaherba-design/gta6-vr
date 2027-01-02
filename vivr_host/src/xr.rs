@@ -754,6 +754,9 @@ struct Session<'a> {
     rumble_limit: crate::rumble::Limit,
     guns: crate::rumble::Guns,
     rumble_cuts: u32,
+    /// The left grip taps LB now (padmap.rs), and how many times it has.
+    picked_up: bool,
+    pick_ups: u32,
     /// The spaces that follow the two controllers (left, right), and whether the hands were
     /// published (to say once when they go).
     hand_spaces: Option<[xr::Space; 2]>,
@@ -982,6 +985,8 @@ impl<'a> Session<'a> {
             rumble_limit: Default::default(),
             guns: Default::default(),
             rumble_cuts: 0,
+            picked_up: false,
+            pick_ups: 0,
             hand_spaces: None,
             aim_spaces: None,
             laser: crate::laser::Laser::default(),
@@ -1601,15 +1606,25 @@ impl<'a> Session<'a> {
         // the session ends: a pad that comes and goes would pause the game.
         let now_ms = self.started.elapsed().as_millis() as u64;
         let (left_free, at_belt) = (crate::pad::left_free(), crate::pad::at_belt());
+        let pickup = crate::pad::pickup_near();
         let easy = crate::pad::easy();
         let mapped = touch
             .map(|t| crate::padmap::Touch {
                 left_free: left_free && t.left_trigger < 0.3,
                 at_belt,
+                pickup,
                 easy,
                 ..t
             })
             .map(|t| self.mapper.map(&t, now_ms, cfg.dead_zone));
+        let picks_up = self.mapper.picks_up(now_ms);
+        if picks_up && !self.picked_up {
+            self.pick_ups += 1;
+            if self.pick_ups <= 40 {
+                log!("pad: the left grip tapped next to something to pick up = LB for the game");
+            }
+        }
+        self.picked_up = picks_up;
         pad::set(Some(mapped.unwrap_or(crate::padmap::Pad {
             b_over: true,
             ..Default::default()

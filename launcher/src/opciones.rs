@@ -279,7 +279,7 @@ pub static PAGINAS: &[Pagina] = &[
             Grupo { nombre: ("Botones", "Buttons"), opciones: &[
                 op(&["grip_wheel", "rueda_agarre"], G, SI, ON,
                     ("Rueda de armas con el agarre", "Weapon wheel on the grip"),
-                    ("A pie, mantén el agarre izquierdo sin nada que coger.", "On foot, hold the left grip with nothing to take.")),
+                    ("A pie, mantén el agarre izquierdo sin nada que coger. Un toque coge el arma del suelo.", "On foot, hold the left grip with nothing to take. A tap picks up a weapon on the ground.")),
                 op(&["menu_laser"], G, SI, OFF,
                     ("Láser en el menú del juego (en pruebas)", "Laser on the game's menu (being tested)"),
                     ("Apunta con el mando derecho al menú de pausa; el gatillo elige.", "Point at the pause menu with the right controller; the trigger chooses.")),

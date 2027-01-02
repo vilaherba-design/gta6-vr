@@ -108,6 +108,7 @@ list, the right stick turns the thing round, and B, held, closes the list.
 | Both sticks pressed in for a moment and let go | Bullet time, as the game's own prompt shows it (L3+R3) |
 | **Both sticks held in for half a second** | **VR menu** |
 | Right stick pressed in and tilted | D-pad: left, radio; right, partner menu. The left stick goes on walking |
+| Left grip tapped, next to a weapon on the ground | Pick it up (LB) |
 | Left grip held, on foot | Weapon wheel (LB), except at the belt (magazine) and when it pulls food from the chest |
 | Left trigger + right grip, empty hands | Grab the person in front of you; let go of both to release |
 | Grips, in the pause menu | Previous / next tab |

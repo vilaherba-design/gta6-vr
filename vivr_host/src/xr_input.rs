@@ -562,6 +562,7 @@ impl Input {
             right_click,
             left_free: false,
             at_belt: false,
+            pickup: false,
             easy: Default::default(),
             buttons,
         }))

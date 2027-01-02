@@ -93,6 +93,7 @@ mod force;
 mod gate;
 mod gauges;
 mod grab;
+mod ground;
 mod guide;
 mod handback;
 mod hands;
@@ -1089,7 +1090,7 @@ impl GameLink {
             | action::flags(now_us)
             | twohand::flags(now_us)
             | ride::flags(now_us)
-            | if on_foot { throw::flags(now_us) } else { 0 }
+            | if on_foot { throw::flags(now_us) | ground::flags(now_us) } else { 0 }
             | wheel::flags()
             // (Just out of a car the wheel's word may linger: with the fists it means another thing.)
             | if on_foot { 0 } else { car::flags(now_us) };

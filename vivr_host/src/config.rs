@@ -152,6 +152,7 @@ pub(crate) struct Config {
     /// else it takes the gun (needs `wheel_hand` and the mod 0.9.192).
     pub wheel_two_hands: bool,
     /// (0.5.48) On foot the left grip held on, with nothing to take, opens the weapon wheel.
+    /// (0.5.179) And tapped next to something the game lets the player pick up, it is LB.
     pub grip_wheel: bool,
     /// (0.5.151) The right controller points at the game's own menus with a laser.
     pub menu_laser: bool,
