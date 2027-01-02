@@ -1,4 +1,4 @@
-//! 0.9.256 (`air_fire`): the gun stays in the hand and fires while the player jumps or falls (Axel).
+//! 0.9.259 (`air_fire`): the gun stays in the hand and fires while the player jumps or falls (Axel).
 //!
 //! What the game does by itself: a few hundredths of a second after the feet leave the ground, the
 //! task that fires the gun asks whether the gun can be used now, is told no because the body is in
@@ -158,6 +158,16 @@ const PART_ONCE: u32 = 32;
 const PART_TAKEN: u32 = 64;
 pub const ALL: u32 = PART_USE | PART_SPRINT | PART_BLOCKED | PART_RAISE | PART_KEEP | PART_ONCE;
 
+/// What `air_fire_ab` (for tests) goes through, one each time in the air: as many of these as it
+/// says, and one more.
+const TRIED: [u32; 5] = [
+    ALL,
+    0,
+    PART_USE | PART_SPRINT | PART_BLOCKED,
+    ALL & !PART_ONCE,
+    ALL | PART_TAKEN,
+];
+
 /// A trigger counts as pulled from this far.
 const PULLED: f32 = 0.25;
 /// The answers go on for this long after the body was last seen in the air (us): the landing.
@@ -173,6 +183,8 @@ const TOLD_MAX: u32 = 60;
 
 static ON: AtomicBool = AtomicBool::new(true);
 static PARTS: AtomicU32 = AtomicU32::new(ALL);
+static AB: AtomicU32 = AtomicU32::new(0);
+static TURN: AtomicU32 = AtomicU32::new(0);
 /// Whether [`TAKEN_RVA`] is the function described above.
 static TAKEN_OK: AtomicBool = AtomicBool::new(false);
 
@@ -203,6 +215,8 @@ static GRAPHS: AtomicU32 = AtomicU32::new(0);
 static SHOTS: AtomicU32 = AtomicU32::new(0);
 static PULLS: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicBool = AtomicBool::new(false);
+/// The first shot of this time in the air (us; 0: none yet).
+static FIRST_US: AtomicU64 = AtomicU64::new(0);
 /// For the log ([`tick`]): a time in the air is open; how many were told.
 static OPEN: AtomicBool = AtomicBool::new(false);
 static SAID: AtomicU32 = AtomicU32::new(0);
@@ -217,6 +231,12 @@ pub fn on() -> bool {
 
 pub fn set_parts(parts: u32) {
     PARTS.store(parts, Ordering::Relaxed);
+}
+
+/// For tests: 0 no; n: each time in the air with a trigger pulled, the next of the first n + 1 of
+/// [`TRIED`].
+pub fn set_ab(n: u32) {
+    AB.store(n.min(TRIED.len() as u32 - 1), Ordering::Relaxed);
 }
 
 fn part(bit: u32) -> bool {
@@ -270,6 +290,12 @@ pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
         HELD.store(false, Ordering::Relaxed);
     }
     air(now_us);
+    if OPEN.load(Ordering::Relaxed)
+        && FIRST_US.load(Ordering::Relaxed) == 0
+        && crate::pose::shots_mine() != SHOTS.load(Ordering::Relaxed)
+    {
+        FIRST_US.store(now_us, Ordering::Relaxed);
+    }
 }
 
 /// How long the body has been in the air (us), also for a moment after it; `None`: on the ground,
@@ -295,6 +321,12 @@ unsafe fn air(now_us: u64) -> Option<u64> {
             GRAPHS.store(0, Ordering::Relaxed);
             PULLS.store(u32::from(HELD.load(Ordering::Relaxed)), Ordering::Relaxed);
             SHOTS.store(crate::pose::shots_mine(), Ordering::Relaxed);
+            FIRST_US.store(0, Ordering::Relaxed);
+            let ab = AB.load(Ordering::Relaxed);
+            if ab != 0 {
+                let turn = TURN.load(Ordering::Relaxed) % (ab + 1);
+                PARTS.store(TRIED[turn as usize], Ordering::Relaxed);
+            }
             OPEN.store(true, Ordering::Relaxed);
         }
         AIR_LAST.store(now_us, Ordering::Relaxed);
@@ -539,6 +571,9 @@ pub fn tick(now_us: u64) {
         return;
     }
     let from = AIR_FROM.load(Ordering::Relaxed);
+    if PULLS.load(Ordering::Relaxed) != 0 {
+        TURN.fetch_add(1, Ordering::Relaxed);
+    }
     // (The gun gone for most of it still counts: it is what this is about.)
     if GUN_US.load(Ordering::Relaxed) + 1_000_000 < from
         || last.saturating_sub(from) < 100_000
@@ -548,12 +583,16 @@ pub fn tick(now_us: u64) {
     }
     let n = |bit: u32| DONE[bit.trailing_zeros() as usize].load(Ordering::Relaxed);
     viper::log!(
-        "vr air fire ({}, parts {:#x}): {:.2} s in the air, {} pulls, {} shots | answered: can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
+        "vr air fire ({}, parts {:#x}): {:.2} s in the air, {} pulls, {} shots (the first after {:.2} s) | answered: can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
         if on() { "on" } else { "off" },
         PARTS.load(Ordering::Relaxed),
         last.saturating_sub(from) as f32 / 1.0e6,
         PULLS.load(Ordering::Relaxed),
         crate::pose::shots_mine().wrapping_sub(SHOTS.load(Ordering::Relaxed)),
+        match FIRST_US.load(Ordering::Relaxed) {
+            0 => -1.0,
+            at => at.saturating_sub(from) as f32 / 1.0e6,
+        },
         n(PART_USE),
         n(PART_SPRINT),
         n(PART_BLOCKED),
