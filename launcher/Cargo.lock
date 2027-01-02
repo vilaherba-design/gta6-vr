@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "gta6-vr-launcher"
-version = "0.3.10"
+version = "0.3.12"
 dependencies = [
  "rfd",
  "serde",
