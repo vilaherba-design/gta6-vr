@@ -1,4 +1,4 @@
-//! (0.5.166) The subtitles by who speaks: the strip of the game's interface they are written in is cut
+//! (0.5.167) The subtitles by who speaks: the strip of the game's interface they are written in is cut
 //! out of the panel and shown under the speaker's head, as far away as they are, and never further
 //! from where the player looks than where it can be read.
 

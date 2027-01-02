@@ -19,7 +19,7 @@ pub fn on() -> bool {
 
 pub const NAME: &str = "Local\\VivrMarks1";
 const MAGIC: u32 = 0x314B_5256; // "VRK1"
-/// How many go out, to a host that reads them all (version 4, host 0.5.166) and to one before it.
+/// How many go out, to a host that reads them all (version 4, host 0.5.167) and to one before it.
 const MOST: usize = 6;
 const MOST_OLD: usize = 4;
 
@@ -134,7 +134,7 @@ pub fn has_scope() -> bool {
     version() >= 2
 }
 
-/// Whether the host shows the gun's rounds and the subtitles by who speaks (0.5.166 on).
+/// Whether the host shows the gun's rounds and the subtitles by who speaks (0.5.167 on).
 pub fn has_gauges() -> bool {
     version() >= 4
 }

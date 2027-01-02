@@ -1,4 +1,4 @@
-//! (0.5.166) What the mod says of the player for the watch on the left wrist (vivr 0.9.257,
+//! (0.5.167) What the mod says of the player for the watch on the left wrist (vivr 0.9.258,
 //! gauges.rs), and what is felt of it: two short buzzes of the left controller and a flashing watch
 //! when a star is won, and a heart in both hands when there is little health left.
 //!

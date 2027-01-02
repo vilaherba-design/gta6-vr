@@ -257,17 +257,17 @@ ui_distance = 1.50
 ui_width = 1.54
 # The radar and your ammo on the back of the left wrist, when you look at it like a watch.
 ui_wrist = true
-# (0.5.166) A watch there: the game's hour, your health (outer ring) and armour (inner ring, blue) and
+# (0.5.167) A watch there: the game's hour, your health (outer ring) and armour (inner ring, blue) and
 # your wanted stars.
 ui_watch = true
-# (0.5.166) A new wanted star: the watch flashes red and blue, and the left controller buzzes twice.
+# (0.5.167) A new wanted star: the watch flashes red and blue, and the left controller buzzes twice.
 police_alert = true
-# (0.5.166) With a quarter of your health or less, both controllers beat like a heart.
+# (0.5.167) With a quarter of your health or less, both controllers beat like a heart.
 heartbeat = true
-# (0.5.166) The rounds left in your gun, beside it, when you hold it up and look at it (never in the
+# (0.5.167) The rounds left in your gun, beside it, when you hold it up and look at it (never in the
 # sights).
 gun_rounds = true
-# (0.5.166) The subtitles under the person who speaks. Yours, and those of a phone or the radio, stay on
+# (0.5.167) The subtitles under the person who speaks. Yours, and those of a phone or the radio, stay on
 # the panel.
 ui_speaker = true
 # (0.5.86) The game's markers (right stick pressed in and held down) over their places in the world.

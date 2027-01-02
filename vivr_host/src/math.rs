@@ -335,7 +335,7 @@ const WRIST_CALLS: f32 = 0.25;
 
 /// The left wrist as a watch: the centre of its face and how it is turned (right: along the
 /// fingers, up: away from the thumb, towards the eyes: out of the back of the hand), from the
-/// controller's grip pose, if the head looks at it. `calls` (0.5.166): it flashes, and is there as
+/// controller's grip pose, if the head looks at it. `calls` (0.5.167): it flashes, and is there as
 /// soon as its face can be seen at all.
 pub(crate) fn wrist_pose(hand: Pose, head: Pose, shown: bool, calls: bool) -> Option<Pose> {
     // OpenXR's grip on a left hand: X out of the palm, Y from the fingers to the wrist, Z away from

@@ -1,4 +1,4 @@
-//! (0.5.166) The pictures of the watch on the wrist and of the number beside the gun, drawn here
+//! (0.5.167) The pictures of the watch on the wrist and of the number beside the gun, drawn here
 //! point by point (the game's own interface has neither): the hour, a ring with the health and one
 //! within it with the armour, the wanted stars; and the rounds. Shapes only, no fonts: the figures
 //! are strokes.

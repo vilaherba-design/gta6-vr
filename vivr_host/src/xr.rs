@@ -56,7 +56,7 @@ const STATS_EVERY: Duration = Duration::from_secs(10);
 /// interface, 0 to 1).
 const WRIST_RADAR: [f32; 4] = [0.012, 0.750, 0.240, 0.985];
 const WRIST_AMMO: [f32; 4] = [0.860, 0.010, 0.990, 0.120];
-/// (0.5.166) The watch's width, and how far from where the radar alone is shown it and the radar beside
+/// (0.5.167) The watch's width, and how far from where the radar alone is shown it and the radar beside
 /// it are (m, towards the fingers).
 const DIAL_WIDE: f32 = 0.062;
 const DIAL_AT: f32 = 0.030;
@@ -687,7 +687,7 @@ struct Session<'a> {
     /// cannot be).
     scope_chain: Option<Option<xr::Swapchain>>,
     wrist_shown: bool,
-    /// (0.5.166) What the mod says for the watch (watch.rs); the pictures of the watch and of the
+    /// (0.5.167) What the mod says for the watch (watch.rs); the pictures of the watch and of the
     /// rounds beside the gun (made the first time; `sheets_failed`: they cannot be); and where the
     /// subtitles by who speaks are.
     watch: crate::watch::Watch,
@@ -1636,7 +1636,7 @@ impl<'a> Session<'a> {
         } else {
             strength
         };
-        // (0.5.166) A new wanted star, and the heart with little health.
+        // (0.5.167) A new wanted star, and the heart with little health.
         let now = Instant::now();
         self.watch.look(now);
         let strength = self.watch.with_buzz(
@@ -1955,7 +1955,7 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// (0.5.166) Has the watch and the rounds drawn as they are to be shown now (`None`: not shown).
+    /// (0.5.167) Has the watch and the rounds drawn as they are to be shown now (`None`: not shown).
     unsafe fn draw_sheets(&mut self, face: Option<dial::Face>, rounds: Option<dial::Rounds>) {
         if self.sheets_failed {
             return;
@@ -2959,7 +2959,7 @@ impl<'a> Session<'a> {
         if !rings.is_empty() {
             self.ensure_marks();
         }
-        // (0.5.166) The rounds beside the gun, and who speaks, for that same picture.
+        // (0.5.167) The rounds beside the gun, and who speaks, for that same picture.
         let of_frame = self
             .shown
             .filter(|_| self.vr && !shm::game_paused() && !shm::scene());
@@ -3278,7 +3278,7 @@ impl<'a> Session<'a> {
                     .map(|q| (q as *const xr::CompositionLayerQuad).cast()),
             );
         }
-        // (0.5.166) The rounds beside the gun, and the watch.
+        // (0.5.167) The rounds beside the gun, and the watch.
         if let Some(((m, _), s)) = gun_rounds
             .filter(|_| around_shown && !in_scope && !self.sheets_failed)
             .zip(self.rounds.as_ref())
@@ -3398,7 +3398,7 @@ impl<'a> Session<'a> {
                     );
                     self.speech.none();
                 } else if let Some(who) = speaker.filter(|_| !in_scope) {
-                    // (0.5.166) The subtitles under who speaks; the panel keeps all round them.
+                    // (0.5.167) The subtitles under who speaks; the panel keeps all round them.
                     let (at, size) =
                         self.speech
                             .place(head, who, [cfg.ui_width, cfg.ui_distance], aspect, now);
@@ -3423,7 +3423,7 @@ impl<'a> Session<'a> {
                 }
                 // The radar and the ammunition on the wrist (`ui_wrist`): parts of the same picture.
                 if let Some(face) = on_wrist.filter(|_| cfg.ui_wrist) {
-                    // (0.5.166) Beside the watch, further up the arm.
+                    // (0.5.167) Beside the watch, further up the arm.
                     let face = if dial_shown {
                         math::beside(face, [RADAR_AT, 0.0])
                     } else {

@@ -159,7 +159,7 @@ y los subtítulos de quien habla.
 | Offset | Tipo | Campo   | Quién | Notas |
 |-------:|------|---------|-------|-------|
 | 0      | u32  | magic   | host  | `0x314B5256` ("VRK1") |
-| 4      | u32  | version | host  | 2: `kind` 2; 3: `kind` 3; 4 (host 0.5.166): 192 bytes, seis marcas, `kind` 4 y 5 |
+| 4      | u32  | version | host  | 2: `kind` 2; 3: `kind` 3; 4 (host 0.5.167): 192 bytes, seis marcas, `kind` 4 y 5 |
 | 8      | u32  | seq     | mod   | impar mientras se escribe |
 | 12     | u32  | pose    | mod   | el `seq` de VRP1 con el que se dibujó la imagen; 0: ya no hay marcas |
 | 16     | u32  | count   | mod   | cuántas: hasta 6 (hasta 4 con un host de versión 3 o menos) |
@@ -173,7 +173,7 @@ mira la versión y no escribe lo que el host no conoce.
 
 ## VRW1: el reloj de la muñeca (`Local\VivrWatch1`, 64 bytes)
 
-Lo **crea** el host (0.5.166 o posterior) y lo **escribe** el mod (0.9.257 o posterior) diez veces por segundo.
+Lo **crea** el host (0.5.167 o posterior) y lo **escribe** el mod (0.9.258 o posterior) diez veces por segundo.
 
 | Offset | Tipo | Campo   | Quién | Notas |
 |-------:|------|---------|-------|-------|

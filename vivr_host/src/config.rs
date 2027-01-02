@@ -226,16 +226,16 @@ pub(crate) struct Config {
     pub ui_height: f32,
     /// The radar and the ammunition on the back of the left wrist too, when it is looked at.
     pub ui_wrist: bool,
-    /// (0.5.166) There too, drawn by the host itself: a watch with the game's hour, the health and
+    /// (0.5.167) There too, drawn by the host itself: a watch with the game's hour, the health and
     /// the armour in rings and the wanted stars.
     pub ui_watch: bool,
-    /// (0.5.166) A new wanted star: the watch flashes, the left controller buzzes twice.
+    /// (0.5.167) A new wanted star: the watch flashes, the left controller buzzes twice.
     pub police_alert: bool,
-    /// (0.5.166) With little health both controllers beat like a heart.
+    /// (0.5.167) With little health both controllers beat like a heart.
     pub heartbeat: bool,
-    /// (0.5.166) The rounds in the gun beside it, when it is held up and looked at.
+    /// (0.5.167) The rounds in the gun beside it, when it is held up and looked at.
     pub gun_rounds: bool,
-    /// (0.5.166) The subtitles under who speaks, not on the panel.
+    /// (0.5.167) The subtitles under who speaks, not on the panel.
     pub ui_speaker: bool,
     /// (0.5.86) The game's markers (down held on the direction pad) are shown over their places in
     /// the world, not on the panel.

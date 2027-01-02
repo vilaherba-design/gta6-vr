@@ -1,4 +1,4 @@
-//! (0.5.166) A picture of our own for the headset that changes now and then (the watch, the rounds
+//! (0.5.167) A picture of our own for the headset that changes now and then (the watch, the rounds
 //! beside the gun): drawn on a thread of its own and put into the headset's swapchain without the
 //! headset's loop waiting for the card.
 

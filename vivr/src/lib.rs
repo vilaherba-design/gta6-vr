@@ -948,13 +948,13 @@ impl GameLink {
         marks.push(0);
         let hm = unsafe { open(access, 0, marks.as_ptr()) };
         if !hm.is_null() {
-            // (All there is of it: a host before 0.5.166 made it smaller.)
+            // (All there is of it: a host before 0.5.167 made it smaller.)
             let vm = unsafe { map(hm, access, 0, 0, 0) };
             if !vm.is_null() {
                 guide::set_block(vm as usize);
             }
         }
-        // 0.9.257: what the watch on the wrist shows (host 0.5.166 or later).
+        // 0.9.258: what the watch on the wrist shows (host 0.5.167 or later).
         let mut watch: alloc::vec::Vec<u16> = gauges::NAME.encode_utf16().collect();
         watch.push(0);
         let hw = unsafe { open(access, 0, watch.as_ptr()) };

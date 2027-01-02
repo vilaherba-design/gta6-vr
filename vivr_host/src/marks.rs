@@ -34,7 +34,7 @@ const OLD: u32 = 40;
 /// (0.5.127) The aim dot, where the gun will hit (vivr 0.9.230).
 pub(crate) const DOT: u32 = 3;
 
-/// (0.5.166) The rounds in the gun, beside it (vivr 0.9.257, gauges.rs): above the kind's byte how many
+/// (0.5.167) The rounds in the gun, beside it (vivr 0.9.258, gauges.rs): above the kind's byte how many
 /// (12 bits) and whether they are few; and the head of who says the line on the screen.
 const ROUNDS: u32 = 4;
 const FEW: u32 = 1 << 20;

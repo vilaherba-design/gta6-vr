@@ -294,7 +294,7 @@ static HUD: &[Item] = &[
     num("Brightness", "ui_brightness", H, (0.2, 3.0, 0.05, 2), "", 1.0, "The brightness of the panel."),
 ];
 
-/// What tells you things without the panel (0.9.257).
+/// What tells you things without the panel (0.9.258).
 static TELLING: &[Item] = &[
     flag("Watch on wrist", "ui_watch", H, true,
         "On that same wrist, a watch with the game's hour, your health (outer ring), your armour (blue ring) and your wanted stars."),

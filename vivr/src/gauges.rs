@@ -1,9 +1,9 @@
-//! (0.9.257) What the host shows of the player and of who speaks: for the watch on the left wrist
+//! (0.9.258) What the host shows of the player and of who speaks: for the watch on the left wrist
 //! the game's hour, health, armour and wanted stars; for the number beside the gun its rounds; for
 //! the subtitles by the speaker, whose line is on the screen and where their head is.
 //!
 //! The first two go out ten times a second in a block of their own (`Local\VivrWatch1`, "VRW1", made
-//! by the host 0.5.166 or later, its watch.rs); the places go with the frame's marks (guide.rs).
+//! by the host 0.5.167 or later, its watch.rs); the places go with the frame's marks (guide.rs).
 
 use core::sync::atomic::{fence, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
