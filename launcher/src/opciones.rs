@@ -268,6 +268,9 @@ pub static PAGINAS: &[Pagina] = &[
                 op(&["easy_controls", "controles_faciles"], G, SI, ON,
                     ("Controles fáciles", "Easy controls"),
                     ("Móvil: palanca derecha arriba. Radar: apretarla. Cubrirse: mantener B. Apagado, como antes.", "Phone: right stick up. Radar: press it. Cover: hold B. Off, as before.")),
+                op(&["quest_icons", "iconos_quest"], G, SI, OFF,
+                    ("Iconos de las Quest", "Quest button icons"),
+                    ("El juego enseña los botones de tus mandos en lugar de los de Xbox.", "The game shows your controllers' buttons instead of an Xbox pad's.")).al_abrir(),
                 op(&["b_bullet_time", "b_tiempo_bala"], G, SI, ON,
                     ("Tiempo bala con B", "Bullet time on B"),
                     ("A pie, el botón B activa la habilidad.", "On foot, the B button sets it off.")),
@@ -540,7 +543,7 @@ pub static PAGINAS: &[Pagina] = &[
                     ("Hace falta para el panel del HUD y para dibujar solo lo que ves.", "The HUD panel and drawing only what you see need it.")).al_abrir(),
                 op(&["start_fixes"], G, SI, ON,
                     ("Arreglos al abrir el juego", "Fixes at the start"),
-                    ("Evitan dos fallos que a veces cierran el juego al empezar.", "They avoid two faults that sometimes close the game as it opens.")).al_abrir(),
+                    ("Evitan dos fallos que a veces cierran el juego al empezar. Los iconos de las Quest los necesitan.", "They avoid two faults that sometimes close the game as it opens. The Quest icons need them.")).al_abrir(),
                 op(&["hdr_off"], G, SI, ON,
                     ("Jugar sin HDR", "Play without HDR"),
                     ("Con HDR, en las gafas los colores salen apagados y el HUD parpadea.", "With HDR the headset shows dull colours and the HUD flickers.")).al_abrir(),
@@ -762,6 +765,14 @@ impl Deshacer {
             _ => despues,
         }
     }
+}
+
+/// The Quest icons' switch, which is on the first page too.
+pub fn iconos_quest() -> &'static Opcion {
+    todas()
+        .map(|x| x.2)
+        .find(|o| o.clave() == "quest_icons")
+        .expect("a line of PAGINAS")
 }
 
 impl Archivos {

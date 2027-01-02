@@ -36,6 +36,7 @@ mod handlead;
 mod headfilter;
 mod holster;
 mod hooks;
+mod icons;
 mod larpui;
 mod laser;
 mod lensjitter;

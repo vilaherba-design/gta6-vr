@@ -64,6 +64,28 @@ component Opcion inherits HorizontalLayout {
     }
 }
 
+/// A switch of the first page: its name and what it does.
+component Encendido inherits HorizontalLayout {
+    in property <string> nombre;
+    in property <string> texto;
+    in property <bool> puesto;
+    in property <bool> activo: true;
+    callback cambiado(bool);
+    spacing: 14px;
+    Text { text: root.nombre; width: 104px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    VerticalLayout {
+        alignment: center;
+        Interruptor {
+            nombre: root.nombre;
+            puesto: root.puesto;
+            activo: root.activo;
+            opacity: root.activo ? 1 : 0.4;
+            cambiado(si) => { root.cambiado(si); }
+        }
+    }
+    Text { text: root.texto; horizontal-stretch: 1; color: Tono.suave; font-size: 13px; vertical-alignment: center; }
+}
+
 export component Ventana inherits Window {
     title: Idioma.es ? "GTA 6 en VR" : "GTA 6 in VR";
     preferred-width: 1000px;
@@ -79,6 +101,7 @@ export component Ventana inherits Window {
     in property <int> tresd;
     in property <int> perfil;
     in property <bool> mods-de-vodka;
+    in property <bool> iconos-quest;
     in property <bool> listo;
     in-out property <bool> jugando;
     in-out property <string> mensaje;
@@ -93,6 +116,7 @@ export component Ventana inherits Window {
     callback abrir(string);
     callback elegir-calidad(int);
     callback elegir-mods(bool);
+    callback elegir-iconos(bool);
     callback elegir-tresd(int);
     callback elegir-perfil(int);
 
@@ -236,20 +260,19 @@ export component Ventana inherits Window {
                     activo: !root.jugando;
                     cambiada(i) => { root.elegir-tresd(i); }
                 }
-                HorizontalLayout {
-                    spacing: 14px;
-                    Text { text: Idioma.es ? "Otros mods" : "Other mods"; width: 104px; color: Tono.texto; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                    VerticalLayout {
-                        alignment: center;
-                        Interruptor {
-                            nombre: Idioma.es ? "Otros mods" : "Other mods";
-                            puesto: root.mods-de-vodka;
-                            activo: !root.jugando;
-                            opacity: root.jugando ? 0.4 : 1;
-                            cambiado(si) => { root.elegir-mods(si); }
-                        }
-                    }
-                    Text { text: Idioma.es ? "Cargar también los mods normales de VODKA" : "Load VODKA's own mods too"; horizontal-stretch: 1; color: Tono.suave; font-size: 13px; vertical-alignment: center; }
+                Encendido {
+                    nombre: Idioma.es ? "Iconos Quest" : "Quest icons";
+                    texto: Idioma.es ? "El juego enseña los botones de tus mandos en lugar de los de Xbox" : "The game shows your controllers' buttons instead of an Xbox pad's";
+                    puesto: root.iconos-quest;
+                    activo: !root.jugando;
+                    cambiado(si) => { root.elegir-iconos(si); }
+                }
+                Encendido {
+                    nombre: Idioma.es ? "Otros mods" : "Other mods";
+                    texto: Idioma.es ? "Cargar también los mods normales de VODKA" : "Load VODKA's own mods too";
+                    puesto: root.mods-de-vodka;
+                    activo: !root.jugando;
+                    cambiado(si) => { root.elegir-mods(si); }
                 }
 
                 Rectangle { vertical-stretch: 1; }

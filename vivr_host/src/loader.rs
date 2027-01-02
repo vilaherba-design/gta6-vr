@@ -176,6 +176,7 @@ unsafe extern "system" fn hook_load_library_ex_w(
         crate::guarded("the start of the game", || {
             if load.ends((module as usize, size), game) {
                 crate::loadscreen::install(module as usize);
+                crate::icons::install(module as usize);
             }
         });
     }
@@ -286,6 +287,7 @@ fn attach(base: usize, timestamp: u32, size: u32) {
         return;
     }
     log!("loader: game 1.0.2.1 loaded at {base:#x}");
+    crate::icons::tell_if_left_out();
     if base as u64 != game::PREFERRED_BASE {
         log!(
             "loader: (not at its preferred base {:#x}: relocated)",
@@ -599,7 +601,7 @@ unsafe fn fill_link(
 }
 
 /// `jmp qword ptr [rip+0]` followed by the target.
-unsafe fn write_abs_jmp(at: usize, target: usize) {
+pub(crate) unsafe fn write_abs_jmp(at: usize, target: usize) {
     let p = at as *mut u8;
     let code: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
     std::ptr::copy_nonoverlapping(code.as_ptr(), p, 6);

@@ -41,6 +41,8 @@ Spanish, following Windows.
 - **3D > Alternate eyes (experimental):** the game draws one eye at a time, for truer depth. It moves
   more smoothly with PureDark's add-on: press **Download PureDark** (9 MB, from its author's GitHub
   page). The choice is applied each time you press Play.
+- **Quest icons** (off at first): the game's own prompts show the buttons of your controllers, and change with
+  what you do: on foot, driving, flying or swimming. Nothing in the game or in VODKA is changed; it applies the next time you press Play.
 - **Other mods:** also load the mods in VODKA's own `mods` folder. Take any older `vivr` files out of
   it first.
 - **DLSS 5:** if it is on in VODKA, the launcher turns it off for that VR session only. It puts the setting
