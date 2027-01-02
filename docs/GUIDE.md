@@ -186,6 +186,8 @@ menu > Controllers > "Weapon wheel in 3D".
 - **Real punches** (being tested): a fist hurts whoever it touches, where it touches them, and an open hand pushes.
   Both fists held in front of your face stop most of a blow. Menu > Being tested > "Real punches" turns it off,
   and then a fast swing is the game's own punch.
+- **Jumping and falling:** the gun stays in your hand in the air, and it fires. Weapons > "Shoot while
+  jumping" turns it off.
 - **Knives and bats:** hold the right trigger and swing your arm fast to hit. Weapons > "Knives and bats"
   turns it off, and then the trigger attacks.
 - **A weapon sits badly in your hand?** Take it, open the menu and go to Weapons > "Weapon in hand": move it

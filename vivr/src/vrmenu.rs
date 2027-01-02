@@ -438,6 +438,8 @@ static WEAPONS: &[Item] = &[
         def: 2.0,
         desc: "Your bullets go exactly where the gun points. Not shotguns: their pellets still spread. Off: the game's own spread.",
     },
+    flag("Shoot while jumping", "air_fire", M, true,
+        "The gun stays in your hand when you jump or fall, and it fires. Off: the game puts it away until you land."),
     flag("Knives and bats", "blade_swing", M, true,
         "Hold the right trigger and swing your arm fast to hit. Off: the right trigger attacks."),
     page("Reloading", 7, "Magazines, slides, pumps and loose rounds, all with your hands."),
@@ -1318,6 +1320,7 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "pull_bolt" => b(crate::action::bolt_on()),
         "mag_drops" => b(crate::magazine::drops_on()),
         "loose_rounds" => b(crate::action::loose_on()),
+        "air_fire" => b(crate::airfire::on()),
         "blade_swing" => b(crate::blade::on()),
         "break_open" => b(crate::barrels::on()),
         "gun_fingers" => b(crate::fingers::gun_poses()),
@@ -1437,6 +1440,8 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::magazine::set_drops(on);
     } else if item.key == "loose_rounds" {
         crate::action::set_loose(on);
+    } else if item.key == "air_fire" {
+        crate::airfire::set_on(on);
     } else if item.key == "blade_swing" {
         crate::blade::set_on(on);
     } else if item.key == "break_open" {

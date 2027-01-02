@@ -119,6 +119,8 @@ loose_rounds = true
 # Double-barrel shotguns: with the left grip closed on the barrels pull them down to open the gun, and
 # lift them to shut it (X on the left controller too). Shells go in while it is open.
 break_open = true
+# The gun stays in your hand and fires while you jump or fall (false: the game puts it away).
+air_fire = true
 # Knives and bats: hold the right trigger and swing your arm to hit (false: the trigger attacks).
 blade_swing = true
 # The empty magazine falls out by itself.

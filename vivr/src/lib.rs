@@ -71,6 +71,7 @@ extern crate alloc;
 
 mod action;
 mod adjust;
+mod airfire;
 mod arsenal;
 mod barrels;
 mod blade;
@@ -4397,6 +4398,23 @@ impl Frame {
         let own = self.car_hands(now_us, t);
         let eased = self.car_ease.step(own, now_us);
         let mine = own != [carhands::Whose::Game; 2];
+        let fallen = self.follower.fallen(ARMS_FALL_STREAK) || lying_down(t.ped, t.on_foot, now_us);
+        // Before the pause below: in a fall the arms may be the game's.
+        let pulled = self.hands.read(now_us / 1000).map_or(0.0, |h| {
+            h.buttons[pose::gun_hand()].map_or(0.0, |b| b.trigger)
+        });
+        // SAFETY: inside the hook (or the timer); `t.ped` is the local player's ped right now.
+        unsafe {
+            let free = !fallen
+                && !pedask::SWIMMING.yes(now_us)
+                && !pedask::LADDER.yes(now_us)
+                && !ride::flying(now_us)
+                && !ride::chute(now_us)
+                // A weapon that fires: not a bat, not something to throw.
+                && !blade::swings()
+                && !throw::is_thrown(reload::weapon());
+            airfire::frame(now_us, t.ped, t.on_foot && t.armed && free, pulled)
+        };
         // Before the pause below: who swims flat counts as fallen there.
         if swim::on() && pedask::SWIMMING.yes(now_us) {
             let hands = self.hands.read(now_us / 1000);
@@ -4405,7 +4423,7 @@ impl Frame {
         match arm_pause(
             t.on_foot,
             t.armed,
-            self.follower.fallen(ARMS_FALL_STREAK) || lying_down(t.ped, t.on_foot, now_us),
+            fallen,
             self.config.arms_in_vehicle || mine,
             self.config.arms_on_fall,
         ) {
@@ -4469,6 +4487,7 @@ impl Frame {
             // Where the picture is: the eye point, the headset's movement and the camera on the
             // eyes (eyes.rs), so the hands stay where the controllers are in the view.
             let eyes = eyes + self.lean_ped + self.eye_shift + self.wall_ped;
+            airfire::eyes(eyes);
             let arm_scale = self.scales().1;
             // SAFETY: as above.
             let axes = unsafe { viper_rt::engine::basis(t.ped) };
@@ -7028,6 +7047,10 @@ fn register(m: &mut Mod) {
     recoil::set_on(bool_setting(m, "recoil_off", true));
     recoil::set_early(bool_setting(m, "shake_early", true));
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
+    airfire::set_on(bool_setting(m, "air_fire", true));
+    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 511.0) as u32);
+    airfire::set_trace(bool_setting(m, "air_fire_trace", false));
+    airfire::set_ab(f32_setting(m, "air_fire_ab", 0.0, 0.0, 4.0) as u32);
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).
     let fire_rate = bool_setting(m, "fire_rate", true);
     cadence::set_on(fire_rate);
@@ -7252,6 +7275,8 @@ fn register(m: &mut Mod) {
                     unsafe { spread::start() },
                     unsafe { recoil::start() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr air fire: {}", unsafe { airfire::start() });
                 start_dot(g);
                 g.notify("VR: arms test ON")
             }
@@ -7966,6 +7991,7 @@ fn register(m: &mut Mod) {
         sidestep::unload();
         screen::unload();
         spread::unload();
+        airfire::unload();
         recoil::unload();
         lamps::unload();
         menulaser::unload();
@@ -8115,6 +8141,8 @@ fn toggle(g: &Game<'_>, shared: &Shared) -> Result<()> {
                     unsafe { spread::start() },
                     unsafe { recoil::start() }
                 );
+                // SAFETY: on the home thread; patches the game's functions the first time.
+                viper::log!("vr air fire: {}", unsafe { airfire::start() });
                 start_dot(g);
             }
             Err(e) => viper::log!("vr arms: off: {e}"),
@@ -9190,6 +9218,7 @@ fn tick(g: &Game<'_>, shared: &Shared) -> Result<Flow> {
     let thread = viper_rt::sys::thread_id();
     let gp = gameplay_rotation();
     recoil::tick(now_us, gp.yaw, gp.pitch, pose::shots_mine());
+    airfire::tick(now_us);
     let vehicle = me.vehicle().ok().flatten();
     let cabin = vehicle
         .as_ref()
