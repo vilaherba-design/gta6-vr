@@ -85,6 +85,7 @@ but does not link to it. Code that began in larp or its forks is listed in the t
 |---------|---------|-------|
 | [Cyberpunk 2077 VR port](https://github.com/dariulone/cyberpunk-vr-port) | MIT | Frame/pose labelling, depth-based stereo (OSR). Code may be reused with its MIT notice. |
 | [FRIK, Fallout 4 VR Body](https://github.com/rollingrock/Fallout-4-VR-Body) | GPL-3.0 | Body placement, head hiding, smoothing. Compatible with this repo's licence; keep its notices if code is reused. |
+| [larp-vr](https://github.com/egaliTechnology/larp-vr) v0.9.53 | GPL-3.0-or-later | Fists only with nothing at all in the hands, and the right stick whole for the fishing (`vivr/src/tool.rs`: no code taken). |
 | [larp-vr](https://github.com/egaliTechnology/larp-vr) | GPL-3.0 | Moving the game's global camera with the eye (hair drawn from the right place), motion vectors for AFW. |
 | OFXR-Bridge, HIGGS, PLANCK | GPL-3.0 | Ideas only so far. |
 | VRIK (Skyrim VR), AFW | Closed source | Inspiration only. Never copy or decompile. |

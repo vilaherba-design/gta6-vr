@@ -332,6 +332,14 @@ pub fn group_name(hash: u32) -> Option<&'static str> {
     unsafe { game::group_of(hash) }.map(|(_, _, name)| name)
 }
 
+/// The hash of its group.
+///
+/// # Safety
+/// A lookup the game itself does; on the home thread.
+pub unsafe fn group(hash: u32) -> Option<u32> {
+    game::group_of(hash).map(|(group, _, _)| group)
+}
+
 /// The holsters of each class, in the order they fill.
 fn places_for(c: Class) -> &'static [Place] {
     match c {
@@ -1488,7 +1496,8 @@ mod game {
                 ));
             }
             if let Some((w, since)) = h.pending {
-                if held == 0 && ped != 0 && h.check.is_none() {
+                let empty = held == 0 && !crate::tool::out(now_us);
+                if empty && ped != 0 && h.check.is_none() {
                     h.pending = None;
                     // SAFETY: the local player's ped, on the home thread; the hands are empty.
                     let ok = unsafe { equip_now(ped, w, 1) };
@@ -1546,7 +1555,12 @@ mod game {
             let carried = unsafe { carried(h, ped, now_us, g) };
             h.slots = assign(&carried, h.slots);
             FILLED.store(mask(h.slots), Ordering::Relaxed);
-            let in_hand = me.weapon_in_hand().ok().flatten().map_or(0, |w| w.hash());
+            // (0.9.269) The binoculars, the rod or the flashlight go away as a weapon does.
+            let in_hand = me
+                .weapon_in_hand()
+                .ok()
+                .flatten()
+                .map_or_else(|| crate::tool::hash(now_us), |w| w.hash());
             let act = decide(grab.place, in_hand, h.slots);
             let hand = if grab.hand == 0 { "left" } else { "right" };
             let instant = INSTANT.load(Ordering::Relaxed);

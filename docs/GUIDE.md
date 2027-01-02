@@ -180,6 +180,14 @@ menu > Controllers > "Weapon wheel in 3D".
 - **Rifle scopes:** with a sniper rifle, bring it up to your eye and look along it: you see
   through the scope, and the bullet goes where the cross is. Lower the rifle to leave it.
   Weapons > "Scope zoom" goes from 2 to 10 times; "Rifle scope" turns it off.
+- **Binoculars:** bring them to your eyes, or hold the left trigger, and you look through them where your
+  head points. The right stick up or down zooms, from 2 to 10 times.
+- **Flashlight:** the left trigger raises it, and the right one is the game's.
+- **Fishing rod:** hold the left trigger to hold it out; hold the right one and let go to cast. Then turn the
+  right stick round slowly to move the lure, pull the right trigger to hook the fish, fight it with the left
+  stick and turn the right one fast to reel in. **B** cuts the line. While the line is out the right stick does
+  not turn your view: press **B** or walk away to have it back.
+  Weapons > Holding them > "Tools in the hand" turns the three off.
 - **Fists:** on foot with empty hands, hold a trigger to close that hand and swing it fast to punch
   (`fists = false` in `vivr.toml` turns it off). The left trigger alone still talks, loots and
   locks on.
@@ -295,6 +303,18 @@ The other buttons, in any vehicle on land or water:
   health back. Let go before that and it goes back. With the hand kept still, the grip opens the weapon wheel.
 - **Radar on the wrist** (menu > HUD > "Radar on wrist"): look at the back of your left wrist, like a watch,
   to see the radar and your ammunition.
+- **Watch on the wrist**, beside that radar: the game's hour, your health in the outer ring, your armour in the
+  blue inner one and, when you are wanted, your stars. With each new star it flashes red and blue and the left
+  controller buzzes twice.
+- **Only on the wrist:** what your wrist shows (radar, stars, ammunition and health) is not on the panel too.
+  Energy, focus, money, the compass and messages stay there. With the weapon wheel open, or when the headset
+  does not see your left controller, all of it is back on the panel.
+- **Heartbeat:** with a quarter of your health or less both controllers beat like a heart, faster the worse you are.
+- **Rounds on the gun:** hold your gun up and look at it from the side, not aiming: beside it you see the rounds
+  in it and, smaller, those you carry for it. Amber: few; red: none.
+- **Subtitles by speaker:** what people say is written under whoever says it. Your own lines and phone calls stay
+  on the panel.
+- All of these are turned on and off in menu > HUD.
 
 ### Your body in the room
 
@@ -335,13 +355,14 @@ chooses by hand).
 | VR on | VR on / off |
 | Recenter | Where you look becomes "ahead" (as Numpad5) |
 | Picture | Field of view, image size, delay, prediction, 3D depth (stereo) and its strength, flat screen distance and width, scenes in 3D |
-| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar on the wrist, hide the crosshair, brightness |
+| Picture > Look | Contrast, colour, shadows and sharpening |
+| HUD | The size of this menu; the HUD panel: distance, size, height, follow your gaze, radar and watch on the wrist, only on the wrist, police alert, heartbeat, rounds on the gun, subtitles by speaker, hide the crosshair, brightness |
 | Controllers | Vibration (and each gun its own), stick dead zone, turning (smooth or snap turn and its angle), look back, steer by hand, both hands on the wheel, weapon wheel in 3D, pick things up, throw by hand |
 | Game | Sharp picture (no blur, grain, vignette), hide the body, body turn, side steps, food from the chest, lean on the bike, turn with the parachute, doors by hand, guide lights |
 | Body | **Calibrate** (height and arms), height, arm length, camera leads the body, crouch and lean, body follows you, hide the head, play seated, climb by hand |
 | Weapons | Virtual stock, rifle scope and its zoom, aim dot, kick, straight bullets, knives and bats |
 | Weapons > Reloading | Magazine in the hand, empty one drops, reload sounds, reload only by hand, slide, bolt, pump, rounds one by one, open the barrels |
-| Weapons > Holding them | Two-handed weapons, fingers on each gun, long gun on the back |
+| Weapons > Holding them | Two-handed weapons, fingers on each gun, tools in the hand, long gun on the back |
 | Weapons > Weapon in hand | The weapon you hold: where it sits in your hand and how it is turned |
 | Being tested | New things, not sure yet. On at first: real punches, drag people by hand, goods off shelves and the horn on the wheel. Off: steady lamps, hands at real size, people stagger and swim with your arms |
 | Exit game | Closes the game without taking the headset off: save first, then press **A** twice |
@@ -387,4 +408,5 @@ edit them by hand only for things they don't have (each line is explained in the
 | The view points the wrong way | Numpad5 (recenter). |
 | Motion sickness | Menu > Controllers > Turn: snap turn. Keep the game's frame rate as high as you can. |
 | The colours are grey or the HUD flickers | HDR is on. Update to 0.9.209 or later, which keeps it off, or turn it off in VODKA or larp (F10). |
+| The game closes as VR goes on (0.9.255 or older) | Write `postfx = false` right below the `[mod]` line of `vivr.toml`, or turn motion blur off in the emulator (F10) before turning VR on. Newer versions do not need it. |
 | The game closed | Send `vivr_host.log` and `vivr.log` in a [bug report](https://github.com/vilaherba-design/gta6-vr/issues/new/choose). |

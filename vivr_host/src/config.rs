@@ -104,8 +104,18 @@ pub(crate) struct Config {
     /// fall in one headset pixel when it is made smaller. render.rs. (0.5.103) With `own_other_eye`,
     /// the made eye's last picture too (othereye.hlsl, `old_sharp`); there it is read live.
     pub fine_filter: bool,
-    /// (0.5.18) Sharpening (CAS), 0 (off) to 1. render.rs.
+    /// (0.5.178) The second eye made by us (`own_other_eye`): what shines in puddles, wet streets and windows
+    /// that stand still is taken from that eye's own last picture (othereye.hlsl), read live.
+    pub own_shine: bool,
+    /// (0.5.18) Sharpening (CAS), 0 (off) to 1. render.rs. (0.5.166) Read live.
     pub sharpen: f32,
+    /// (0.5.166) The look of the game's picture in the headset (render.rs, `look`), read live. 0: as
+    /// the game made it. Contrast, -0.5 to 1.
+    pub contrast: f32,
+    /// (0.5.166) Stronger colours, the dull ones most; below 0 weaker (-1: grey).
+    pub colour: f32,
+    /// (0.5.166) Dark places lighter, or below 0 darker, -0.5 to 1.
+    pub shadows: f32,
     /// (0.5.19) With pure alternate eyes: the eye the game did not draw this frame for gets a
     /// picture made by PureDark's AFW plugin (PDAFWPlugin.dll, UEVR AFW beta 6, downloaded by the
     /// player into mods\) from this frame's picture, depth, motion vectors and camera (needs vivr
@@ -219,6 +229,9 @@ pub(crate) struct Config {
     /// (0.5.113) The runtime is told to draw without HDR (`LARP_HDR=0`), whatever its own settings
     /// say: see [`hdr_off`]. Read at the start.
     pub hdr_off: bool,
+    /// (0.5.166) false: the runtime's own frame pacing is turned off for this run
+    /// (`LARP_FRAME_PACING=0`): see [`engine_pacing`]. Read at the start.
+    pub engine_pacing: bool,
     /// The panel: metres in front of the head, its width in metres, metres up (negative: down)
     /// from the eyes' height.
     pub ui_distance: f32,
@@ -226,6 +239,19 @@ pub(crate) struct Config {
     pub ui_height: f32,
     /// The radar and the ammunition on the back of the left wrist too, when it is looked at.
     pub ui_wrist: bool,
+    /// (0.5.176) What is shown on the wrist is not on the panel.
+    pub ui_wrist_only: bool,
+    /// (0.5.167) There too, drawn by the host itself: a watch with the game's hour, the health and
+    /// the armour in rings and the wanted stars.
+    pub ui_watch: bool,
+    /// (0.5.167) A new wanted star: the watch flashes, the left controller buzzes twice.
+    pub police_alert: bool,
+    /// (0.5.167) With little health both controllers beat like a heart.
+    pub heartbeat: bool,
+    /// (0.5.167) The rounds in the gun beside it, when it is held up and looked at.
+    pub gun_rounds: bool,
+    /// (0.5.167) The subtitles under who speaks, not on the panel.
+    pub ui_speaker: bool,
     /// (0.5.86) The game's markers (down held on the direction pad) are shown over their places in
     /// the world, not on the panel.
     pub markers_in_world: bool,
@@ -278,7 +304,11 @@ impl Config {
         reflex_queue: Some(2),
         stereo_depth_nearest: true,
         fine_filter: true,
+        own_shine: true,
         sharpen: 0.3,
+        contrast: 0.0,
+        colour: 0.0,
+        shadows: 0.0,
         puredark: false,
         puredark_baseline: 0.0,
         label_by_draw: true,
@@ -322,10 +352,17 @@ impl Config {
         ui_capture: true,
         start_fixes: true,
         hdr_off: true,
+        engine_pacing: false,
         ui_distance: 1.5,
         ui_width: 1.4,
         ui_height: -0.05,
         ui_wrist: true,
+        ui_wrist_only: true,
+        ui_watch: true,
+        police_alert: true,
+        heartbeat: true,
+        gun_rounds: true,
+        ui_speaker: true,
         markers_in_world: true,
         ui_follow_deg: 20.0,
         ui_pixels: 1920,
@@ -498,6 +535,10 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
                 parse_bool(v).map(|x| c.stereo_depth_nearest = x).is_some()
             }
             "fine_filter" | "filtro_fino" => parse_bool(v).map(|x| c.fine_filter = x).is_some(),
+            "own_shine" => parse_bool(v).map(|x| c.own_shine = x).is_some(),
+            "contrast" | "contraste" => parse_f32(v, -0.5, 1.0).map(|x| c.contrast = x).is_some(),
+            "colour" | "color" => parse_f32(v, -1.0, 1.0).map(|x| c.colour = x).is_some(),
+            "shadows" | "sombras" => parse_f32(v, -0.5, 1.0).map(|x| c.shadows = x).is_some(),
             "sharpen" | "nitidez" => parse_f32(v, 0.0, 1.0).map(|x| c.sharpen = x).is_some(),
             "puredark" | "afw" => parse_bool(v).map(|x| c.puredark = x).is_some(),
             "label_by_draw" | "etiqueta_al_dibujar" => {
@@ -626,9 +667,16 @@ pub(crate) fn parse(text: &str) -> (Config, String, Vec<String>) {
             "ui_capture" | "hud_propio" => parse_bool(v).map(|x| c.ui_capture = x).is_some(),
             "start_fixes" => parse_bool(v).map(|x| c.start_fixes = x).is_some(),
             "hdr_off" => parse_bool(v).map(|x| c.hdr_off = x).is_some(),
+            "engine_pacing" => parse_bool(v).map(|x| c.engine_pacing = x).is_some(),
             "ui_distance" => parse_f32(v, 0.4, 5.0).map(|x| c.ui_distance = x).is_some(),
             "ui_width" => parse_f32(v, 0.2, 6.0).map(|x| c.ui_width = x).is_some(),
             "ui_wrist" => parse_bool(v).map(|x| c.ui_wrist = x).is_some(),
+            "ui_wrist_only" => parse_bool(v).map(|x| c.ui_wrist_only = x).is_some(),
+            "ui_watch" => parse_bool(v).map(|x| c.ui_watch = x).is_some(),
+            "police_alert" => parse_bool(v).map(|x| c.police_alert = x).is_some(),
+            "heartbeat" => parse_bool(v).map(|x| c.heartbeat = x).is_some(),
+            "gun_rounds" => parse_bool(v).map(|x| c.gun_rounds = x).is_some(),
+            "ui_speaker" => parse_bool(v).map(|x| c.ui_speaker = x).is_some(),
             "markers_in_world" => parse_bool(v).map(|x| c.markers_in_world = x).is_some(),
             "ui_height" => parse_f32(v, -2.0, 2.0).map(|x| c.ui_height = x).is_some(),
             "ui_follow_deg" => parse_f32(v, 0.0, 90.0)
@@ -769,6 +817,13 @@ pub(crate) fn load(first: bool) {
     );
     crate::log!("settings (0.5.107): lens_view={}", c.lens_view);
     crate::log!("settings (0.5.123): hands_ahead={}", c.hands_ahead);
+    crate::log!(
+        "settings (0.5.166): contrast={} colour={} shadows={} sharpen={}",
+        c.contrast,
+        c.colour,
+        c.shadows,
+        c.sharpen
+    );
     crate::log!("settings (0.5.60): dlss_per_eye={}", c.dlss_per_eye);
     crate::log!(
         "settings (0.5.112): dlss_center={} dlss_center_edges={} dlss_center_show={} dlss_timing={}",
@@ -781,7 +836,11 @@ pub(crate) fn load(first: bool) {
     crate::log!("settings (0.5.63): wheel_two_hands={}", c.wheel_two_hands);
     crate::log!("settings (0.5.70): start_fixes={}", c.start_fixes);
     crate::log!("settings (0.5.163): quest_icons={}", c.quest_icons);
-    crate::log!("settings (0.5.113): hdr_off={}", c.hdr_off);
+    crate::log!(
+        "settings (0.5.113): hdr_off={} engine_pacing={}",
+        c.hdr_off,
+        c.engine_pacing
+    );
     crate::log!("settings (0.5.19): puredark={} puredark_baseline={} (0 = the headset's IPD) puredark_near={} puredark_fast_hand={}", c.puredark, c.puredark_baseline, c.puredark_near, c.puredark_fast_hand);
 }
 
@@ -797,6 +856,19 @@ pub(crate) fn hdr_off() {
         // `SetEnvironmentVariableW`: allowed under the loader lock.
         std::env::set_var("LARP_HDR", "0");
         crate::log!("HDR off for this run (LARP_HDR=0): the headset has no HDR (hdr_off)");
+    }
+}
+
+/// (0.5.166) From `DllMain`, as [`hdr_off`]. VODKA and vodka-continued (`framepace.rs` there, on unless
+/// its `frame_pacing` setting is off) hold each picture back until the time the last ones took has
+/// gone by, for an even pace on a monitor that is slower than the game's limit. In the headset the
+/// runtime does that, and `fps_lock` when it is on: the picture only gets there later (measured in the
+/// game at 38 fps, 90 Hz: 17 ms later, 2 ms with `fps_lock = "half"`; as many fps without it).
+pub(crate) fn engine_pacing() {
+    let c = get();
+    if c.enabled && !c.engine_pacing {
+        std::env::set_var("LARP_FRAME_PACING", "0");
+        crate::log!("the runtime's frame pacing is off for this run (LARP_FRAME_PACING=0)");
     }
 }
 
@@ -824,6 +896,15 @@ mod tests {
         assert!(parse("own_other_eye = true\n").0.own_other_eye && !parse("").0.own_other_eye);
         assert!(parse("lens_view = true\n").0.lens_view && !parse("").0.lens_view);
         assert_eq!(parse("").0.hands_ahead, 0.0);
+        let look = |t: &str| {
+            let c = parse(t).0;
+            [c.contrast, c.colour, c.shadows, c.sharpen]
+        };
+        assert_eq!(look(""), [0.0, 0.0, 0.0, 0.3]);
+        assert_eq!(
+            look("contraste = 0,35\ncolour = 3\nshadows = -2\nsharpen = 0.5\n"),
+            [0.35, 1.0, -0.5, 0.5]
+        );
         assert_eq!(parse("hands_ahead = 0.8\n").0.hands_ahead, 0.8);
         assert!(parse("dlss_per_eye = true\n").0.dlss_per_eye && !parse("").0.dlss_per_eye);
         let center = |v: &str| parse(&format!("dlss_center = {v}\n")).0.dlss_center;
@@ -841,6 +922,7 @@ mod tests {
         assert!(c.dlss_center == 0.0 && !c.dlss_timing && !c.dlss_center_show);
         assert!(!parse("start_fixes = false\n").0.start_fixes && parse("").0.start_fixes);
         assert!(!parse("hdr_off = false\n").0.hdr_off && parse("").0.hdr_off);
+        assert!(parse("engine_pacing = on\n").0.engine_pacing && !parse("").0.engine_pacing);
         assert_eq!(parse("").0.move_dir, MoveDir::Hand);
         assert_eq!(
             parse("direccion_paso = \"cabeza\"").0.move_dir,

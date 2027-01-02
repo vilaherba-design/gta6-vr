@@ -297,6 +297,25 @@ impl Names {
     }
 }
 
+/// The bones' places of the people whose head is asked for ([`head_of`]).
+struct Heads(core::cell::UnsafeCell<Names>);
+// SAFETY: only the home thread is here, one call at a time.
+unsafe impl Sync for Heads {}
+static HEADS: Heads = Heads(core::cell::UnsafeCell::new(Names::NEW));
+
+/// Where somebody's head is drawn (world), in a vehicle too; where its joint is not as expected,
+/// about where it would be.
+///
+/// # Safety
+/// `ped` is a live ped, on the home thread.
+pub unsafe fn head_of(ped: usize) -> Vec3 {
+    let names = &mut *HEADS.0.get();
+    names
+        .joints(ped)
+        .and_then(|j| j[2])
+        .unwrap_or_else(|| engine::position(ped) + Vec3::new(0.0, 0.0, 0.62))
+}
+
 // --- A push ----------------------------------------------------------------------------------------
 
 /// (1.0.2.1) `fn(u32 ped number) -> usize`: the component of a ped that has its limp body, and

@@ -119,6 +119,14 @@ Un anillo te enseña dónde ir: ámbar es «ve ahí» y verde es «ya estás» (
 
 **Mira telescópica:** con un rifle de francotirador, llévalo al ojo y mira a lo largo de él. Verás por la mira, y la bala va a donde está la cruz. Baja el rifle para salir. El aumento va de 2 a 10 en menú VR > **Armas** > **Aumento de la mira**, y se apaga en **Mira telescópica**.
 
+**Prismáticos:** acércalos a los ojos, o mantén el gatillo izquierdo, y miras por ellos hacia donde apunta tu cabeza. La palanca derecha arriba o abajo cambia el aumento, de 2 a 10.
+
+**Linterna:** el gatillo izquierdo la levanta, y el derecho es el del juego.
+
+**Caña de pescar:** mantén el gatillo izquierdo para sacarla hacia delante; mantén el derecho y suéltalo para lanzar. Luego gira despacio la palanca derecha en círculos para mover el señuelo, aprieta el gatillo derecho para enganchar el pez, pelea con la palanca izquierda y gira rápido la derecha para recoger. **B** corta el sedal. Con el sedal fuera la palanca derecha no gira la vista: pulsa **B** o aléjate andando para recuperarla.
+
+Las tres se apagan en menú VR > **Armas** > **Sujetarlas** > **Útiles en la mano**.
+
 ## Lanzar y coger cosas
 
 <img src="guide/es/throw.svg" alt="Lanzar con el brazo" width="900">
@@ -186,6 +194,12 @@ Para disparar con el paracaídas abierto, mantén el gatillo izquierdo y aprieta
 - **Comer, beber y bucear:** agarre derecho, solo cuando el juego lo permite.
 - **Comida del pecho:** se enciende y se apaga en menú VR > **Juego** > **Comida del pecho**. Cierra el agarre izquierdo en el lado izquierdo del pecho y sube la mano a la boca sin parar: la comida sale en la mano, el mando vibra y al llegar a la boca recuperas vida. Si dejas la mano quieta con el agarre cerrado, se abre la rueda de armas. Si la sueltas antes, vuelve a la bolsa.
 - **Radar en la muñeca:** se enciende y se apaga en menú VR > **HUD** > **Radar en la muñeca**. Mira el dorso de tu muñeca izquierda, como un reloj, y verás el radar y la munición.
+- **Reloj en la muñeca:** está en esa misma muñeca, junto al radar. Enseña la hora del juego, tu vida en el anillo de fuera, tu chaleco en el anillo azul de dentro y, si te buscan, tus estrellas. Con cada estrella nueva parpadea en rojo y azul y el mando izquierdo vibra dos veces.
+- **Solo en la muñeca:** lo que ya sale en la muñeca (radar, estrellas, balas y vida) no se repite en el panel. Siguen allí la energía, la concentración, el dinero, la brújula y los avisos. Con la rueda de armas abierta, o si las gafas dejan de ver el mando izquierdo, vuelve todo al panel.
+- **Latido:** con un cuarto de vida o menos, los dos mandos laten como un corazón, más deprisa cuanto peor estás.
+- **Balas junto al arma:** levanta el arma y mírala de lado, sin apuntar: junto a ella salen las balas del cargador y, más pequeñas, las que te quedan guardadas. En ámbar, pocas; en rojo, ninguna.
+- **Subtítulos con quien habla:** lo que dice la gente sale escrito debajo de quien lo dice. Lo que dice tu personaje y las llamadas siguen en el panel.
+- Todo esto se enciende y se apaga en menú VR > **HUD**.
 
 ## Tu cuerpo en la habitación
 
@@ -206,13 +220,14 @@ Se abre apretando los **dos sticks** o con **Ctrl + Alt + M**. El stick izquierd
 | VR encendida | Activar o apagar la VR |
 | Recentrar | Recentrar la vista, como Num 5 |
 | Imagen | Campo de visión, tamaño de imagen, 3D y pantalla plana |
-| HUD | Tamaño de este menú, panel del HUD, radar en la muñeca, ocultar la cruz de apuntar y brillo |
+| Imagen > Aspecto | Contraste, color, sombras y nitidez |
+| HUD | Tamaño de este menú, panel del HUD, radar y reloj en la muñeca, solo en la muñeca, aviso de policía, latido, balas junto al arma, subtítulos con quien habla, ocultar la cruz de apuntar y brillo |
 | Mandos | Vibración (y propia de cada arma), zona muerta, tipo de giro, mirar atrás, volante con la mano, rueda de armas en 3D, coger cosas y lanzar |
 | Juego | Imagen nítida, giro del cuerpo, pasos laterales, comida del pecho, inclinarse en la moto, giro con el paracaídas, puertas con la mano y anillos de ayuda |
 | Cuerpo | Calibrar, altura, largo de brazos, jugar sentado y trepar con las manos |
 | Armas | Culata virtual, mira telescópica y su aumento, punto de impacto, retroceso, balas rectas, cuchillos y bates |
 | Armas > Recargar | Todo lo de recargar: cargador, corredera, palanca, bomba, cartuchos de uno en uno y abrir los cañones |
-| Armas > Sujetarlas | Dos manos, dedos según el arma y arma larga a la espalda |
+| Armas > Sujetarlas | Dos manos, dedos según el arma, útiles en la mano y arma larga a la espalda |
 | Armas > Arma en la mano | Cómo queda en tu mano el arma que llevas |
 | En pruebas | Novedades aún sin confirmar. Vienen encendidas: puñetazos de verdad, arrastrar a gente, coger de estantes y claxon en el volante. Apagadas: lámparas fijas, manos a tamaño real, gente se tambalea y nadar con los brazos |
 | Salir del juego | Cierra el juego sin quitarte las gafas: guarda antes y pulsa **A** dos veces |
@@ -240,6 +255,7 @@ Están en la carpeta de mods, junto a los DLL, y el menú y el lanzador los escr
 | La vista mira hacia otro lado | Num 5 |
 | Te mareas | Menú VR > **Mandos** > **Giro**: a saltos |
 | Los colores se ven grises o el HUD parpadea | El HDR está encendido. Actualiza a la 0.9.209 o posterior, que lo quita, o apágalo en VODKA o larp (F10) |
+| El juego se cierra al encender la VR (0.9.255 o anterior) | Escribe `postfx = false` justo debajo de la línea `[mod]` de `vivr.toml`, o apaga el desenfoque de movimiento del emulador (F10) antes de encender la VR. Las versiones nuevas no lo necesitan |
 | El juego se cierra al arrancar | A veces pasa también sin mods: ábrelo otra vez |
 
 Si el juego se cierra, manda `vivr_host.log` y `vivr.log` en un [aviso de fallo](https://github.com/vilaherba-design/gta6-vr/issues/new/choose).

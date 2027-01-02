@@ -69,6 +69,12 @@ fn the_made_eye_sees_what_it_should() {
     let passer = std::cell::Cell::new(None::<[f64; 2]>);
     let far = std::cell::Cell::new(1.1);
     let passes = |p: &[f64; 3]| passer.get().is_some() && (p[1] - far.get()).abs() < 1e-6;
+    // How far the wall is, and (a wet wall) the eye it is seen from, if something 30 m behind it shines in it.
+    let back = std::cell::Cell::new(6.0);
+    let wet = std::cell::Cell::new(false);
+    let from = std::cell::Cell::new([0.0; 3]);
+    // (A light on the wall that goes to the side between the two pictures.)
+    let lamp = std::cell::Cell::new(false);
     let tan = (99f64.to_radians() * 0.5).tan();
     // What is seen at a place of the picture (0 to 1): the point, and whether it is the board's.
     let hit = |k: usize, c: &Cam, at: [f64; 2]| -> ([f64; 3], bool) {
@@ -109,7 +115,7 @@ fn the_made_eye_sees_what_it_should() {
                     return (there, false);
                 }
             }
-            (on(6.0), false)
+            (on(back.get()), false)
         }
     };
     // (Fine lines on the board, five pixels each, to see how sharp the made picture is.)
@@ -128,8 +134,19 @@ fn the_made_eye_sees_what_it_should() {
         } else if passes(&p) {
             let x = p[0] - passer.get().unwrap()[k];
             [0.5, wave(x * 30.0) + 0.2, wave(p[2] * 30.0) - 0.2]
+        } else if wet.get() {
+            let o = from.get();
+            let on = (p[1] + 30.0 - o[1]) / (p[1] - o[1]);
+            let shine = |i: usize| wave((o[i] + (p[i] - o[i]) * on) * 1.9) * 1.6 - 0.3;
+            [0.1, shine(0), wave(p[2] * 7.0)]
         } else {
-            [0.1, wave(p[0] * 7.0), wave(p[2] * 7.0)]
+            let by = [p[0] - 0.2 - 0.25 * k as f64, p[2] - 1.9];
+            let light = if lamp.get() && by[0].hypot(by[1]) < 0.25 {
+                0.4
+            } else {
+                0.0
+            };
+            [0.1 + light, wave(p[0] * 7.0), wave(p[2] * 7.0)]
         }
     };
     let centre = |x: usize, y: usize, w: usize, h: usize, j: [f64; 2]| {
@@ -141,6 +158,7 @@ fn the_made_eye_sees_what_it_should() {
     let byte = |v: f64| (v * 255.0).round() as u8;
     let picture = |k: usize, c: &Cam| -> Vec<u8> {
         let mut out = Vec::new();
+        from.set(axes(c).1);
         for y in 0..H {
             for x in 0..W {
                 // (Soft edges, as DLSS leaves them.)
@@ -390,7 +408,20 @@ fn the_made_eye_sees_what_it_should() {
                     );
                     passer.set(None);
                 }
+                back.set(1.5);
+                wet.set(true);
                 *truth.borrow_mut() = picture(1, &want);
+                let fresh = frame(1, &now, Some(motion_of(&now, &then)), 8);
+                let old = frame(0, &then, None, 7);
+                let wrong = [true, false].map(|on| {
+                    crate::config::update(|c| c.own_shine = on);
+                    judge(&fresh, Some(&old)).0
+                });
+                crate::config::update(|c| c.own_shine = true);
+                println!("eye {eye}: a wet wall, a view for each eye: {wrong:?}");
+                assert!(wrong[0] * 2 < wrong[1], "{wrong:?}");
+                back.set(6.0);
+                wet.set(false);
                 continue;
             }
             let (wrong, hidden, hidden_wrong, ghosts) = judge(&fresh, Some(&old));
@@ -466,6 +497,42 @@ fn the_made_eye_sees_what_it_should() {
             );
             assert!(off[0] < off[1] * 0.9, "{off:?}");
             fine.set(false);
+            // Something far off that shines in a wet wall: where this eye sees it, not where the other does.
+            // And a light that moves over a dry one: where it is now, and somebody who passes by after a
+            // hitch (the motion does not lead to the last picture): no later than without it.
+            back.set(1.5);
+            let both = |fresh: &Frame, old: &Frame| {
+                let wrong = [true, false].map(|on| {
+                    crate::config::update(|c| c.own_shine = on);
+                    judge(fresh, Some(old)).0
+                });
+                crate::config::update(|c| c.own_shine = true);
+                wrong
+            };
+            for (what, is_wet) in [("a wet wall", true), ("a light", false), ("a hitch", false)] {
+                wet.set(is_wet);
+                lamp.set(what == "a light");
+                passer.set((what == "a hitch").then_some([0.3, 0.33]));
+                *truth.borrow_mut() = picture(1, &want);
+                let fresh = frame(1, &now, Some(motion_of(&now, &then)), 8);
+                let old = frame(0, &then, None, if what == "a hitch" { 5 } else { 7 });
+                let wrong = both(&fresh, &old);
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    format!("own_other_eye: {what}, eye {eye}: {wrong:?} wrong with own_shine and without\n")
+                        .as_bytes(),
+                );
+                if is_wet {
+                    // (What is left: the head went a little, and what shines does not go as the wall does.)
+                    assert!(wrong[0] * 3 < wrong[1], "{wrong:?}");
+                } else {
+                    assert!(wrong[0] <= wrong[1] + W * H / 400, "{what}: {wrong:?}");
+                }
+            }
+            lamp.set(false);
+            passer.set(None);
+            back.set(6.0);
+            wet.set(false);
         }
     }
 }

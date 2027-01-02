@@ -125,6 +125,9 @@ air_fire = true
 blade_swing = true
 # The empty magazine falls out by itself.
 mag_drops = true
+# Binoculars, fishing rod and flashlight: the triggers work them, and the binoculars at your eyes (or
+# the left trigger) show what they see; right stick up or down zooms (false: as before 0.9.269).
+hand_tools = true
 # A sniper rifle at your eye shows its scope; how many times it brings things closer (2 to 10).
 scope = true
 scope_zoom = 4.0

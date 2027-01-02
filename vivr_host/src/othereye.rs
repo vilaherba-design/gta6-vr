@@ -47,6 +47,8 @@ const KEPT_BEFORE: u32 = 8;
 const KEPT_FITS: u32 = 16;
 /// The last picture is read with Catmull-Rom between its pixels (`fine_filter`; 0.5.103).
 const FINE: u32 = 32;
+/// What shines in smooth things that stand still is the made eye's own (`own_shine`; 0.5.178).
+const SHINE: u32 = 64;
 /// What was kept this many frames before is still gone on with (a hitch or two).
 const KEPT_FOR: u32 = 8;
 
@@ -109,7 +111,7 @@ struct Gpu {
     heap: ID3D12DescriptorHeap,
     increment: usize,
     ours: Vec<ID3D12Resource>,
-    /// What each eye saw behind the hands, at half size: two for the left eye (one is written from
+    /// What each eye saw behind the hands: two for the left eye (one is written from
     /// the other), two for the right one.
     kept: Vec<ID3D12Resource>,
     /// Which of an eye's two is the newest, and the picture last put in it (its stamp and camera).
@@ -348,6 +350,9 @@ impl OtherEye {
         }
         if cfg.fine_filter {
             consts.flags |= FINE;
+        }
+        if cfg.own_shine {
+            consts.flags |= SHINE;
         }
         let now = Source {
             color: &frame.tex,
@@ -603,8 +608,7 @@ impl Gpu {
             self.ours.push(self.texture(width, height, format)?);
         }
         for _ in 0..4 {
-            let half = (width.div_ceil(2), height.div_ceil(2));
-            self.kept.push(self.texture(half.0, half.1, KEPT)?);
+            self.kept.push(self.texture(width, height, KEPT)?);
         }
         self.made_for = (width, height, f);
         Ok(true)
@@ -747,13 +751,7 @@ impl Gpu {
         list.SetComputeRoot32BitConstants(1, CONSTANTS, std::ptr::from_ref(consts).cast(), 0);
         let go = |pass: usize| {
             list.SetPipelineState(&self.passes[pass]);
-            // (What is kept is half as wide and as high.)
-            let group = if pass == 0 { 16 } else { 8 };
-            list.Dispatch(
-                consts.size[0].div_ceil(group),
-                consts.size[1].div_ceil(group),
-                1,
-            );
+            list.Dispatch(consts.size[0].div_ceil(8), consts.size[1].div_ceil(8), 1);
         };
         if keep {
             let access = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;

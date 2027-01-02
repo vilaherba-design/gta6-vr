@@ -2383,7 +2383,7 @@ fn block_wanted(now: u64) -> bool {
     let wrote = WROTE_US.load(Ordering::Relaxed);
     BLOCK_ALLOW.load(Ordering::Relaxed) == 0
         // 0.9.164: these solvers are what puts the phone in the hand (phone.rs).
-        && !crate::phone::out(now)
+        && !crate::tool::game_holds(now)
         && wrote != 0
         && now.saturating_sub(wrote) < BLOCK_ARMS_US
 }
@@ -5367,7 +5367,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             .filter(|g| g.ok[k] != 0 && u32::from(g.bone[k]) < n && u32::from(g.parent[k]) < n)
             .filter(|_| wheel.is_none())
             // 0.9.164: the phone stays in the hand as the game has it (phone.rs).
-            .filter(|_| k != 1 || !crate::phone::out(now))
+            .filter(|_| k != 1 || !crate::tool::game_holds(now))
             // 0.9.193: the left hand's only in a vehicle, where it holds the gun.
             .filter(|_| k == 1 || car_gun.is_some())
         {
@@ -5412,7 +5412,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             }
         }
         // The fingers as the controller's trigger, grip and buttons say (fingers.rs).
-        if wheel.is_none() && (k != 1 || !crate::phone::out(now)) {
+        if wheel.is_none() && (k != 1 || !crate::tool::game_holds(now)) {
             crate::fingers::pose_hand(
                 k,
                 skel,
@@ -5555,7 +5555,7 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             skel,
             buf,
             n as usize,
-            [hand(0), hand(1).filter(|_| !crate::phone::out(now))],
+            [hand(0), hand(1).filter(|_| !crate::tool::game_holds(now))],
         );
         WROTE_US.store(now, Ordering::Relaxed);
         FOLLOWED.store(followed, Ordering::Relaxed);

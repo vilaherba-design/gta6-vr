@@ -28,6 +28,7 @@ mod center;
 mod config;
 mod cuts;
 mod depth;
+mod dial;
 mod dump;
 mod exit;
 mod eyedlss;
@@ -55,10 +56,13 @@ mod patcher;
 mod phoneb;
 mod render;
 mod rumble;
+mod sheet;
 mod shm;
+mod speech;
 mod titleui;
 mod turnwide;
 mod view;
+mod watch;
 mod wheel;
 mod xr;
 
@@ -101,6 +105,7 @@ pub unsafe extern "system" fn DllMain(
             log!("vivr_host {VERSION} loaded into {}", logger::exe_name());
             config::load(true);
             config::hdr_off();
+            config::engine_pacing();
             // (0.5.19) The camera block the mod opens (only memory calls: allowed here).
             if !cam::create() {
                 log!("could not make Local\\VivrCam1 (the frames' cameras)");

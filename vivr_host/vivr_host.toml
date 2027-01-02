@@ -141,9 +141,20 @@ dlss_timing = false
 # for smoother movement and whole edges round the gun, the hands and the cars. Goes before puredark,
 # except while the game's markers or weapon wheel blur the picture, and needs no other file.
 own_other_eye = false
+# With own_other_eye: what shines in puddles, wet streets, windows and smooth walls that stand still keeps
+# its place in each eye, and does not jump to the side and back (a flicker). Not at speed, in a car.
+own_shine = true
 # Reads the picture with a finer filter (Catmull-Rom): when it is resized for the headset, and with
 # own_other_eye also what comes from the eye's last picture (hands, gun, the car's inside: sharper).
 fine_filter = true
+# The look of the game's picture in the headset (VR menu > Picture > Look), seen within a second. 0: as
+# the game draws it. Contrast (-0.5 to 1), stronger colours (-1 to 1, the dull ones most) and lighter shadows (-0.5
+# to 1). The HUD and the menus on their panel keep their own colours.
+contrast = 0
+colour = 0
+shadows = 0
+# Sharpening, 0 to 1. Too much draws hard edges and makes leaves and wires shimmer.
+sharpen = 0.3
 # With both: PureDark's AFW add-on makes the other eye of every frame, for smoother movement. Needs
 # PDAFWPlugin.dll beside this file (not included: it is not ours).
 puredark = false
@@ -156,6 +167,9 @@ puredark_near_fix = true
 
 # Hold the game to a whole part of the headset's refresh: "half" (45 of 90 Hz) or "off".
 fps_lock = "off"
+# false = the runtime (VODKA, vodka-continued) does not pace the game's pictures by itself: that is for a
+# monitor, and in the headset each one only gets there later. Read only when the game starts.
+engine_pacing = false
 
 # Only to force an OpenXR runtime other than the one active in Windows:
 # runtime_json = "C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"
@@ -257,6 +271,24 @@ ui_distance = 1.50
 ui_width = 1.54
 # The radar and your ammo on the back of the left wrist, when you look at it like a watch.
 ui_wrist = true
+# (0.5.176) What you have on the wrist (radar, stars, ammo, and health with the watch) is not on the panel
+# too. What is only there stays: energy, focus, money, compass, messages. It all comes back while the left
+# controller is not seen, with the weapon wheel and in the game's menus.
+ui_wrist_only = true
+# (0.5.167) A watch there: the game's hour, your health (outer ring) and armour (inner ring, blue) and
+# your wanted stars.
+ui_watch = true
+# (0.5.167) A new wanted star: the watch flashes red and blue, and the left controller buzzes twice.
+police_alert = true
+# (0.5.167) With a quarter of your health or less, both controllers beat like a heart
+# (not while the game's own rumble goes on).
+heartbeat = true
+# (0.5.167) The rounds in your gun and those you carry for it, beside it, when you hold it up and look
+# at it (never in the sights).
+gun_rounds = true
+# (0.5.167) The subtitles under the person who speaks. Yours, and those of a phone or the radio, stay on
+# the panel.
+ui_speaker = true
 # (0.5.86) The game's markers (right stick pressed in and held down) over their places in the world.
 # false = on the panel, as before.
 markers_in_world = true

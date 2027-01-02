@@ -1,4 +1,9 @@
-//! Post-processing for the headset through the game's own settings (`postfx`, on by default):
+//! Post-processing for the headset through the game's own settings (`postfx`, off by default: it
+//! CLOSES the game as VR comes on when the game's motion blur is on. Seen 2027-01-02 under
+//! vodka-continued, mod 0.9.256: every one of 6 starts, 0xC0000005 at the game's +0x5387667 right
+//! after the call below; with `postfx = false`, or the blur off already so that nothing is asked for,
+//! none. The likely reason is the frame reset that the restart-pending block asks for. sharp.rs takes
+//! the motion blur out of the picture without it). What it does:
 //! while VR is on, the game's motion blur is off the way the game's own menu turns it off, by
 //! its settings manager, in memory only. The settings file is not touched: the manager's set
 //! keeps the change in memory, and nothing here asks the game to save. VR off (or the mod

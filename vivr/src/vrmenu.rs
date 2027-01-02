@@ -164,6 +164,8 @@ const fn act(label: &'static str, a: Act, desc: &'static str) -> Item {
 
 /// The page of the weapon in the hand.
 const PAGE_ADJUST: u8 = 8;
+/// The look of the picture.
+const PAGE_LOOK: u8 = 11;
 
 const H: Src = Src::Host;
 const M: Src = Src::Mod;
@@ -260,6 +262,47 @@ static PICTURE: &[Item] = &[
     num("Screen width", "screen_width", H, (0.5, 20.0, 0.1, 1), "m", 3.2, "The width of the flat screen."),
     flag("Scenes in 3D", "scenes_3d", M, true,
         "You are inside the game's cutscenes and look round with your head. Off: the flat screen."),
+    page("Look", PAGE_LOOK, "Contrast, colour, shadows and sharpening. You see each change at once."),
+];
+
+/// The look of the game's picture in the headset (the host's render.rs, `look`).
+static LOOK: &[Item] = &[
+    num(
+        "Contrast",
+        "contrast",
+        H,
+        (-0.5, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More makes dark things darker and light ones lighter. 0: as the game draws it.",
+    ),
+    num(
+        "Colour",
+        "colour",
+        H,
+        (-1.0, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More makes colours stronger, the dull ones most. 0: as the game draws it.",
+    ),
+    num(
+        "Shadows",
+        "shadows",
+        H,
+        (-0.5, 1.0, 0.05, 2),
+        "",
+        0.0,
+        "More lets you see better in the dark; less makes it deeper. 0: as the game draws it.",
+    ),
+    num(
+        "Sharpening",
+        "sharpen",
+        H,
+        (0.0, 1.0, 0.05, 2),
+        "",
+        0.3,
+        "More looks crisper; too much draws hard edges and makes leaves and wires shimmer.",
+    ),
 ];
 
 static HUD: &[Item] = &[
@@ -288,9 +331,26 @@ static HUD: &[Item] = &[
         "The panel follows you when you look more than this many degrees to a side (0 = always in front)."),
     flag("Radar on wrist", "ui_wrist", H, true,
         "Look at the back of your left wrist, like a watch, to see the radar and your ammo."),
+    page("Watch and subtitles", 12, "The watch on your wrist, the police alert, the heartbeat, the rounds on the gun and the subtitles by who speaks."),
     flag("Hide the crosshair", "ui_hide_reticle", H, true,
         "Hides the game's aiming cross in the middle of the panel: you aim with your hand."),
     num("Brightness", "ui_brightness", H, (0.2, 3.0, 0.05, 2), "", 1.0, "The brightness of the panel."),
+];
+
+/// What tells you things without the panel (0.9.258).
+static TELLING: &[Item] = &[
+    flag("Only on the wrist", "ui_wrist_only", H, true,
+        "What your wrist shows (radar, stars, ammo, health) is left out of the panel. The rest stays there."),
+    flag("Watch on wrist", "ui_watch", H, true,
+        "On that same wrist, a watch with the game's hour, your health (outer ring), your armour (blue ring) and your wanted stars."),
+    flag("Police alert", "police_alert", H, true,
+        "With each new wanted star the watch flashes red and blue, and your left controller buzzes twice."),
+    flag("Heartbeat", "heartbeat", H, true,
+        "With a quarter of your health or less, both controllers beat like a heart, faster the worse you are."),
+    flag("Rounds on the gun", "gun_rounds", H, true,
+        "Hold your gun up and look at it to see beside it the rounds in it and those you carry. Never while you aim."),
+    flag("Subtitles by speaker", "ui_speaker", H, true,
+        "What people say is written under whoever says it. Your own lines, and phone calls, stay on the panel."),
 ];
 
 static CONTROLS: &[Item] = &[
@@ -428,6 +488,8 @@ static HOLDING: &[Item] = &[
     flag("Two-handed weapons", "two_hand", M, true,
         "With a long gun, your other hand holds the barrel when you bring it close."),
     flag("Fingers on each gun", "gun_fingers", M, true, "Your left hand holds every gun with its own grip."),
+    flag("Tools in the hand", "hand_tools", M, true,
+        "Binoculars, rod and flashlight work with the triggers. Bring the binoculars to your eyes to look; right stick: zoom."),
     flag("Long gun on back", "gun_on_back", M, true,
         "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
@@ -504,6 +566,8 @@ fn page_items(n: u8) -> &'static [Item] {
         8 => ADJUST,
         9 => HOLDING,
         10 => TESTING,
+        PAGE_LOOK => LOOK,
+        12 => TELLING,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -524,6 +588,8 @@ fn page_title(n: u8) -> &'static str {
         8 => "Weapon in hand",
         9 => "Holding them",
         10 => "Being tested",
+        PAGE_LOOK => "Look",
+        12 => "Watch and subtitles",
         _ => "VR",
     }
 }
@@ -1291,6 +1357,7 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "hand_grab" => b(crate::grab::on()),
         "hand_doors" => b(crate::door::on()),
         "guides" => b(crate::guide::on()),
+        "hand_tools" => b(crate::tool::on()),
         "scope" => b(crate::scope::on()),
         "scope_zoom" => crate::scope::zoom(),
         "wheel_3d" => b(crate::wheel::on()),
@@ -1419,6 +1486,8 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::climb::set_on(on);
     } else if item.key == "gun_rumble" {
         crate::kick::set_rumble(on);
+    } else if item.key == "hand_tools" {
+        crate::tool::set_on(on);
     } else if item.key == "scope" {
         crate::scope::set_on(on);
     } else if item.key == "wheel_3d" {
@@ -2274,7 +2343,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..11 {
+        for p in 0..13 {
             let items = page_items(p);
             // (All of them at once at the smallest size; larger, the page scrolls.)
             assert!(items.len() <= visible_rows(1.0), "page {p}");

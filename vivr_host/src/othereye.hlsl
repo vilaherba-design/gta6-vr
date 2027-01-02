@@ -26,7 +26,8 @@ cbuffer C : register(b0) {
     uint flags;          // 1: there is a last picture, 2: the motion leads to it, 4: colours show what was used,
                          // 8: something was kept before,
                          // 16: what is kept fits the last picture's view,
-                         // 32: the last picture is read with Catmull-Rom
+                         // 32: the last picture is read with Catmull-Rom,
+                         // 64: what shines is the made eye's own (`own_shine`)
     float4 old_right;    // the last picture's camera seen from the made eye's (rows; w: the way there)
     float4 old_up;
     float4 old_back;
@@ -356,35 +357,48 @@ bool goes_on(float2 from, float2 to, float z, float floor_z, float step) {
 
 // --- 0 ---
 
-// What this eye saw behind the hands and what they hold, kept from before they covered it: half the
-// picture's size, the depth in alpha (below 0: never seen). Neither the frame nor the last picture
+// What this eye saw behind the hands and what they hold, kept from before they covered it: the
+// colour, and the depth in alpha (below 0: never seen). Neither the frame nor the last picture
 // shows what a fast hand uncovers.
 
-// The place in what is kept (its texels) of a place of the picture.
-float2 kept_at(float2 p) { return (p + 0.5) * 0.5; }
-int2 kept_size() { return (int2(size) + 1) / 2; }
+int2 kept_size() { return int2(size); }
 
 // What is kept at a place of its picture; one colour, not a mix with where nothing was.
+// (0.5.173) Every pixel, and read between them with Catmull-Rom, within the four around: it is read and
+// written again in every picture while the hand is before it, and with half of them and a plain mix the
+// ground that an arm uncovered came out as a flat strip beside it.
 float4 kept_there(Texture2D<float4> from, float2 p) {
-    float2 at = kept_at(p);
     int2 last = kept_size() - 1;
-    float4 own = from.Load(int3(clamp(int2(floor(at)), int2(0, 0), last), 0));
-    int2 base = int2(floor(at - 0.5));
-    float2 f = at - 0.5 - float2(base);
-    float4 sum = 0;
-    [unroll] for (int i = 0; i < 4; i++) {
-        int2 o = int2(i & 1, i >> 1);
-        float4 v = from.Load(int3(clamp(base + o, int2(0, 0), last), 0));
-        float2 k = lerp(1 - f, f, float2(o));
-        if (v.a >= 0 && abs(v.a - own.a) <= 0.1 * own.a + 1e-5) sum += float4(v.rgb, 1) * k.x * k.y;
+    float4 own = from.Load(int3(clamp(int2(floor(p + 0.5)), int2(0, 0), last), 0));
+    int2 base = int2(floor(p));
+    float2 f = p - float2(base);
+    float4 x = float4(f.x * (-0.5 + f.x * (1 - 0.5 * f.x)), 1 + f.x * f.x * (-2.5 + 1.5 * f.x),
+                      f.x * (0.5 + f.x * (2 - 1.5 * f.x)), f.x * f.x * (-0.5 + 0.5 * f.x));
+    float4 y = float4(f.y * (-0.5 + f.y * (1 - 0.5 * f.y)), 1 + f.y * f.y * (-2.5 + 1.5 * f.y),
+                      f.y * (0.5 + f.y * (2 - 1.5 * f.y)), f.y * f.y * (-0.5 + 0.5 * f.y));
+    float4 sum = 0, fine = 0;
+    float3 least = 1e6, most = -1e6;
+    [unroll] for (int i = 0; i < 16; i++) {
+        int2 o = int2(i & 3, i >> 2);
+        float4 v = from.Load(int3(clamp(base + o - 1, int2(0, 0), last), 0));
+        if (v.a < 0 || abs(v.a - own.a) > 0.1 * own.a + 1e-5) continue;
+        fine += float4(v.rgb, 1) * x[o.x] * y[o.y];
+        if (any(o < 1) || any(o > 2)) continue;
+        float2 k = lerp(1 - f, f, float2(o - 1));
+        sum += float4(v.rgb, 1) * k.x * k.y;
+        least = min(least, v.rgb);
+        most = max(most, v.rgb);
     }
-    return own.a < 0 || sum.a <= 0 ? own : float4(sum.rgb / sum.a, own.a);
+    if (own.a < 0 || sum.a <= 0) return own;
+    // (Some of the sixteen are of something else: the plain mix.)
+    bool whole = abs(fine.a - 1) < 1e-3 && sum.a > 0.999;
+    return float4(whole ? clamp(fine.rgb, least, most) : sum.rgb / sum.a, own.a);
 }
 
 [numthreads(8, 8, 1)]
 void keep_cs(uint3 id : SV_DispatchThreadID) {
     if (any(int2(id.xy) >= kept_size())) return;
-    float2 p = float2(id.xy) * 2 + 0.5;
+    float2 p = float2(id.xy);
     // (Not beside them either: their edge is soft, and a fast one leaves a trail.)
     float close = old_wide(p).y;
     float2 unit = float2(size) / float2(active);
@@ -524,7 +538,13 @@ float3 frame_at(int2 p) {
     return clamp(c, min(min(c0, c1), min(d0, d1)), max(max(c0, c1), max(d0, d1)));
 }
 
-float4 show(float3 c, float3 mark) { return float4((flags & 4) ? lerp(c, mark, 0.7) : c, 1); }
+// (0.5.170) What a small hole beside something far off can be filled with (see `fill_cs`).
+static float3 least_of = -1e6, most_of = 1e6;
+
+float4 show(float3 c, float3 mark) {
+    c = clamp(c, least_of, most_of);
+    return float4((flags & 4) ? lerp(c, mark, 0.7) : c, 1);
+}
 
 // A part of what is held near, that moved as another part of it at `cz` did by itself (`its`): each part goes
 // by its own distance, and how far this one was, only the last picture knows. The place there (below 0: none).
@@ -649,6 +669,36 @@ float2 held_past(float2 pf, float4 went) {
     return -1;
 }
 
+// (0.5.178) How smooth what the frame shows at a point is, 1 to 0: ground, water, glass, a car's side. Along a
+// line over a flat thing the depth (near / distance) changes evenly, however steep it is. At a thing's edge
+// one side will do. (Not leaves, grass or hair, which move a little by themselves and have no shine to look at.)
+float smooth_at(int2 c) {
+    float z = guide.Load(int3(c, 0)), off = 0;
+    int k = max(4, int(size.x) / 480);
+    [loop] for (int i = 0; i < 2; i++) {
+        int2 by = i == 0 ? int2(k, 0) : int2(0, k);
+        float a = guide.Load(int3(inside(c - by), 0)), b = guide.Load(int3(inside(c + by), 0));
+        float a2 = guide.Load(int3(inside(c - 2 * by), 0)), b2 = guide.Load(int3(inside(c + 2 * by), 0));
+        off = max(off, min(abs(a + b - 2 * z), min(abs(2 * a - a2 - z), abs(2 * b - b2 - z))));
+    }
+    return 1 - smoothstep(0.003, 0.006, off / max(z, 1e-6));
+}
+
+// (0.5.178) Whether a colour this eye had at a point can be something that shines there, 1 to 0. What shines is
+// farther than the surface, so the frame has it in the same row, between where it has the surface and where
+// it would have what is without end far. A light or a shadow that came or went since is not there: that
+// one is as the frame shows it, or one eye would have it later than the other.
+float can_shine(int2 p, float z, float3 c) {
+    float3 least = 1e6, most = -1e6;
+    [loop] for (int i = 0; i <= 8; i++) {
+        float3 there = frame_px(inside(int2(int(round(float(p.x) - over(z * float(i) / 8))), p.y)));
+        least = min(least, there);
+        most = max(most, there);
+    }
+    float3 out_by = max(least - c, c - most);
+    return 1 - smoothstep(0.02, 0.07, max(out_by.r, max(out_by.g, out_by.b)));
+}
+
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
 // something did are not slowed down by what only the others need. (The whole of it in the pass itself,
 // not in a function they share: the Windows compiler loses a `return` out of two loops there.)
@@ -670,6 +720,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     // The made eye sees more of this side of near things than the frame does: they are looked
     // for the other way.
     int dir = shift > 0 ? 1 : -1;
+    float3 beside_it = 0;
     int toward = p.x, away = p.x;
     int far_x = -1, other_x = -1;
     float far_z = z;
@@ -687,6 +738,29 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
         // A crack in one thing: what is at both sides of it (below, if it is not a near thing's side).
         crack = other_x >= 0 && abs(toward - away) <= 4
              && abs(made_z(int2(other_x, p.y)) - far_z) <= 0.1 * far_z + 1e-5;
+        // (0.5.170) A few pixels beside something far off, a leaf or a twig in the wind: it is not to the pixel
+        // where the motion leads in the last picture, and bits of leaves were found where only sky can be,
+        // as dark specks that went from one eye to the other. So what is found there is kept within the
+        // colours of what is behind, just beside the hole.
+        [branch] if (!crack && other_x >= 0 && abs(toward - away) * 480 <= width
+                     && abs(shift) * made_z(int2(other_x, p.y)) * 480 < width) {
+            int off = far_x > p.x ? 1 : -1;
+            least_of = 1e6;
+            most_of = -1e6;
+            float n = 0;
+            [loop] for (int i = 0; i < 12; i++) {
+                int2 c = int2(far_x + off * (i % 4), p.y + i / 4 - 1);
+                if (any(c < 0) || any(c >= int2(size))) continue;
+                float cz = made_z(c);
+                if (cz < 0 || cz > far_z * 1.1 + 1e-5) continue;
+                float3 there = frame_px(int2(int(landed.Load(int3(c, 0)) & 4095u), c.y));
+                least_of = min(least_of, there);
+                most_of = max(most_of, there);
+                beside_it += there;
+                n++;
+            }
+            if (n > 0) beside_it /= n; else beside_it = -1;
+        }
     }
 
     // What is at both sides of the hole moved as one (all of it stood still, or it is one thing):
@@ -1208,10 +1282,46 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 }
             }
             if (in_old(q) && abs(old_wide(q).y - z) < 0.12 * z + 1e-5) {
+                // (0.5.170) Far off, where both eyes see it nearly the same, no colour that the frame has not there.
+                [branch] if (abs(shift) * z * 480 < width) {
+                    least_of = 1e6;
+                    most_of = -1e6;
+                    [loop] for (int i = 0; i < 9; i++) {
+                        float3 there = frame_px(inside(int2(s + i % 3 - 1, p.y + i / 3 - 1)));
+                        least_of = min(least_of, there);
+                        most_of = max(most_of, there);
+                    }
+                }
                 result[p] = show(old_sharp(q), float3(1, 0, 1));
                 return;
             }
         }
+        float shine = 0;
+#ifndef HOLES // (Never run there, but the compiler would take a minute and a half more over it.)
+        // (0.5.178) A puddle, a wet street, a window: what shines in it is much farther than it is, so the frame,
+        // moved as far to the side as the puddle is, has it where the other eye sees it. In every second
+        // picture of this eye it jumped to the side and back. This eye's own last picture has it in its
+        // place. Only for what stands still (so only where the motion says how it moved), and while the head
+        // went less far since that picture than the eyes are apart: what shines does not move as the puddle
+        // does then either.
+        float2 shine_at = pf + moved(p);
+        [branch] if ((flags & 67) == 67 && abs(shift) * z > 1) {
+            float2 still = with_head(pf, z);
+            float part = 1 - smoothstep(0.6, 1.1, length(still - with_head(pf, 0)) / (abs(shift) * z));
+            float near_by = z * min(0.03 + 0.07 * z / near_plane, 0.1);
+            [branch] if (part > 0 && in_old(shine_at) && all(abs(shine_at - pf - still) < 1.5 + 0.02 * length(still))
+                         && abs(old_z(shine_at) - z) < near_by) {
+                float3 was = old_at(shine_at), off = abs(was - frame_at(p));
+                // (Where both have the same, the newer one.)
+                part *= smoothstep(0.012, 0.035, max(off.r, max(off.g, off.b)));
+                [branch] if (part > 0) {
+                    part *= smooth_at(int2(int(landed.Load(int3(p, 0)) & 4095u), p.y)) * can_shine(p, z, was);
+                    // (And nothing nearer beside it then, whose soft edge would be left here.)
+                    shine = part > 0 && old_wide(shine_at).y < z + near_by ? part : 0;
+                }
+            }
+        }
+#endif
         // (Only what is so near that it can be.)
         float slant = 0;
         [branch] if ((flags & 1) && abs(shift) * z > 24) {
@@ -1223,7 +1333,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             // (Little by little too where the frame's border cuts a near thing and the rest is this eye's.)
             slant = max(slant, 1 - float(shift > 0 ? s : width - 1 - s) / 48);
         }
-        [branch] if (slant > 0) {
+        [branch] if (slant > shine) {
             // A side the frame sees at a slant, drawn out over what this eye sees of it: this eye
             // had it whole, if the same thing is there. (Little by little: a shine is not in the
             // same place for both eyes, and a border between them would be seen.)
@@ -1235,6 +1345,10 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 result[p] = show(lerp(frame_at(p), old_sharp(q), slant), float3(0.5, 0.5, 0));
                 return;
             }
+        }
+        [branch] if (shine > 0) {
+            result[p] = show(lerp(frame_at(p), old_sharp(pf + moved(p)), shine), float3(0, 0.5, 1));
+            return;
         }
         result[p] = float4(frame_at(p), 1);
         return;
@@ -1479,5 +1593,5 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
     if (m < 0 || m >= width || made_z(int2(m, p.y)) < 0 || abs(made_z(int2(m, p.y)) - far_z) > 0.1 * far_z) {
         m = far_x;
     }
-    result[p] = show(frame_at(int2(m, p.y)), float3(1, 0, 0));
+    result[p] = show(any(beside_it > 0) ? beside_it : frame_at(int2(m, p.y)), float3(1, 0, 0));
 }
