@@ -669,19 +669,34 @@ float2 held_past(float2 pf, float4 went) {
     return -1;
 }
 
-// (0.5.178) Whether what the frame shows at a point is smooth: ground, water, glass, a car's side. Along a line
-// over a flat thing the depth (near / distance) changes evenly, however steep it is. At a thing's edge one
-// side will do. (Not leaves, grass or hair, which move a little by themselves and have no shine to look at.)
-bool smooth_at(int2 c) {
-    float z = guide.Load(int3(c, 0));
+// (0.5.178) How smooth what the frame shows at a point is, 1 to 0: ground, water, glass, a car's side. Along a
+// line over a flat thing the depth (near / distance) changes evenly, however steep it is. At a thing's edge
+// one side will do. (Not leaves, grass or hair, which move a little by themselves and have no shine to look at.)
+float smooth_at(int2 c) {
+    float z = guide.Load(int3(c, 0)), off = 0;
     int k = max(4, int(size.x) / 480);
     [loop] for (int i = 0; i < 2; i++) {
         int2 by = i == 0 ? int2(k, 0) : int2(0, k);
         float a = guide.Load(int3(inside(c - by), 0)), b = guide.Load(int3(inside(c + by), 0));
         float a2 = guide.Load(int3(inside(c - 2 * by), 0)), b2 = guide.Load(int3(inside(c + 2 * by), 0));
-        if (min(abs(a + b - 2 * z), min(abs(2 * a - a2 - z), abs(2 * b - b2 - z))) > 0.004 * z) return false;
+        off = max(off, min(abs(a + b - 2 * z), min(abs(2 * a - a2 - z), abs(2 * b - b2 - z))));
     }
-    return true;
+    return 1 - smoothstep(0.003, 0.006, off / max(z, 1e-6));
+}
+
+// (0.5.178) Whether a colour this eye had at a point can be something that shines there, 1 to 0. What shines is
+// farther than the surface, so the frame has it in the same row, between where it has the surface and where
+// it would have what is without end far. A light or a shadow that came or went since is not there: that
+// one is as the frame shows it, or one eye would have it later than the other.
+float can_shine(int2 p, float z, float3 c) {
+    float3 least = 1e6, most = -1e6;
+    [loop] for (int i = 0; i <= 8; i++) {
+        float3 there = frame_px(inside(int2(int(round(float(p.x) - over(z * float(i) / 8))), p.y)));
+        least = min(least, there);
+        most = max(most, there);
+    }
+    float3 out_by = max(least - c, c - most);
+    return 1 - smoothstep(0.02, 0.07, max(out_by.r, max(out_by.g, out_by.b)));
 }
 
 // Made into two passes, with HOLES (where nothing landed) and without it: the many points where
@@ -1281,26 +1296,28 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 return;
             }
         }
+        float shine = 0;
 #ifndef HOLES // (Never run there, but the compiler would take a minute and a half more over it.)
         // (0.5.178) A puddle, a wet street, a window: what shines in it is much farther than it is, so the frame,
         // moved as far to the side as the puddle is, has it where the other eye sees it. In every second
         // picture of this eye it jumped to the side and back. This eye's own last picture has it in its
-        // place. Only for what stands still, and while the head went less far since that picture than the
-        // eyes are apart: what shines does not move as the puddle does then either.
-        [branch] if ((flags & 65) == 65 && abs(shift) * z > 1) {
+        // place. Only for what stands still (so only where the motion says how it moved), and while the head
+        // went less far since that picture than the eyes are apart: what shines does not move as the puddle
+        // does then either.
+        float2 shine_at = pf + moved(p);
+        [branch] if ((flags & 67) == 67 && abs(shift) * z > 1) {
             float2 still = with_head(pf, z);
-            float2 m = moved(p);
-            float2 q = pf + m;
             float part = 1 - smoothstep(0.6, 1.1, length(still - with_head(pf, 0)) / (abs(shift) * z));
-            float near_by = z * (0.03 + 0.07 * z / near_plane);
-            [branch] if (part > 0 && in_old(q) && all(abs(m - still) < 1.5 + 0.02 * length(still)) && abs(old_z(q) - z) < near_by) {
-                float3 mine = frame_at(p), off = abs(old_at(q) - mine);
+            float near_by = z * min(0.03 + 0.07 * z / near_plane, 0.1);
+            [branch] if (part > 0 && in_old(shine_at) && all(abs(shine_at - pf - still) < 1.5 + 0.02 * length(still))
+                         && abs(old_z(shine_at) - z) < near_by) {
+                float3 was = old_at(shine_at), off = abs(was - frame_at(p));
                 // (Where both have the same, the newer one.)
                 part *= smoothstep(0.012, 0.035, max(off.r, max(off.g, off.b)));
-                // (And nothing nearer beside it then, whose soft edge would be left here.)
-                [branch] if (part > 0 && old_wide(q).y < z + near_by && smooth_at(int2(int(landed.Load(int3(p, 0)) & 4095u), p.y))) {
-                    result[p] = show(lerp(mine, old_sharp(q), part), float3(0, 0.5, 1));
-                    return;
+                [branch] if (part > 0) {
+                    part *= smooth_at(int2(int(landed.Load(int3(p, 0)) & 4095u), p.y)) * can_shine(p, z, was);
+                    // (And nothing nearer beside it then, whose soft edge would be left here.)
+                    shine = part > 0 && old_wide(shine_at).y < z + near_by ? part : 0;
                 }
             }
         }
@@ -1316,7 +1333,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             // (Little by little too where the frame's border cuts a near thing and the rest is this eye's.)
             slant = max(slant, 1 - float(shift > 0 ? s : width - 1 - s) / 48);
         }
-        [branch] if (slant > 0) {
+        [branch] if (slant > shine) {
             // A side the frame sees at a slant, drawn out over what this eye sees of it: this eye
             // had it whole, if the same thing is there. (Little by little: a shine is not in the
             // same place for both eyes, and a border between them would be seen.)
@@ -1328,6 +1345,10 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
                 result[p] = show(lerp(frame_at(p), old_sharp(q), slant), float3(0.5, 0.5, 0));
                 return;
             }
+        }
+        [branch] if (shine > 0) {
+            result[p] = show(lerp(frame_at(p), old_sharp(pf + moved(p)), shine), float3(0, 0.5, 1));
+            return;
         }
         result[p] = float4(frame_at(p), 1);
         return;
