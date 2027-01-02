@@ -288,7 +288,7 @@ static HUD: &[Item] = &[
         "The panel follows you when you look more than this many degrees to a side (0 = always in front)."),
     flag("Radar on wrist", "ui_wrist", H, true,
         "Look at the back of your left wrist, like a watch, to see the radar and your ammo."),
-    page("Watch and subtitles", 11, "The watch on your wrist, the police alert, the heartbeat, the rounds on the gun and the subtitles by who speaks."),
+    page("Watch and subtitles", 12, "The watch on your wrist, the police alert, the heartbeat, the rounds on the gun and the subtitles by who speaks."),
     flag("Hide the crosshair", "ui_hide_reticle", H, true,
         "Hides the game's aiming cross in the middle of the panel: you aim with your hand."),
     num("Brightness", "ui_brightness", H, (0.2, 3.0, 0.05, 2), "", 1.0, "The brightness of the panel."),
@@ -517,7 +517,7 @@ fn page_items(n: u8) -> &'static [Item] {
         8 => ADJUST,
         9 => HOLDING,
         10 => TESTING,
-        11 => TELLING,
+        12 => TELLING,
         1 => PICTURE,
         2 => HUD,
         3 => CONTROLS,
@@ -538,7 +538,7 @@ fn page_title(n: u8) -> &'static str {
         8 => "Weapon in hand",
         9 => "Holding them",
         10 => "Being tested",
-        11 => "Watch and subtitles",
+        12 => "Watch and subtitles",
         _ => "VR",
     }
 }
@@ -2286,7 +2286,7 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_every_label_is_short() {
-        for p in 0..12 {
+        for p in 0..13 {
             let items = page_items(p);
             // (All of them at once at the smallest size; larger, the page scrolls.)
             assert!(items.len() <= visible_rows(1.0), "page {p}");

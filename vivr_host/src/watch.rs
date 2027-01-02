@@ -96,6 +96,8 @@ const BUZZ: f32 = 0.75;
 #[derive(Default)]
 pub(crate) struct Watch {
     said: Option<Said>,
+    /// The last count heard, also when it was too long ago: the block still has it then.
+    beat: Option<u32>,
     at: Option<Instant>,
     alert: Option<Instant>,
     heart: Heart,
@@ -108,7 +110,7 @@ impl Watch {
     }
 
     fn hear(&mut self, said: Option<Said>, now: Instant) {
-        let fresh = said.filter(|s| self.said.is_none_or(|l| l.beat != s.beat));
+        let fresh = said.filter(|s| self.beat != Some(s.beat));
         if let Some(s) = fresh {
             // (A star the player already had when the mod began to tell is not won now.)
             let more = self.said.is_some_and(|l| s.stars > l.stars);
@@ -117,6 +119,7 @@ impl Watch {
             } else if s.stars == 0 {
                 self.alert = None;
             }
+            self.beat = Some(s.beat);
             self.said = Some(s);
             self.at = Some(now);
         } else if self.at.is_some_and(|t| now.duration_since(t) > OLD) {
@@ -278,6 +281,12 @@ mod tests {
         // The mod says nothing any more.
         w.hear(said(6, 1.0, 0), at(7000));
         assert!(w.face(true).is_none());
+        // And what the block still has is no news, until it says something again.
+        w.hear(said(6, 0.1, 0), at(7011));
+        assert!(w.face(true).is_none());
+        assert_eq!(w.with_buzz([0.0; 2], BOTH, 1.0, false, at(7011)), [0.0; 2]);
+        w.hear(said(7, 1.0, 0), at(7022));
+        assert!(w.face(true).is_some());
     }
 
     #[test]

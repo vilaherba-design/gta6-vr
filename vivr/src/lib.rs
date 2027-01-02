@@ -4682,8 +4682,15 @@ impl Frame {
             DOT_IN_SPACE.store(dot.is_some(), Ordering::Relaxed);
             // The rounds beside the gun and who speaks (gauges.rs).
             if guide::has_gauges() {
+                // (As the hands go to the world, in a vehicle on a slope too.)
                 let place = |d: Vec3| {
-                    let v = world_to_headset(d, body_yaw, body_pitch, self.center_yaw);
+                    let v = match frame {
+                        Some(b) => {
+                            let g = turn(self.center_yaw, car::to_frame(b, d));
+                            [g.x, g.z, -g.y]
+                        }
+                        None => world_to_headset(d, body_yaw, body_pitch, self.center_yaw),
+                    };
                     [p.pos[0] + v[0], p.pos[1] + v[1], p.pos[2] + v[2]]
                 };
                 let gun = magazine::rounds().filter(|_| {
@@ -4707,7 +4714,9 @@ impl Frame {
                         radius: gauges::HALF_M * big,
                         kind: gauges::kind(clip, few),
                     });
-                gauge[1] = gauges::speaker(now_us).map(|head| {
+                // (Not with a menu on the panel: their strip would be cut out of it.)
+                let free = self.wheel == wheel::Phase::Off && !vrmenu::is_open();
+                gauge[1] = gauges::speaker(now_us).filter(|_| free).map(|head| {
                     let [r, f, u] = axes;
                     // SAFETY: as above.
                     let camera = unsafe { viper_rt::engine::position(t.ped) }

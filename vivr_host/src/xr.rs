@@ -1991,10 +1991,21 @@ impl<'a> Session<'a> {
     ) -> Result<Sheet<T>, String> {
         let format = math::choose_format(&self.formats).ok_or("no 8-bit colour format")?;
         let (chain, raw) = self.make_swapchain(format, size[0], size[1])?;
-        Sheet::new(self.renderer.queue(), chain, raw, format, size).map_err(|e| {
+        let sheet = Sheet::new(self.renderer.queue(), chain, raw, format, size).map_err(|e| {
             (self.rt.api.destroy_swapchain)(chain);
             format!("its pictures: {e}")
-        })
+        })?;
+        log!(
+            "headset: {} ready ({} x {})",
+            if size == dial::ROUNDS {
+                "the rounds beside the gun are"
+            } else {
+                "the watch on the wrist is"
+            },
+            size[0],
+            size[1]
+        );
+        Ok(sheet)
     }
 
     unsafe fn fill_sheet<T: Copy + PartialEq + Send + 'static>(

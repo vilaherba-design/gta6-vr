@@ -22,7 +22,7 @@ pub const SIZE: usize = 64;
 const MAGIC: u32 = 0x3157_5256; // "VRW1"
 
 /// Flags at 16: what follows is the player's; they are alive; there is armour to show; a gun with
-/// rounds is in the hand, and it is low on them, or has none in its clip.
+/// rounds is in the hand.
 const SAID: u32 = 1;
 const ALIVE: u32 = 1 << 1;
 const ARMOUR: u32 = 1 << 2;
@@ -308,8 +308,9 @@ fn whose<T: PartialEq + Copy>(
         Ok(None) => only(false).ok()??,
         Err(()) => return None,
     };
-    // (The first is who speaks; the second, if another, who they speak to.)
-    let who = line.who.iter().find_map(|&h| of(h))?;
+    // (The first is who speaks, the second who they speak to: so the game's dialogue seems to have
+    // them, see `note_lines`. A voice of nobody there, a phone's, is not put by who hears it.)
+    let who = of(line.who[0])?;
     (who != player).then_some(who)
 }
 
@@ -336,6 +337,10 @@ pub fn listen() {
             Some(m) if engine::plausible(player) => {
                 if lines(m, &mut found, readable).is_none() {
                     // (Not as expected, or more lines at once than are ever shown.)
+                    static SAID: AtomicU32 = AtomicU32::new(0);
+                    if SAID.swap(1, Ordering::Relaxed) == 0 {
+                        viper::log!("vr subtitles: the game's lines are not where they were: they stay on the panel");
+                    }
                     return;
                 }
                 whose(&found, ped_of, player)
@@ -344,7 +349,13 @@ pub fn listen() {
         }
     };
     note_lines(&found, player);
-    let Some(who) = who else { return };
+    let Some(who) = who else {
+        // Another line is on the screen, of the player or of nobody there: its place is the panel.
+        if found.iter().flatten().any(|l| l.shown) {
+            HEAD_US.store(0, Ordering::Release);
+        }
+        return;
+    };
     // SAFETY: a live ped of the game's pool, on the home thread.
     let at = unsafe { crate::people::head_of(who) };
     // SAFETY: the live player's ped.
@@ -427,7 +438,7 @@ mod tests {
         assert_eq!(who(&[]), None);
         assert_eq!(who(&[line(true, 7, NOBODY), None]), Some(7));
         assert_eq!(who(&[line(true, 7, 1)]), Some(7));
-        assert_eq!(who(&[line(true, NOBODY, 7)]), Some(7));
+        assert_eq!(who(&[line(true, NOBODY, 7)]), None);
         // The player's own, said to somebody; a voice of nobody (a phone).
         assert_eq!(who(&[line(true, 1, 7)]), None);
         assert_eq!(who(&[line(true, NOBODY, NOBODY)]), None);
