@@ -490,6 +490,8 @@ static HOLDING: &[Item] = &[
     flag("Fingers on each gun", "gun_fingers", M, true, "Your left hand holds every gun with its own grip."),
     flag("Tools in the hand", "hand_tools", M, true,
         "Binoculars, rod and flashlight work with the triggers. Bring the binoculars to your eyes to look; right stick: zoom."),
+    flag("Minigame trigger", "minigame_trigger", M, true,
+        "Empty hands: tap the right trigger with your hand still and it is the game's, as with the lock-pick gun."),
     flag("Long gun on back", "gun_on_back", M, true,
         "With a pistol or the phone out, the long gun goes on your back instead of in your left hand."),
 ];
@@ -1358,6 +1360,7 @@ fn mod_value(shared: &Shared, key: &str) -> Option<f32> {
         "hand_doors" => b(crate::door::on()),
         "guides" => b(crate::guide::on()),
         "hand_tools" => b(crate::tool::on()),
+        "minigame_trigger" => b(crate::minigame::on()),
         "scope" => b(crate::scope::on()),
         "scope_zoom" => crate::scope::zoom(),
         "wheel_3d" => b(crate::wheel::on()),
@@ -1488,6 +1491,8 @@ fn set_mod_value(g: &Game<'_>, shared: &Shared, item: &Item, v: f32) {
         crate::kick::set_rumble(on);
     } else if item.key == "hand_tools" {
         crate::tool::set_on(on);
+    } else if item.key == "minigame_trigger" {
+        crate::minigame::set_on(on);
     } else if item.key == "scope" {
         crate::scope::set_on(on);
     } else if item.key == "wheel_3d" {
