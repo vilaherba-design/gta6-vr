@@ -356,48 +356,35 @@ bool goes_on(float2 from, float2 to, float z, float floor_z, float step) {
 
 // --- 0 ---
 
-// What this eye saw behind the hands and what they hold, kept from before they covered it: the
-// colour, and the depth in alpha (below 0: never seen). Neither the frame nor the last picture
+// What this eye saw behind the hands and what they hold, kept from before they covered it: half the
+// picture's size, the depth in alpha (below 0: never seen). Neither the frame nor the last picture
 // shows what a fast hand uncovers.
 
-int2 kept_size() { return int2(size); }
+// The place in what is kept (its texels) of a place of the picture.
+float2 kept_at(float2 p) { return (p + 0.5) * 0.5; }
+int2 kept_size() { return (int2(size) + 1) / 2; }
 
 // What is kept at a place of its picture; one colour, not a mix with where nothing was.
-// (0.5.173) Every pixel, and read between them with Catmull-Rom, within the four around: it is read and
-// written again in every picture while the hand is before it, and with half of them and a plain mix the
-// ground that an arm uncovered came out as a flat strip beside it.
 float4 kept_there(Texture2D<float4> from, float2 p) {
+    float2 at = kept_at(p);
     int2 last = kept_size() - 1;
-    float4 own = from.Load(int3(clamp(int2(floor(p + 0.5)), int2(0, 0), last), 0));
-    int2 base = int2(floor(p));
-    float2 f = p - float2(base);
-    float4 x = float4(f.x * (-0.5 + f.x * (1 - 0.5 * f.x)), 1 + f.x * f.x * (-2.5 + 1.5 * f.x),
-                      f.x * (0.5 + f.x * (2 - 1.5 * f.x)), f.x * f.x * (-0.5 + 0.5 * f.x));
-    float4 y = float4(f.y * (-0.5 + f.y * (1 - 0.5 * f.y)), 1 + f.y * f.y * (-2.5 + 1.5 * f.y),
-                      f.y * (0.5 + f.y * (2 - 1.5 * f.y)), f.y * f.y * (-0.5 + 0.5 * f.y));
-    float4 sum = 0, fine = 0;
-    float3 least = 1e6, most = -1e6;
-    [unroll] for (int i = 0; i < 16; i++) {
-        int2 o = int2(i & 3, i >> 2);
-        float4 v = from.Load(int3(clamp(base + o - 1, int2(0, 0), last), 0));
-        if (v.a < 0 || abs(v.a - own.a) > 0.1 * own.a + 1e-5) continue;
-        fine += float4(v.rgb, 1) * x[o.x] * y[o.y];
-        if (any(o < 1) || any(o > 2)) continue;
-        float2 k = lerp(1 - f, f, float2(o - 1));
-        sum += float4(v.rgb, 1) * k.x * k.y;
-        least = min(least, v.rgb);
-        most = max(most, v.rgb);
+    float4 own = from.Load(int3(clamp(int2(floor(at)), int2(0, 0), last), 0));
+    int2 base = int2(floor(at - 0.5));
+    float2 f = at - 0.5 - float2(base);
+    float4 sum = 0;
+    [unroll] for (int i = 0; i < 4; i++) {
+        int2 o = int2(i & 1, i >> 1);
+        float4 v = from.Load(int3(clamp(base + o, int2(0, 0), last), 0));
+        float2 k = lerp(1 - f, f, float2(o));
+        if (v.a >= 0 && abs(v.a - own.a) <= 0.1 * own.a + 1e-5) sum += float4(v.rgb, 1) * k.x * k.y;
     }
-    if (own.a < 0 || sum.a <= 0) return own;
-    // (Some of the sixteen are of something else: the plain mix.)
-    bool whole = abs(fine.a - 1) < 1e-3 && sum.a > 0.999;
-    return float4(whole ? clamp(fine.rgb, least, most) : sum.rgb / sum.a, own.a);
+    return own.a < 0 || sum.a <= 0 ? own : float4(sum.rgb / sum.a, own.a);
 }
 
 [numthreads(8, 8, 1)]
 void keep_cs(uint3 id : SV_DispatchThreadID) {
     if (any(int2(id.xy) >= kept_size())) return;
-    float2 p = float2(id.xy);
+    float2 p = float2(id.xy) * 2 + 0.5;
     // (Not beside them either: their edge is soft, and a fast one leaves a trail.)
     float close = old_wide(p).y;
     float2 unit = float2(size) / float2(active);
