@@ -89,6 +89,9 @@ static RUMBLE: AtomicU32 = AtomicU32::new(0);
 /// not the mod's own hold for walking sideways). For `aim_eye`.
 static AIMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What [`radio`] tells.
+static RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn aiming() -> bool {
     AIMING.load(Ordering::Relaxed)
 }
@@ -301,10 +304,15 @@ pub(crate) fn easy() -> Easy {
         && !s.told(GAME_PHONE | GAME_USING | GAME_CHUTE | GAME_NO_B);
     // The left grip closed on the gun in a vehicle: the right stick drives (padmap.rs `drive`).
     let drives = s.driving && !s.left_steers && s.pad.buttons & crate::padmap::LEFT_SHOULDER != 0;
+    let steers = s
+        .wheel
+        .is_some_and(|(x, at)| x.hands != [false; 2] && at.elapsed() < STRAFE_STALE);
     Easy {
         press,
         up: press && !drives,
         foot,
+        drives: s.driving,
+        steers,
         paused: false,
     }
 }
@@ -356,6 +364,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
         focus: false,
         b_over: false,
         chord: 0,
+        radio: false,
     },
     last: None,
     packet: 0,
@@ -400,6 +409,23 @@ pub(crate) fn set(pad: Option<Pad>) {
     let mut s = shared();
     s.active = pad.is_some();
     s.pad = pad.unwrap_or_default();
+    let radio = s.pad.radio;
+    drop(s);
+    if RADIO.swap(radio, Ordering::Relaxed) != radio {
+        log!(
+            "pad: {}",
+            if radio {
+                "the radio's menu stays open with the right stick let go: that stick and the grips = stations, A and B = the menu's"
+            } else {
+                "the radio's menu is let go of"
+            }
+        );
+    }
+}
+
+/// (0.5.164) The radio's menu is held open (padmap.rs): the grips are LB and RB there.
+pub(crate) fn radio() -> bool {
+    RADIO.load(Ordering::Relaxed)
 }
 
 /// The game's rumble on slot 0 now, 0 to 1: (left motor, right motor).
@@ -448,6 +474,7 @@ fn to_pad(g: &Gamepad) -> Pad {
         focus: false,
         b_over: false,
         chord: 0,
+        radio: false,
     }
 }
 
