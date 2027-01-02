@@ -25,14 +25,19 @@ Uninstall: delete those files. Full steps in `INSTALL.txt` inside the zip. Contr
 
 - **Your gun is no longer put away when a weapon on the ground is out of reach.** In 0.9.273 a short press of the left grip was offered from too far. Now it only works from about 1.3 m, where the game lets you take the weapon.
 - **Slim jim, safes and drills**: the right stick and the triggers should now work the lock or the drill, without turning your view or making fists. The same "Minigame trigger" switch turns it off. The way to tell these minigames apart comes from [larp-vr](https://github.com/egaliTechnology/larp-vr).
-- **The flashlight shines forward** when you turn it on. Since 0.9.270 it turned round in your hand.
+- **The flashlight shines forward** when you turn it on. Since 0.9.270 it turned round in your hand. The first time you take it out, hold it still for a second before you raise it.
 - **Fishing**: B with the line out cuts it, and no longer starts bullet time as well.
 
 **Upgrading from 0.9.273:** replace the `.dll` files and `GTA6-VR.exe`. Your settings are kept.
 
 **What was tested:** in the game with the simulated headset: cutting the line with B, picking up weapons from near and from far, and the flashlight at night. The minigames were only tried by imitating one, not with a real slim jim, safe or drill. The game did not close by itself, with the author's settings or with those in the zip, and it runs as fast as 0.9.273. Not tested: a real Quest 3.
 
-**Still there** with the experimental second eye turned on (`own_other_eye`, off by default): the edges of cars, leaves and lamp posts can still flicker or look jagged.
+**Still there** with the experimental second eye turned on (`own_other_eye`, off by default): the edges of cars, leaves and lamp posts can still flicker or look jagged. There is a change for cars in this version, but in the game they looked the same.
+
+**It may happen that:**
+
+- Next to something that can be picked up but is not a weapon, a short press of the left grip puts your gun away.
+- In a mission with empty hands, the right stick stops turning your view because the mod takes the moment for a minigame. If so, turn off "Minigame trigger" and please send us `vivr.log`.
 
 ### New in 0.9.273
 
