@@ -698,8 +698,8 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
         // where the motion leads in the last picture, and bits of leaves were found where only sky can be,
         // as dark specks that went from one eye to the other. So what is found there is kept within the
         // colours of what is behind, just beside the hole.
-        [branch] if (!crack && other_x >= 0 && abs(toward - away) * 160 <= width
-                     && abs(shift) * made_z(int2(other_x, p.y)) * 160 < width) {
+        [branch] if (!crack && other_x >= 0 && abs(toward - away) * 480 <= width
+                     && abs(shift) * made_z(int2(other_x, p.y)) * 480 < width) {
             int off = far_x > p.x ? 1 : -1;
             least_of = 1e6;
             most_of = -1e6;
@@ -1239,7 +1239,7 @@ void fill_cs(uint3 id : SV_DispatchThreadID) {
             }
             if (in_old(q) && abs(old_wide(q).y - z) < 0.12 * z + 1e-5) {
                 // (0.5.170) Far off, where both eyes see it nearly the same, no colour that the frame has not there.
-                [branch] if (abs(shift) * z * 160 < width) {
+                [branch] if (abs(shift) * z * 480 < width) {
                     least_of = 1e6;
                     most_of = -1e6;
                     [loop] for (int i = 0; i < 9; i++) {
