@@ -319,6 +319,7 @@ impl Pad {
             focus: self.focus || other.focus,
             b_over: self.b_over || other.b_over,
             chord: self.chord | other.chord,
+            pick_up: self.pick_up || other.pick_up,
             radio: self.radio || other.radio,
         }
     }
@@ -1816,6 +1817,7 @@ mod tests {
             focus: false,
             b_over: false,
             chord: 0,
+            pick_up: false,
             radio: false,
         };
         let b = Pad {
@@ -1829,6 +1831,7 @@ mod tests {
             focus: true,
             b_over: false,
             chord: 0,
+            pick_up: false,
             radio: false,
         };
         let m = a.merged(b);
