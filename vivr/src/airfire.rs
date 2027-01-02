@@ -113,7 +113,7 @@ static TOLD: Relay = Relay::new(
     u64::from_le_bytes(*b"VRAIRF5\0"),
 );
 
-/// A task's state is set: (task, state). Only read: the player's jump task and in-air task say
+/// A task's state is set: (task, state). The player's jump task and in-air task say
 /// when the body is in the air (their vtables and states from jokinclown1's notes v136 and v137).
 const SET_RVA: u32 = 0x0546_C920;
 /// push rsi; sub rsp, 0x20; mov r8d, [rcx+0xd0]; mov eax, r8d.
@@ -165,6 +165,12 @@ static NEXT: Relay = Relay::new(
 /// Its states: nothing in particular, and with a gun (makes the gun's task).
 const FOOT_IDLE: u32 = 1;
 const FOOT_GUN: u32 = 5;
+/// The gun's task's last state.
+const GUN_DONE: i32 = 3;
+/// In one time in the air the gun is brought up, and held so, at most this often: past it something
+/// else is going on, and the game does as it likes.
+const DRAWS_MOST: u32 = 12;
+const HOLDS_MOST: u32 = 240;
 /// A task's word with its state in bits 18 to 24 (set by game+0x546c920).
 const TASK_STATE: usize = 0xD0;
 
@@ -219,12 +225,20 @@ const PART_ONCE: u32 = 32;
 const PART_TAKEN: u32 = 64;
 /// The gun brought up in the air by a pull of the trigger.
 const PART_DRAW: u32 = 128;
-pub const ALL: u32 =
-    PART_USE | PART_SPRINT | PART_BLOCKED | PART_RAISE | PART_KEEP | PART_ONCE | PART_DRAW;
+/// And held there: the controller leaves its gun state at once in a jump on the spot.
+const PART_HOLD: u32 = 256;
+pub const ALL: u32 = PART_USE
+    | PART_SPRINT
+    | PART_BLOCKED
+    | PART_RAISE
+    | PART_KEEP
+    | PART_ONCE
+    | PART_DRAW
+    | PART_HOLD;
 
 /// What `air_fire_ab` (for tests) goes through, one each time in the air: as many of these as it
 /// says, and one more.
-const TRIED: [u32; 5] = [ALL, 0, ALL & !PART_DRAW, ALL & !PART_ONCE, ALL | PART_TAKEN];
+const TRIED: [u32; 5] = [ALL, 0, ALL & !PART_HOLD, ALL & !PART_ONCE, ALL | PART_TAKEN];
 
 /// A trigger counts as pulled from this far.
 const PULLED: f32 = 0.25;
@@ -265,6 +279,16 @@ static NO_US: AtomicU64 = AtomicU64::new(0);
 static FROM_Z: AtomicU32 = AtomicU32::new(0);
 static FROM_US: AtomicU64 = AtomicU64::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
+/// The gun's task ended while the on-foot controller was in its gun state: then it may leave it, to
+/// make another.
+static GUN_OVER: AtomicBool = AtomicBool::new(false);
+/// In this time in the air: how often the gun was brought up, and the controller held in its gun
+/// state.
+static DRAWN: AtomicU32 = AtomicU32::new(0);
+static HOLDS: AtomicU32 = AtomicU32::new(0);
+/// For the trace: how far the gun's hand is from where it should be, and the eyes' height (cm).
+static SHORT: AtomicU32 = AtomicU32::new(0);
+static EYES: AtomicU32 = AtomicU32::new(0);
 /// The last choice kept for the trace.
 static CHOICE: AtomicU32 = AtomicU32::new(0);
 /// `air_fire_trace` (for tests): what happened, by turns; each the time (us, 40 bits), what (8
@@ -284,7 +308,7 @@ static TASK: AtomicUsize = AtomicUsize::new(0);
 
 /// In this time in the air: no answered yes and yes answered no by each part, in the order of
 /// their bits; that of "taken" is its yes (answered or not).
-static DONE: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+static DONE: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
 /// The state changes of the gun's graph in this time in the air, two digits each, newest last.
 static STATES: AtomicU64 = AtomicU64::new(0);
 /// Gun states told: how many, and how often the graph seen was another one.
@@ -316,6 +340,27 @@ pub fn set_parts(parts: u32) {
 
 pub fn set_trace(on: bool) {
     TRACE.store(on, Ordering::Relaxed);
+}
+
+/// For the trace, in the air: how far (m) the gun's hand ended from where it should be.
+pub fn hand_short(m: f32) {
+    sample(&SHORT, b'h', m);
+}
+
+/// For the trace, in the air: the eyes' height over the body's place (m).
+pub fn eyes(m: f32) {
+    sample(&EYES, b'e', m);
+}
+
+/// Keeps `m` in cm when it changed by 2 or more.
+fn sample(last: &AtomicU32, what: u8, m: f32) {
+    if TRACE.load(Ordering::Relaxed) && OPEN.load(Ordering::Relaxed) && m.is_finite() {
+        let cm = (m * 100.0).max(0.0) as u32;
+        if cm.abs_diff(last.load(Ordering::Relaxed)) >= 2 {
+            last.store(cm, Ordering::Relaxed);
+            keep(what, cm as u16);
+        }
+    }
 }
 
 /// Keeps one thing that happened for the trace.
@@ -460,6 +505,15 @@ pub unsafe fn frame(now_us: u64, ped: usize, gun: bool, trigger: f32) {
     }
 }
 
+/// Whether the body is in the air right now.
+fn is_up(now_us: u64) -> bool {
+    let since = |at: &AtomicU64| match at.load(Ordering::Relaxed) {
+        0 => u64::MAX,
+        at => now_us.saturating_sub(at),
+    };
+    since(&JUMP_US) < JUMP_MOST_US || since(&AIR_US) < AIR_MOST_US || since(&FALL_US) < FALL_US_MOST
+}
+
 /// How long the body has been in the air (us), also for a moment after it; `None`: on the ground, or
 /// not known.
 unsafe fn air(now_us: u64) -> Option<u64> {
@@ -469,14 +523,7 @@ unsafe fn air(now_us: u64) -> Option<u64> {
     }
     let last = AIR_LAST.load(Ordering::Relaxed);
     let over = last == 0 || now_us.saturating_sub(last) > AFTER_US;
-    let since = |at: &AtomicU64| match at.load(Ordering::Relaxed) {
-        0 => u64::MAX,
-        at => now_us.saturating_sub(at),
-    };
-    if since(&JUMP_US) < JUMP_MOST_US
-        || since(&AIR_US) < AIR_MOST_US
-        || since(&FALL_US) < FALL_US_MOST
-    {
+    if is_up(now_us) {
         if over {
             AIR_FROM.store(now_us, Ordering::Relaxed);
             for n in &DONE {
@@ -489,6 +536,8 @@ unsafe fn air(now_us: u64) -> Option<u64> {
             SHOTS.store(crate::pose::shots_mine(), Ordering::Relaxed);
             FIRST_US.store(0, Ordering::Relaxed);
             UP_SHOTS.store(0, Ordering::Relaxed);
+            DRAWN.store(0, Ordering::Relaxed);
+            HOLDS.store(0, Ordering::Relaxed);
             let ab = AB.load(Ordering::Relaxed);
             if ab != 0 {
                 let turn = TURN.load(Ordering::Relaxed) % (ab + 1);
@@ -605,6 +654,12 @@ fn draws(now: u32, next: u32, wanted: bool) -> bool {
     wanted && now == FOOT_IDLE && next == FOOT_IDLE
 }
 
+/// Whether the on-foot controller, going from state `from` to `to`, is kept in the gun's: not when
+/// the gun's task is `over` (held, nothing would make another).
+fn holds(from: u32, to: u32, over: bool, wanted: bool) -> bool {
+    wanted && !over && from == FOOT_GUN && to == FOOT_IDLE
+}
+
 /// Whether a trigger was pulled a moment ago and there are rounds.
 fn wanted() -> bool {
     viper_rt::sys::now_us().saturating_sub(PULL_US.load(Ordering::Relaxed)) < WANTED_US
@@ -635,7 +690,9 @@ unsafe extern "system" fn next_detour(task: usize, ped: usize, c: usize, d: usiz
         && part(PART_DRAW)
         && rd::<usize>(task).wrapping_sub(viper_rt::hooks::game_base()) == FOOT_VT
         && flying(ped)
+        && is_up(viper_rt::sys::now_us())
         && !taken(ped)
+        && DRAWN.fetch_add(1, Ordering::Relaxed) < DRAWS_MOST
     {
         did(PART_DRAW);
         return FOOT_GUN as usize;
@@ -773,7 +830,24 @@ unsafe extern "system" fn set_detour(task: usize, state: i32, c: usize, d: usize
         if what != 0 {
             // The state it leaves.
             let from = rd::<u32>(task + TASK_STATE) >> 18 & 0x7F;
-            keep(what, (from * 100 + (state & 0x7F) as u32) as u16);
+            let to = (state & 0x7F) as u32;
+            match vt {
+                GUN_VT if state == GUN_DONE => GUN_OVER.store(true, Ordering::Relaxed),
+                FOOT_VT if to == FOOT_GUN => GUN_OVER.store(false, Ordering::Relaxed),
+                FOOT_VT
+                    if holds(from, to, GUN_OVER.load(Ordering::Relaxed), wanted())
+                        && part(PART_HOLD)
+                        && flying(ped)
+                        && is_up(viper_rt::sys::now_us())
+                        && HOLDS.fetch_add(1, Ordering::Relaxed) < HOLDS_MOST =>
+                {
+                    did(PART_HOLD);
+                    // As if it had not been asked: it stays in its state.
+                    return 0;
+                }
+                _ => {}
+            }
+            keep(what, (from * 100 + to) as u16);
         }
         if vt == JUMP_VT || vt == AIR_VT {
             let (held, at) = if vt == JUMP_VT {
@@ -883,7 +957,7 @@ pub fn tick(now_us: u64) {
     }
     let n = |bit: u32| DONE[bit.trailing_zeros() as usize].load(Ordering::Relaxed);
     viper::log!(
-        "vr air fire ({}, parts {:#x}): {:.2} s in the air, {} pulls, {} shots up there, {} with the landing (the first after {:.2} s) | answered: brought up {}, can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
+        "vr air fire ({}, parts {:#x}): {:.2} s in the air, {} pulls, {} shots up there, {} with the landing (the first after {:.2} s) | answered: brought up {}, held there {}, can be used {}, not put away for the sprint {}, not blocked {}, raised {}, kept raised {}, not started again {}; taken {} | the gun's states {}:{}, graphs {}",
         if on() { "on" } else { "off" },
         PARTS.load(Ordering::Relaxed),
         last.saturating_sub(from) as f32 / 1.0e6,
@@ -895,6 +969,7 @@ pub fn tick(now_us: u64) {
             at => at.saturating_sub(from) as f32 / 1.0e6,
         },
         n(PART_DRAW),
+        n(PART_HOLD),
         n(PART_USE),
         n(PART_SPRINT),
         n(PART_BLOCKED),
@@ -979,6 +1054,15 @@ mod tests {
         assert!(draws(FOOT_IDLE, FOOT_IDLE, true));
         assert!(!draws(FOOT_IDLE, FOOT_IDLE, false));
         assert!(!draws(FOOT_IDLE, 3, true) && !draws(FOOT_GUN, FOOT_IDLE, true));
+    }
+
+    #[test]
+    fn the_gun_is_held_up_until_its_task_ends() {
+        assert!(holds(FOOT_GUN, FOOT_IDLE, false, true));
+        assert!(!holds(FOOT_GUN, FOOT_IDLE, true, true));
+        assert!(!holds(FOOT_GUN, FOOT_IDLE, false, false));
+        // To anything else (a fight, a ladder, cover) it goes.
+        assert!(!holds(FOOT_GUN, 2, false, true) && !holds(3, FOOT_IDLE, false, true));
     }
 
     #[test]

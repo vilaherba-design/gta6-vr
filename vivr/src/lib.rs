@@ -4484,6 +4484,7 @@ impl Frame {
             // Where the picture is: the eye point, the headset's movement and the camera on the
             // eyes (eyes.rs), so the hands stay where the controllers are in the view.
             let eyes = eyes + self.lean_ped + self.eye_shift + self.wall_ped;
+            airfire::eyes(eyes.z);
             let arm_scale = self.scales().1;
             // SAFETY: as above.
             let axes = unsafe { viper_rt::engine::basis(t.ped) };
@@ -7044,7 +7045,7 @@ fn register(m: &mut Mod) {
     recoil::set_early(bool_setting(m, "shake_early", true));
     spread::set_mode(f32_setting(m, "no_spread", spread::NONE as f32, 0.0, 2.0) as u32);
     airfire::set_on(bool_setting(m, "air_fire", true));
-    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 255.0) as u32);
+    airfire::set_parts(f32_setting(m, "air_fire_parts", airfire::ALL as f32, 0.0, 511.0) as u32);
     airfire::set_trace(bool_setting(m, "air_fire_trace", false));
     airfire::set_ab(f32_setting(m, "air_fire_ab", 0.0, 0.0, 4.0) as u32);
     // Weapons as fast as they should at every frame rate (cadence.rs, from Fire Rate Fix by lagman).

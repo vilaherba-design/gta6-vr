@@ -5440,6 +5440,9 @@ unsafe fn pose_arms(skel: usize, frame: usize, map: usize) {
             gp_seen(skel, &rig, n, buf, true);
         }
         WRITTEN[k].fetch_add(1, Ordering::Relaxed);
+        if k == GUN_HAND.load(Ordering::Relaxed) {
+            crate::airfire::hand_short((goal - bend.wrist).length());
+        }
         if !bend.reached {
             UNREACHED[k].fetch_add(1, Ordering::Relaxed);
         }
