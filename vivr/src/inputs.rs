@@ -53,8 +53,6 @@ const RIGHT_Y: u32 = 0x3013;
 /// Both tied: a script has the two triggers.
 const SCRIPT_LT: u32 = joaat("INPUT_SCRIPT_LT");
 const SCRIPT_RT: u32 = joaat("INPUT_SCRIPT_RT");
-/// The list of radio stations also takes the look off that stick.
-const RADIO: u32 = 0x69CF_4B1F;
 
 /// Looking around and aiming. With none of them on the stick, it is something else's.
 const LOOKS: [u32; 16] = [
@@ -76,8 +74,8 @@ const LOOKS: [u32; 16] = [
     joaat("INPUT_AIM_LOOK_UD"),
 ];
 
-/// Actions that are a minigame's on that stick, whatever else is tied to it.
-const GAMES: [u32; 30] = [
+/// Actions that are a minigame's on that stick, whatever else is tied to it. (Not the fishing's: tool.rs.)
+const GAMES: [u32; 56] = [
     // The slim jim at a door (no name known): the look's "only" actions stay on with it.
     0x8CA2_E22A,
     0xBBA2_A415,
@@ -109,6 +107,32 @@ const GAMES: [u32; 30] = [
     joaat("INPUT_MINIGAME_RIGHT_STICK_Y"),
     joaat("INPUT_MINIGAME_STICK_LR"),
     joaat("INPUT_MINIGAME_STICK_UD"),
+    joaat("INPUT_LOCKPICK_X"),
+    joaat("INPUT_LOCKPICK_Y"),
+    joaat("INPUT_LOCKPICK_AXIS_X"),
+    joaat("INPUT_LOCKPICK_AXIS_Y"),
+    joaat("INPUT_LOCKPICK_ROTATE_X"),
+    joaat("INPUT_LOCKPICK_ROTATE_Y"),
+    joaat("INPUT_SLIMJIM_X"),
+    joaat("INPUT_SLIMJIM_Y"),
+    joaat("INPUT_VEH_LOCKPICK_RIGHT_LR"),
+    joaat("INPUT_VEH_LOCKPICK_RIGHT_UD"),
+    joaat("INPUT_VEHICLE_LOCKPICK_LR"),
+    joaat("INPUT_VEHICLE_LOCKPICK_UD"),
+    joaat("INPUT_HOTWIRE_LR"),
+    joaat("INPUT_HOTWIRE_UD"),
+    joaat("INPUT_HOTWIRE_RIGHT_LR"),
+    joaat("INPUT_HOTWIRE_RIGHT_UD"),
+    joaat("INPUT_VEH_HOTWIRE_LR"),
+    joaat("INPUT_VEH_HOTWIRE_UD"),
+    joaat("INPUT_VEH_HOTWIRE_RIGHT_LR"),
+    joaat("INPUT_VEH_HOTWIRE_RIGHT_UD"),
+    joaat("INPUT_CARJACK_LR"),
+    joaat("INPUT_CARJACK_UD"),
+    joaat("INPUT_HIJACK_LR"),
+    joaat("INPUT_HIJACK_UD"),
+    joaat("INPUT_MINIGAME_RIGHT_X"),
+    joaat("INPUT_MINIGAME_RIGHT_Y"),
 ];
 
 /// How many actions of each (stick, left trigger, right trigger) are kept for the log.
@@ -119,7 +143,6 @@ const KEPT: usize = 8;
 pub struct Seen {
     game: bool,
     look: bool,
-    radio: bool,
     other: bool,
     lt: bool,
     rt: bool,
@@ -147,7 +170,6 @@ impl Seen {
         match row {
             0 if GAMES.contains(&hash) => self.game = true,
             0 if LOOKS.contains(&hash) => self.look = true,
-            0 if hash == RADIO => self.radio = true,
             0 => self.other = true,
             1 => self.lt |= hash == SCRIPT_LT,
             _ => self.rt |= hash == SCRIPT_RT,
@@ -167,7 +189,7 @@ impl Seen {
     fn takes(&self) -> Takes {
         Takes {
             stick: self.game,
-            maybe: !self.game && self.other && !self.look && !self.radio,
+            maybe: !self.game && self.other && !self.look,
             triggers: self.lt && self.rt,
         }
     }
@@ -253,7 +275,7 @@ unsafe fn read(base: usize, readable: fn(usize, usize) -> bool) -> Option<Seen> 
                     continue;
                 }
                 let action = actions + action * ACTION;
-                if readable(action, ACTION) && get::<u8>(action + ACTION_FLAGS) & ACTION_ON != 0 {
+                if get::<u8>(action + ACTION_FLAGS) & ACTION_ON != 0 {
                     seen.see(key, get(action + ACTION_HASH));
                 }
             }
@@ -326,10 +348,10 @@ impl Watch {
         };
         self.maybe = t.maybe;
         let kind = usize::from(t != Takes::default());
-        if self.last == Some(seen) || self.lines[kind] >= LINES[kind] {
+        let same = self.last.replace(seen) == Some(seen);
+        if same || self.lines[kind] >= LINES[kind] {
             return (sure, None);
         }
-        self.last = Some(seen);
         self.lines[kind] += 1;
         (sure, Some(seen.line(t)))
     }
@@ -384,9 +406,8 @@ mod tests {
         // The slim jim, with a look left on.
         let t = seen(&[(RIGHT_Y, 0x8CA2_E22A), (RIGHT_X, LOOK_LR)]).takes();
         assert!(t.stick && !t.maybe && !t.triggers);
-        // Something not known, with no look; the radio is no minigame; nor is a stick with nothing.
+        // Something not known, with no look; a stick with nothing is no minigame.
         assert!(seen(&[(RIGHT_X, 5)]).takes().maybe);
-        assert!(!seen(&[(RIGHT_X, RADIO), (RIGHT_Y, 5)]).takes().maybe);
         assert!(!seen(&[]).takes().maybe);
         // A drill has both triggers, each its own.
         let pair = [(LEFT_TRIGGER, SCRIPT_LT), (RIGHT_TRIGGER, SCRIPT_RT)];

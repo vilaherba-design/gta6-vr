@@ -4273,6 +4273,8 @@ impl Frame {
         fingers::set_fists(fists && on_foot);
         let free = on_foot
             && self.wheel == wheel::Phase::Off
+            && !self.hands.wheel()
+            && !self.hands.map()
             && !phone::out(now_us)
             && !scene::live()
             && !ride::chute(now_us);
@@ -4624,7 +4626,7 @@ impl Frame {
                 && !pedask::SWIMMING.yes(now_us)
                 && !ride::chute(now_us)
                 && (!pedask::ROAMING.no(now_us) || strike::fights(now_us));
-            let fists = bare && strike::on();
+            let fists = bare && strike::on() && !minigame::busy(now_us);
             let mut from_eyes: [Option<Vec3>; 2] = [None; 2];
             let mut may_hit = [false; 2];
             for (k, goal) in goals.iter_mut().enumerate() {

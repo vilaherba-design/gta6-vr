@@ -70,16 +70,21 @@ fn told_now(now_us: u64) -> (bool, bool) {
     told(crate::inputs::takes(now_us), free, empty)
 }
 
+/// Told by the game's inputs: the hands are at work, no fists.
+pub fn busy(now_us: u64) -> bool {
+    let (stick, triggers) = told_now(now_us);
+    stick || triggers
+}
+
 /// The triggers, B and the right grip are the game's now.
 pub fn plays(now_us: u64) -> bool {
-    let (stick, triggers) = told_now(now_us);
-    stick || triggers || said(&PLAYS_US, now_us)
+    busy(now_us) || said(&PLAYS_US, now_us)
 }
 
 /// The right stick too: it turns no view.
 pub fn has_stick(now_us: u64) -> bool {
-    let (stick, triggers) = told_now(now_us);
-    stick || triggers || said(&STICK_US, now_us)
+    // (Both triggers alone, as in a workout, leave the view to it.)
+    told_now(now_us).0 || said(&STICK_US, now_us)
 }
 
 const PULLED: f32 = 0.5;
